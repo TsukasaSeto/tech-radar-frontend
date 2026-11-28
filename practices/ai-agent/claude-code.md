@@ -4717,6 +4717,7 @@ Claude Code の hook は既定では「壊れても操作が通る」fail-open �
 - 有効な allow JSON を出しても exit 1 なら失敗扱い（Node の未捕捉例外は exit 1）。exit 2 は `onFailure` に関係なく阻止され stderr が理由として表示される
 - 別環境（Claude Code 2.1.316 / Windows 11 / Git Bash）の検証でも、PreToolUse フックで操作を止めたのは exit 2 だけで、検査スクリプトが exit 1・exit 3・例外で落ちると 3 回中 3 回とも操作が実行された。`onFailure: "block"` を付けると exit 1・例外・ファイル名の打ち間違いのいずれでも 0 回（阻止）だった。「検査で見つかったら exit 1」と書いた秘密情報チェックが `git push` を止められなかった実例が報告されている
 - **Windows（Git for Windows あり）では `command` のパスを `\` 区切りで書くと hook が起動しない**: 公式 docs によると shell form の `command` は Windows では Git Bash に渡される。Git Bash は `\` をエスケープとして扱うため `C:\Users\me\hooks\deny.cmd` は存在しないコマンド名になり、空白を含むパスを引用符で囲まない場合も途中で切られる。どちらも終了コード 127（exit 0 / 2 以外の非ブロッキングエラー）で、Claude Code 2.1.330 での検証では `onFailure` なしだと書き込みが素通りしたと報告されている。パスは `/` 区切りにして `"` で囲み、`"onFailure": "block"` を併用する（`args` を使う exec form はシェルを通さない）
+- **PowerShell で書いた守りの hook は `onFailure` 未設定のまま放置しない**: 公式 hooks docs によると、Git Bash が見つからない Windows では PreToolUse 等の shell form hook は 0 / 2 以外の終了コードで呼び出しを止めるが、Git for Windows を入れて Claude Code が Git Bash を見つけた時点で、`onFailure` 未設定の hook は失敗しても止めなくなる。`"onFailure": "block"` を付けて Git Bash の有無にかかわらず失敗・タイムアウトで止め、`"shell": "powershell"` も指定して以後も PowerShell で動かす（PowerShell 5.1 で存在しない `.ps1` を `-File` に渡すと終了コード 127 になったと報告されている）
 - 判定スクリプトが分割モジュールの import に失敗すると、main() の try/catch に届く前に Python が exit 1 で終わる。「exit 1 だけ通し、他の非ゼロは拒否」でも、異常終了と正常な答えが同じ値になりうるため、判定スクリプトは正常に動けば常に exit 0 で `found` / `none` を出力し、フックは「exit 0 かつ `none`」のときだけ通す（通す条件を 1 つに絞る）設計が報告されている
 - `onFailure` は `command` / `http` / `mcp_tool` hook で有効（`mcp_tool` hook は v2.1.328+）。`Stop` / `SubagentStop` / `TaskCompleted` / `TeammateIdle` と `async` / `asyncRewake` hook には効かない
 - hook 定義の `if`（例: `Bash(git push *)`）による起動の絞り込みは best-effort で、Bash 入力をサブコマンドに分割できないときはパターンに関係なく hook が起動する（公式 docs）。スクリプト側は「`if` に一致したときだけ呼ばれる」前提を置かず、入力のコマンドを自分で判定する。必ず止める allow / deny は hook ではなく permissions で定義する（公式 docs）
@@ -4788,10 +4789,14 @@ console.log('{"hookSpecificOutput": {"permissionDecision": "deny"');
   > (セクション "なぜ起きるか")
 - [Hooks reference — Exec form and shell form](https://code.claude.com/docs/en/hooks) (Claude Code 公式 docs、shell form の `command` は Windows では Git Bash に渡される) ※2026-11-24に実際にfetch成功
   > "The `command` string is passed to a shell: `sh -c` on macOS and Linux, Git Bash on Windows, or PowerShell when Git Bash isn't installed."
+- [Hooks reference — Failed hooks on Windows without Git Bash](https://code.claude.com/docs/en/hooks) (Claude Code 公式 docs、PowerShell の守りの hook は Git Bash が見つかると失敗時に止めなくなる・`onFailure: "block"` と `shell: "powershell"` を指定する) ※2026-11-28に実際にfetch成功
+  > "A PowerShell guard hook that must block on failure: with onFailure unset, it stops doing so once Git for Windows is installed and Claude Code finds Git Bash."
+- [Claude Code のフックが起動できないとき、止めるはずの操作が通りうる。2.1.326 の 127 と onFailure](https://zenn.dev/handa_lab/articles/13-hook-failure-onfailure) (Zenn handa_lab、公式 docs の該当記述の整理と、PowerShell 5.1 で存在しない `.ps1` を渡したときの終了コード 127 の確認) ※2026-11-28 fetch
+  > "つまり、同じ設定ファイルでも、Git for Windows を入れたかどうかで、フックが壊れたときの結果が変わりうる。"
 
 **バージョン**: Claude Code v2.1.295+（検証は 2.1.303・2.1.316 / Windows 11 / Git Bash）
 **確信度**: 中（パターン1c採用。検証環境は Windows のみ。2 つの独立した検証で exit 1 の素通りを確認。`if` の挙動は公式 docs）
-**最終更新**: 2026-11-24
+**最終更新**: 2026-11-28
 
 ---
 
@@ -5720,7 +5725,7 @@ Claude Code は同じキーが複数の層にあると、それを設定して�
 - 公式 settings docs は、上位の層のキーが下位の同じキーを上書きし、managed のキーは自分の設定ファイルや `--settings` では上書きできないとしている。チームの `.claude/settings.json` が個人の `~/.claude/settings.json` を上書きするので、個人の値を戻すなら `.claude/settings.local.json` に書く
 - リストは合算されるので、上位のファイルで `allow` を書いても下位の `allow` は消えない。例外として `fallbackModel` は最上位ファイルの値がまるごと使われ、managed が `availableModels` を定義していると下位で足した項目は無視される（公式 docs）
 - 環境変数は層ではなくキーとの組ごとに優先が決まる: シェルで export した `ANTHROPIC_MODEL` はどのファイルの `model` よりも優先され、`--model` はそれらをそのセッションだけ上書きする（公式 docs）
-- 「そのファイルでは設定できない値」がある: `permissions.defaultMode` の `auto` / `bypassPermissions` は project / local の設定からは効かない（user か managed に書くか、`--permission-mode` を使う）。壊れた JSON のファイルは丸ごとスキップされ、不正なエントリだけのときはその値だけがスキップされる
+- 「そのファイルでは設定できない値」がある: `permissions.defaultMode` の `auto` / `bypassPermissions` は project / local の設定からは効かない（user か managed に書くか、`--permission-mode` を使う）。入口によって読む場所自体が違うこともある: VS Code 拡張は開始 permission mode をプロジェクトの `.claude/settings.json` / `.claude/settings.local.json` から**一切読まず**、VS Code のユーザー設定 `claudeCode.initialPermissionMode` で決める（`auto` は受け付けないので、Auto で始めたいときは未設定のまま一度モード表示から選ぶ）。ターミナルと Desktop は CLI と同じ settings ファイルを読む（公式 permission-modes docs）。壊れた JSON のファイルは丸ごとスキップされ、不正なエントリだけのときはその値だけがスキップされる
 - `/status` はキーごとの供給元を示さないため、検証記事では公式の優先順位をスクリプトに写して層ごとの実効値と供給元を出し、Claude Code 2.1.331 の実機挙動と照合する方法が報告されている
 - 権限ルールそのものの評価順（deny → ask → allow）と書式ミスの検出は Rule #55・#61 を参照
 
@@ -5756,10 +5761,13 @@ claude doctor
 **出典**:
 - [Settings files and precedence](https://code.claude.com/docs/en/settings) (Claude Code 公式 docs、"Settings precedence"・"Lists merge instead of overriding"・"Troubleshoot a setting that doesn’t apply") ※2026-11-26 fetch
 - [Claude Code の設定、どの層の値が効いている？ 5 層の優先順位をキー単位で突き止める監査スクリプトと検証ラボ（2026-11-26 検証）](https://qiita.com/akihidem/items/21c95624d729587c0f9b) (Qiita akihidem、公式の優先順位を監査スクリプトに写し、Claude Code 2.1.331 の実機挙動と照合) ※2026-11-26 fetch
+- [Choose a permission mode](https://code.claude.com/docs/en/permission-modes) (Claude Code 公式 docs、VS Code 拡張は開始モードを project settings から読まず `claudeCode.initialPermissionMode` を使う) ※2026-11-28に実際にfetch成功
+  > "The extension never reads a project’s .claude/settings.json or .claude/settings.local.json for the starting permission mode."
+- [Claude Code の開始 permission mode を CLI・VS Code・Desktop・Web で揃える：v2.1.283 以降の auto 既定に合わせた設定の置き場所](https://qiita.com/akihidem/items/c871b01cb04f2b57dcae) (Qiita akihidem、入口ごとの開始モードの読み込み元を公式 docs から整理) ※2026-11-28 fetch
 
 **バージョン**: Claude Code v2.1.331 で検証（`modelPicker` は v2.1.242+、`bypassPermissions` を project / local から無効にする挙動は v2.1.257+）
 **確信度**: 高
-**最終更新**: 2026-11-26
+**最終更新**: 2026-11-28
 
 ---
 
@@ -5773,6 +5781,7 @@ claude doctor
 - スキルの注入コマンドは、セッション内で初回に読み込むときとサブエージェント内で読み込むときに、そのスキル自身の frontmatter のフックなしで実行される。止める用途のフックをスキル frontmatter に置くと効かない場面がある
 - auto mode では承認が必要なコマンドは読み込み時に実行されず、後で Claude がツール呼び出しとして実行し直すことがある。その場合は `PreToolUse` 側が発火するため、両方のイベントに同じスクリプトを残す
 - このイベントのフックはブロックしかできない（`ask` / `defer` / `updatedInput` は `deny` と同じ扱いでブロックされる）。`prompt` / `agent` 型フックは実行できず、マッチしたコマンドをすべてブロックしてしまうので、`command` / `http` / `mcp_tool` 型を使う
+- 実測でも、PreToolUse だけに置いた拒否 hook はスキルの注入コマンドを v2.1.331・v2.1.332 の計 6 回すべてで止められず（hook は一度も呼ばれない）、v2.1.332 で `PreSkillShellCommand` に置くと 6 回とも止まったと報告されている。v2.1.331 に `PreSkillShellCommand` を書いた設定を渡すと、`claude -p` では標準エラーも空・終了コード 0 のまま注入コマンドが実行された（`-p` では警告が見えないため、無人実行では版の確認が欠かせない）
 - 1 記事も、公式 hooks ドキュメントを読み直した結果として「スキルが注入するシェルコマンドには PreToolUse が発火しない」点をイベント固有の注意点に挙げている
 
 **コード例**:
@@ -5825,10 +5834,12 @@ claude doctor
 **出典**:
 - [Hooks reference](https://code.claude.com/docs/en/hooks) (Claude Code 公式 docs、"PreSkillShellCommand"・"Commands that reach a PreSkillShellCommand hook"・"PreSkillShellCommand decision control") ※2026-11-27 fetch
 - [Claude Code フックの三層設定を設計する: イベント・マッチャー・ハンドラーの仕様と「失敗すると素通し」になる落とし穴（2026-11-27 検証）](https://qiita.com/akihidem/items/f613d4616b9ecb1ae73a) (Qiita akihidem、公式 hooks ドキュメントのイベント固有の注意点の整理) ※2026-11-27 fetch
+- [Claude Codeのスキルに書いたコマンドはフックで止まる？ PreToolUseは3回とも走り、2.1.332の新フックで止まりました](https://zenn.dev/ojisan_ai_lab/articles/claude-code-pre-skill-shell-command-20261128) (Zenn ojisan_ai_lab、v2.1.331 / v2.1.332 で PreToolUse と PreSkillShellCommand の阻止を実測) ※2026-11-28 fetch
+  > "PreToolUse だけに置いた回は、2つの版とも、6回とも ran.txt ができました。"
 
 **バージョン**: Claude Code v2.1.332+（デスクトップアプリ・VS Code 拡張を含む）
 **確信度**: 高
-**最終更新**: 2026-11-27
+**最終更新**: 2026-11-28
 
 ---
 

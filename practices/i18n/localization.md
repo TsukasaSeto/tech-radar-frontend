@@ -552,6 +552,7 @@ countGraphemes('🇯🇵');              // 1
 - `Intl.DurationFormat` は言語に応じた期間フォーマットを行う標準 API で、同じ期間・同じ呼び出しで locale ごとに単位名・区切り・接続詞（フランス語の `et` など）が切り替わる（MDN）
 - 複数形の数は言語によって異なる（ロシア語・ポーランド語は 3 区分、アラビア語は最大 6 区分）ため、`!== 1 ? "s" : ""` の三項演算子は英語以外で例外もログも出さずに誤った表示になる（記事）
 - `format()` に渡す期間オブジェクトの各値は整数で、符号は揃える必要がある（MDN）。記事の検証では、小数（`{ hours: 1.5 }`）や符号の混在（`{ hours: -1, minutes: 30 }`）は例外になり、`h` / `m` のような単位名の誤りは警告なしに無視され、有効なフィールドが残らないと例外になったと報告されている。秒未満は `milliseconds` フィールドと `fractionalDigits` オプションで表す
+- `format()` は桁上がりしない。`{ seconds: 125 }` は `02:05` ではなく `00:125` になり、0 でない `milliseconds` は表示単位を秒までにしていても出力に現れると報告されている（記事）。総ミリ秒から時・分・秒へ分解してから渡し、秒で止めたい表示は秒単位に丸めてから渡す。秒未満の数値は `roundingMode: "trunc"`（切り捨て）で整形される（MDN）ため、カウントダウンは切り上げ・経過時間は切り捨てのように、丸め方向を呼び出し側で決める
 - `format()` の出力は同じ locale でも実装ごとに異なりうる（ノーブレークスペースや双方向制御文字が入る場合がある）ため、ハードコードした文字列と比較しない（MDN）。テストのスナップショットにも直書きしない
 - Baseline は Newly available（2025-03-04。Chrome / Edge 129、Firefox 136、Safari 16.4）。それより古いブラウザを対象に含める場合は機能検出してフォールバックする
 - サーバー側の実行環境も対応が要る。Node.js が `Intl.DurationFormat` を持つのは 23.0.0 以降で、Node.js 22 以前では未定義になる（MDN browser-compat-data。記事も Node 22 には無いと報告）。Server Components / SSR で整形する場合は、本番の Node.js のバージョンを確認したうえで、ブラウザと同じく機能検出してフォールバックする
@@ -611,9 +612,12 @@ new Intl.DurationFormat('en').format({ hours: -1, minutes: 30 }); // 符号が�
 - [Intl.DurationFormat - JavaScript | MDN](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DurationFormat) (MDN、API の定義・locale ごとの例・Baseline Newly available) ※2026-11-15に実際にfetch成功
 - [Intl.DurationFormat.prototype.format() - JavaScript | MDN](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DurationFormat/format) (MDN、値は整数・符号を揃える、出力を固定文字列と比較しない) ※2026-11-15に実際にfetch成功
 - [My Duration Formatter Broke in French. Intl.DurationFormat Doesn't.](https://dev.to/parsajiravand/my-duration-formatter-broke-in-french-intldurationformat-doesnt-56gl) (dev.to、手組みの複数形の破綻と、単位名・小数・符号混在の挙動の検証) ※2026-11-15に実際にfetch成功
+- [Formatting Timer Readouts with Intl.DurationFormat: What It Does and What It Leaves to You](https://dev.to/wozo/formatting-timer-readouts-with-intldurationformat-what-it-does-and-what-it-leaves-to-you-a2p) (dev.to、桁上がりしない・0 でないミリ秒が出る・切り捨てによるカウントダウンの丸め方向) ※2026-11-28 fetch
+  > "Pass { seconds: 125 } and you get 00:125, not 02:05."
+- [Intl.DurationFormat() constructor - JavaScript | MDN](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DurationFormat/DurationFormat) (MDN、秒未満の単位は `roundingMode: "trunc"` で整形) ※2026-11-28 fetch
 - [mdn/browser-compat-data: javascript/builtins/Intl/DurationFormat.json](https://github.com/mdn/browser-compat-data/blob/main/javascript/builtins/Intl/DurationFormat.json) (MDN browser-compat-data、Node.js は 23.0.0 で追加) ※2026-11-22 確認
 - [TypeScript v6.0.2 src/lib/es2025.intl.d.ts](https://github.com/microsoft/TypeScript/blob/v6.0.2/src/lib/es2025.intl.d.ts) (TypeScript 公式リポジトリ、`Intl.DurationFormat` の型定義。v5.9.3 の lib には無い) ※2026-11-22 確認
 
 **バージョン**: Baseline Newly available（2025-03-04。Chrome / Edge 129+、Firefox 136+、Safari 16.4+）、サーバー側は Node.js 23+、TypeScript 6.0+（`lib: es2025` 以降）
 **確信度**: 高（API の仕様・対応状況は MDN と browser-compat-data、型定義は TypeScript 公式リポジトリ。単位名の誤り・小数・符号混在の具体的な挙動は個人記事の検証）
-**最終更新**: 2026-11-15
+**最終更新**: 2026-11-28

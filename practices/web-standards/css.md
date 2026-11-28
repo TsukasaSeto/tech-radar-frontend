@@ -785,9 +785,23 @@ CSS カスタムプロパティ（`--foo: oklch(...)`）はほぼ任意のトー
 - カスタムプロパティは型を持たず、パース可能かどうかのチェックは「値を消費する側」で初めて行われる
 - そのため「未対応ブラウザでは前の宣言にフォールバックする」という期待通りの挙動にならず、無効値が保持されたまま `color` に渡って描画が壊れる
 - `@supports` でカスタムプロパティの再定義自体を丸ごとガードすれば、未対応ブラウザには不正なトークン列を渡さずに済む
+- `light-dark()` も同じ扱いになる: 未対応ブラウザは `color: light-dark(...)` の宣言をまるごと無視するため、直接書くなら直前に通常の色の宣言を置き、カスタムプロパティに入れるなら `@supports` で分岐する。`light-dark()` を効かせるには `color-scheme: light dark` が必要（MDN）だが、`color-scheme` だけ対応して `light-dark()` が未対応のブラウザでは、ダークモードの利用者に「ブラウザの暗い背景 + 暗いフォールバック文字色」が出ると報告されている。`color-scheme: light dark` 自体を `@supports (color: light-dark(black, white))` の中で宣言すると、そうしたブラウザは明るい背景のままになる
 
 **コード例**:
 ```css
+/* Good: light-dark() が使えるときだけ color-scheme を有効にし、使えないブラウザには通常の色を残す */
+:root {
+  color: #0b0c0c;
+  background-color: white;
+}
+@supports (color: light-dark(black, white)) {
+  :root {
+    color-scheme: light dark;
+    color: light-dark(#0b0c0c, white);
+    background-color: light-dark(white, #111);
+  }
+}
+
 /* Bad: var() 側にフォールバックを書いても機能しない */
 :root {
   --brand: #6d28d9;
@@ -816,10 +830,13 @@ CSS カスタムプロパティ（`--foo: oklch(...)`）はほぼ任意のトー
 
 **出典**:
 - [Why OKLCH CSS variables need @supports for a real fallback](https://dev.to/ivan_kulkin_1522025957eee/why-oklch-css-variables-need-supports-for-a-real-fallback-2fgp) (dev.to) ※2026-08-21 fetch
+- [light-dark() fails silently, so decide what the failure looks like](https://dev.to/leobaniak/light-dark-fails-silently-so-decide-what-the-failure-looks-like-2d13) (dev.to、`light-dark()` 未対応時は宣言ごと無視される・`color-scheme` を `@supports` で有効化する) ※2026-11-28 fetch
+  > "Browsers with the mismatch skip the block, so the fallback text stays on the normal light background."
+- [light-dark() - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/light-dark) (MDN、`light-dark()` には `color-scheme: light dark` が必要) ※2026-11-28 fetch
 
-**バージョン**: CSS Custom Properties（CSS Variables）仕様、全モダンブラウザ共通の挙動
-**確信度**: 中（CSS仕様上の一般的挙動の解説だが、出典は1記事）
-**最終更新**: 2026-08-21
+**バージョン**: CSS Custom Properties（CSS Variables）仕様、全モダンブラウザ共通の挙動。`light-dark()` は記事によると 2024 年半ばに主要ブラウザで対応
+**確信度**: 中（CSS仕様上の一般的挙動の解説だが、出典は個人記事。`light-dark()` と `color-scheme` の関係は MDN）
+**最終更新**: 2026-11-28
 
 ---
 
@@ -1227,5 +1244,95 @@ if (header) {
 **バージョン**: 全モダンブラウザー（`scroll-padding` は Baseline Widely available。フォーカス移動の挙動は Chromium 158 でのみ実測）
 **確信度**: 高（プロパティの役割は MDN。フォーカス移動の挙動は単一記事の Chromium 実測）
 **最終更新**: 2026-11-24
+
+---
+
+### 21. `<dialog>` / popover の開閉アニメーションは JavaScript で `display` を待たず、`transition-behavior: allow-discrete` と `@starting-style`（モーダルは `overlay` も）で書く
+
+閉じた `<dialog>` は `display: none` で、`display` は中間値を持たない離散プロパティなので、`opacity` だけに transition を付けても開閉の瞬間に切り替わってしまう。`transition` に `display ... allow-discrete` を加えて離散プロパティを遷移に参加させ、表示直後の 1 フレーム目の値は `@starting-style` で与える。トップレイヤーに出るモーダル `<dialog>` / popover は `overlay ... allow-discrete` も並べ、閉じるアニメーションが終わるまでトップレイヤーからの削除を遅らせる。
+
+**根拠**:
+- 初回のスタイル更新と、`display` が `none` から別の値に変わるときは既定で transition が発火しない。この「前の状態が無い」要素の開始値を与えるのが `@starting-style`（MDN）
+- `allow-discrete` を付けた `display` は、`none` → 表示値では 0% の時点で、表示値 → `none` では 100% の時点で切り替わるため、開閉どちらでも遷移の全期間にわたって要素が表示される（MDN）。付けないと `display` が即座に切り替わり、`opacity` が動く前に要素が消える（記事）
+- `@starting-style` は元のルール（`dialog[open]`）と詳細度が同じなので、元のルールより**後ろ**に書く。前に書くと元のスタイルが勝ち、遷移の開始値にならない（MDN）
+- `overlay` は作者が値を設定できないプロパティだが、transition の対象に含めるとトップレイヤーからの削除が遅延され、閉じるアニメーション中に背景（`::backdrop`）が先に消えたり、ページ上の要素に上から描画されたりするのを防げる（MDN）
+- 対応状況: `@starting-style` と `transition-behavior` は Baseline 2024 だが、`display: none` へ戻る側の遷移は Firefox が未対応で閉じるときは即座に消え、transition での `overlay` は現状 Chromium のみと報告されている（記事）。MDN でも `overlay` は Baseline ではない。いずれも未対応時は即時切り替えに落ちるだけで、開閉自体は壊れない
+
+**コード例**:
+```css
+/* Good: display と overlay を allow-discrete で遷移に参加させ、@starting-style は元のルールの後ろに書く */
+dialog {
+  opacity: 0;
+  transform: translateY(10px) scale(0.97);
+  transition:
+    opacity 0.35s ease,
+    transform 0.35s ease,
+    overlay 0.35s allow-discrete,
+    display 0.35s allow-discrete;
+}
+dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+@starting-style {
+  dialog[open] {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+
+/* 背景も同じ形にする */
+dialog::backdrop {
+  background-color: rgb(0 0 0 / 0);
+  transition:
+    background-color 0.35s ease,
+    overlay 0.35s allow-discrete,
+    display 0.35s allow-discrete;
+}
+dialog[open]::backdrop {
+  background-color: rgb(0 0 0 / 45%);
+}
+@starting-style {
+  dialog[open]::backdrop {
+    background-color: rgb(0 0 0 / 0);
+  }
+}
+
+/* Bad: opacity だけを遷移させる（display が即座に切り替わり、開閉ともアニメーションしない） */
+dialog {
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+dialog[open] {
+  opacity: 1;
+}
+
+/* Bad: @starting-style を元のルールより前に書く（詳細度が同じなので後ろの dialog[open] が勝ち、開始値にならない） */
+@starting-style {
+  dialog[open] { opacity: 0; }
+}
+dialog[open] { opacity: 1; }
+```
+
+**アンチパターン**:
+- 要素を挿入 → 強制リフロー → クラス付与 → `transitionend` を待って削除、という JavaScript の手順で開閉アニメーションを組む
+- モーダル `<dialog>` の transition に `overlay` を含めず、閉じるアニメーション中に `::backdrop` だけ先に消える状態を放置する
+
+**出典引用**:
+> "The @starting-style at-rule and the "original rule" have the same specificity. To ensure that starting styles get applied, include the @starting-style at-rule after the "original rule"."
+> ([@starting-style - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/@starting-style), セクション "Description") ※2026-11-28に実際にfetch成功
+
+> "Without allow-discrete, display flips instantly, the element leaves the screen before opacity moves, and the exit animation exists only on paper."
+> ([Animating a dialog in and out with transition-behavior and @starting-style](https://dev.to/nayemalam/animating-a-dialog-in-and-out-with-transition-behavior-and-starting-style-4go7), セクション "three states, not two") ※2026-11-28に実際にfetch成功
+
+**出典**:
+- [@starting-style - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/@starting-style) (MDN、初回スタイル更新で transition が発火しない理由・詳細度と記述順) ※2026-11-28 fetch
+- [transition-behavior - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/transition-behavior) (MDN、`display` が 0% / 100% で切り替わる例外) ※2026-11-28 fetch
+- [overlay - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/overlay) (MDN、トップレイヤーからの削除の遅延・Baseline ではない) ※2026-11-28 fetch
+- [Animating a dialog in and out with transition-behavior and @starting-style](https://dev.to/nayemalam/animating-a-dialog-in-and-out-with-transition-behavior-and-starting-style-4go7) (dev.to、`<dialog>` と `::backdrop` の完全な例・ブラウザごとの対応差) ※2026-11-28 fetch
+
+**バージョン**: `@starting-style` / `transition-behavior` は Baseline 2024（記事: Chrome 117、Firefox 129、Safari 17.5）。`display: none` へ戻る遷移と `overlay` の遷移はブラウザにより未対応
+**確信度**: 高（挙動・記述順は MDN。ブラウザごとの対応差は単一記事の報告）
+**最終更新**: 2026-11-28
 
 ---
