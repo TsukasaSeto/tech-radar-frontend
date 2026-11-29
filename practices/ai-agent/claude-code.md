@@ -1163,6 +1163,7 @@ exit 1
 - **手動移動による worktree 破損**: worktree ディレクトリを `mv` 等で手動移動すると、worktree 側 `.git` ファイルと主リポジトリのメタデータ間の相互絶対パス参照が崩れる。この状態で `git worktree prune` を実行すると復旧不能になるため、**必ず `git worktree move <old> <new>` を使い、手動 `mv` は避ける**。prune 前には `git worktree prune --dry-run -v` で対象を確認してから実行する
 - **「ファイルが存在しない」という AI の誤検知**: worktree が別ブランチをチェックアウトしている状態でサブエージェントに作業させると、目的のファイルがそのブランチに存在しない場合エージェントは（自分の視界内では正しく）「存在しない」と報告する。ここで確認を挟まず新規に重複実装してしまうケースが多い。「AIは自分に見えている作業ディレクトリの中しか探索しない」ため、ファイル欠落を報告された場合は先に `git cat-file -e <branch>:<path>` 等で対象ブランチ側の実在を確認させ、無ければブランチ指定の誤りを疑わせる運用にする
 - **放置 worktree の蓄積**: 完了した worktree は明示的に `git worktree remove` するまで残り続け、ディスクを消費し続けるだけでなく元ブランチの削除もブロックする。タスク完了時の後片付けフローに `git worktree remove` を組み込む
+- **`claude -w … -p` の worktree はロックが残る**: 公式 worktrees docs によると、`-p` の非対話実行には終了時の確認が無いため Claude は worktree を片付けず、作成時に取った `git worktree lock` も後のセッションの stale-lock sweep まで残る。ロック中は `git worktree remove` も `prune` も断られる。無人で `-w -p` を回すなら `-w <名前>` で名前を固定し、実行後に `git worktree unlock` → `git worktree remove` → `git branch -d worktree-<名前>` を続けて流す（2.1.330 / Windows 11 で終了コード 0 のままロックが残り、プロセス終了済み pid のロックだけ外すスクリプトで片付けたと報告されている）
 
 **コード例**:
 ```bash
@@ -1275,10 +1276,16 @@ exit 0
 - [【並列開発】isolation: worktreeやめました 〜決定論と認知を分けてAIと仕事する〜](https://zenn.dev/rakko_inc/articles/2da36c0abe4dbe) (Zenn rakko_inc、named launch でのリネーム失敗と決定論的セットアップスクリプトへの置き換え) ※2026-08-06 fetch
 - [1つのリポジトリでAIを並行作業させる — worktree 運用の設計と、踏んだ事故3種](https://zenn.dev/tejunya/articles/a038_worktree-heiretsu) (Zenn tejunya、手動移動によるworktree破損・ブランチ不一致による偽陽性「ファイル無し」報告・放置worktreeの3事故) ※2026-08-19 fetch
 - [Hooks reference](https://code.claude.com/docs/en/hooks) (Claude Code 公式 docs、サブエージェント内のツール呼び出しにも settings の hook が発火し、入力に `agent_id` / `agent_type` が入る) ※2026-10-25 確認
+- [Run parallel sessions with Git worktrees](https://code.claude.com/docs/en/worktrees) (Claude Code 公式 docs、`-p` の非対話実行では worktree を片付けずロックも sweep まで残る・ロック中は `git worktree unlock` してから remove する) ※2026-11-29に実際にfetch成功
+  > "Non-interactive runs with `-p` have no exit prompt, so Claude doesn't clean up their worktrees"
+  > (セクション "Clean up worktrees")
+- [claude -w -p で回すと、終わったあとも worktree のロックが残り続ける](https://zenn.dev/kamijo_aoto/articles/claude-code-worktree-lock) (Zenn kamijo_aoto、2.1.330 / Windows 11 で `-w -p` 実行後にロックが残る再現と、終了済み pid のロックだけ外す片付けスクリプト) ※2026-11-29 fetch
+  > "ところが claude -w … -p で回すと、終わったあとも worktree にロックが残ります。"
+  > (セクション 冒頭)
 
-**バージョン**: Claude Code + Git（全バージョン共通）
+**バージョン**: Claude Code + Git（全バージョン共通。`-w -p` のロック残りは 2.1.330 で報告）
 **確信度**: 中
-**最終更新**: 2026-10-25
+**最終更新**: 2026-11-29
 
 ---
 
@@ -4721,6 +4728,8 @@ Claude Code の hook は既定では「壊れても操作が通る」fail-open �
 - 判定スクリプトが分割モジュールの import に失敗すると、main() の try/catch に届く前に Python が exit 1 で終わる。「exit 1 だけ通し、他の非ゼロは拒否」でも、異常終了と正常な答えが同じ値になりうるため、判定スクリプトは正常に動けば常に exit 0 で `found` / `none` を出力し、フックは「exit 0 かつ `none`」のときだけ通す（通す条件を 1 つに絞る）設計が報告されている
 - `onFailure` は `command` / `http` / `mcp_tool` hook で有効（`mcp_tool` hook は v2.1.328+）。`Stop` / `SubagentStop` / `TaskCompleted` / `TeammateIdle` と `async` / `asyncRewake` hook には効かない
 - hook 定義の `if`（例: `Bash(git push *)`）による起動の絞り込みは best-effort で、Bash 入力をサブコマンドに分割できないときはパターンに関係なく hook が起動する（公式 docs）。スクリプト側は「`if` に一致したときだけ呼ばれる」前提を置かず、入力のコマンドを自分で判定する。必ず止める allow / deny は hook ではなく permissions で定義する（公式 docs）
+- **`--bare` では守りの hook がそもそも動かない**: 公式 headless docs によると、`claude --bare -p` は `~/.claude/settings.json` の hook を実行せず、`--settings` で渡した hook、フラグで読み込んだプラグインの `hooks/hooks.json`、Agent SDK の hook コールバックも動かない（"Don't use bare mode for a run that needs these hooks."）。`--bare` は将来 `-p` の既定になると予告されているため、hook に依存する無人実行は `--bare` を付けない前提を明記し、既定変更後も hook が発火しているかを確認する
+- **Agent SDK の hook コールバックのタイムアウトはイベントごとに倒れ方が違う**: 公式 Agent SDK hooks docs によると、タイムアウトしたコールバックはキャンセルされ出力は捨てられる。`PreToolUse` はツール呼び出しを止める（fail-closed）が、`PostToolUse` は結果を残して続行、`Stop` / `SubagentStop` は「判定なし」として停止を許し、`Notification` / `PreCompact` / `PostModelSwitch` はログだけ残して続行する。`PreCompact` のタイムアウトでコンパクションを止めたいときは `onFailure: "block"` を指定する
 
 **コード例**:
 ```json
@@ -4793,10 +4802,17 @@ console.log('{"hookSpecificOutput": {"permissionDecision": "deny"');
   > "A PowerShell guard hook that must block on failure: with onFailure unset, it stops doing so once Git for Windows is installed and Claude Code finds Git Bash."
 - [Claude Code のフックが起動できないとき、止めるはずの操作が通りうる。2.1.326 の 127 と onFailure](https://zenn.dev/handa_lab/articles/13-hook-failure-onfailure) (Zenn handa_lab、公式 docs の該当記述の整理と、PowerShell 5.1 で存在しない `.ps1` を渡したときの終了コード 127 の確認) ※2026-11-28 fetch
   > "つまり、同じ設定ファイルでも、Git for Windows を入れたかどうかで、フックが壊れたときの結果が変わりうる。"
+- [Run Claude Code programmatically — Start faster with bare mode](https://code.claude.com/docs/en/headless) (Claude Code 公式 docs、`--bare` では settings・`--settings`・フラグで読むプラグインの hook と Agent SDK の hook コールバックが動かず、将来 `-p` の既定になる) ※2026-11-29に実際にfetch成功
+  > "`--bare` is the recommended mode for scripted and SDK calls that don't need hooks, and will become the default for `-p` in a future release."
+- [Intercept and control agent behavior with hooks](https://code.claude.com/docs/en/agent-sdk/hooks) (Claude Code 公式 docs、コールバックのタイムアウト時のイベント別の挙動) ※2026-11-29に実際にfetch成功
+  > "When a callback exceeds its timeout, Claude Code cancels it and discards its output."
+- [11/29 の公式ドキュメント更新：フックの失敗時挙動とスキル同期の条件](https://qiita.com/akihidem/items/e261ad7982ccb86623dd) (Qiita akihidem、Agent SDK hooks のタイムアウト挙動と bare モードでフックが動かない旨の追記を紹介) ※2026-11-29 fetch
+  > "タイムアウトしやすい重い処理をフックに載せている場合、安全側（止める）と可用性側（続ける）のどちらに倒れるかを、イベントごとに確認しておく必要があります。"
+  > (セクション "フックのコールバックがタイムアウトしたとき、そしてフックが走らないモード")
 
 **バージョン**: Claude Code v2.1.295+（検証は 2.1.303・2.1.316 / Windows 11 / Git Bash）
-**確信度**: 中（パターン1c採用。検証環境は Windows のみ。2 つの独立した検証で exit 1 の素通りを確認。`if` の挙動は公式 docs）
-**最終更新**: 2026-11-28
+**確信度**: 中（パターン1c採用。検証環境は Windows のみ。2 つの独立した検証で exit 1 の素通りを確認。`if`・bare モード・Agent SDK のタイムアウト挙動は公式 docs）
+**最終更新**: 2026-11-29
 
 ---
 
