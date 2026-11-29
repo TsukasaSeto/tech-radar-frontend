@@ -1014,6 +1014,7 @@ rules:
 - ただし、`needs` で依存する job が失敗すると依存側の job はスキップされ、必須チェックでも merge を止めない場合がある（GitHub 公式）。`needs: changes` + `if` で条件実行する job をそのまま必須チェックにすると、`changes`（paths-filter）が落ちたときにテストの job がスキップ（= Success）になり、テストなしで merge できてしまう。必須チェックには、`if: ${{ always() }}` で常に走り、`needs` の結果（`success` / `failure` / `cancelled` / `skipped`）に `failure` か `cancelled` があれば失敗する集約 job を 1 つだけ指定する
 - 1台の runner で `workers` を増やしても CPU / メモリの上限は変わらないため、`matrix.shard` で runner ごと分散させたほうが実効速度が上がる（総 runner-minutes は増えるが wall-clock は縮む、というトレードオフを意図的に取る）
 - CI では Vite を `dev` サーバーではなく `preview` サーバーで起動すると、ランタイムのモジュール変換オーバーヘッドを避けられる
+- Playwright の `--shard` は `fullyParallel: true` でなければファイル単位で割り当て、件数で均すだけで実行時間は見ない（公式 Sharding docs）。1 件あたりの重さが違うと件数が揃っても時間は揃わず、4 分割で 15〜39 分、8 分割でも最長 33.8 分に偏った事例が報告されている。`fullyParallel: true` にできないなら、CI で json reporter からファイルごとの実測時間を取り、長いファイルから順に最も軽い分割へ入れる（LPT 法）割り当てでファイルを位置引数として渡すと、6 分割で 15〜22 分に揃い全体が 45.8 分から 25〜27 分になったと報告されている
 - 固定秒数の `sleep` ではなく実際のヘルスチェックで Docker / アプリの起動完了を待つと、無駄な待ち時間と不安定さの両方を減らせる
 - ARM64 向け Docker イメージを x86_64 runner + QEMU エミュレーションでビルドすると、QEMU が ARM 命令を x86 命令へ逐次変換するオーバーヘッドが CPU バウンドな処理（`next build` 等）に直撃する。GitHub Actions のネイティブ ARM64 runner（`ubuntu-24.04-arm` 等）に切り替えて QEMU を撤去すると、エミュレーションのオーバーヘッドそのものがなくなる
 
@@ -1092,6 +1093,8 @@ jobs:
 **アンチパターン**:
 - すべての PR で全テストを直列実行する → モノレポやテストが増えるにつれ CI が 10 分超になる
 - シャード数を一度設定したまま放置する → テスト増加に伴い 1 シャードが肥大化するため、定期的に実行時間を計測して調整する
+- 分割間の偏りをシャード数の追加だけで直そうとする → 件数割りのままでは重いファイルが集まった分割が遅いまま残る。`fullyParallel: true` か実測時間での割り当てで均す
+- 割り当てたファイル一覧が空のまま `playwright test` を位置引数なしで呼ぶ → 全テストが流れる。件数を確かめてから実行する
 - 必須チェックに指定した workflow に `on.pull_request.paths` を付ける → 対象外の変更だけの PR がチェック待ちのまま merge できなくなる
 - `needs: changes` + `if` で条件実行する job をそのまま必須チェックにする → paths-filter の job が失敗するとテストの job がスキップ（Success）扱いになり、テストなしで merge できる
 
@@ -1127,10 +1130,15 @@ jobs:
 - [GitHub ActionsのCIスキップを実証。必須チェックで止まるPRと集約gateを比較した](https://qiita.com/Shiro_Shihi/items/06bd8c41baa2956dcd39) (Qiita Shiro_Shihi、workflow 単位の `paths` で必須チェックの check run が作られず `mergeable_state: blocked` になることと、`always()` + `needs.<job>.result` の集約 gate が失敗・キャンセルで fail closed になることを検証リポジトリで確認) ※2026-11-26 fetch
   > "テストの失敗ではなく、pathsでworkflow自体が起動しなかったためです。"
   > (セクション 冒頭)
+- [Playwright: Sharding — Balancing Shards](https://github.com/microsoft/playwright/blob/main/docs/src/test-sharding-js.md) (Playwright 公式 docs ソース、`fullyParallel` の有無で割り当ての粒度が変わり、なしではファイル単位) ※2026-11-29に実際にfetch成功
+  > "Without the fullyParallel setting, Playwright Test defaults to file-level granularity, meaning entire test files are assigned to shards"
+- [Playwrightの分割は件数で割る。15分と39分に割れた4分割を、実測の時間で割り直し、CIを46分から26分前後にした](https://zenn.dev/nishi0001/articles/ci-e2e-shard-by-duration) (Zenn nishi0001、CI でファイル別の実測時間を取り LPT 法で割り当て直した実測) ※2026-11-29 fetch
+  > "Playwrightが、時間でなく件数で割っているためです。"
+  > (セクション 冒頭)
 
 **バージョン**: GitHub Actions 全バージョン、dorny/paths-filter v4
 **確信度**: 中(コミュニティ記事、実績多数)
-**最終更新**: 2026-11-26
+**最終更新**: 2026-11-29
 
 ---
 
