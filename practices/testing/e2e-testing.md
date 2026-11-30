@@ -657,13 +657,14 @@ playwright-cli screenshot --output screenshots/cart-top.png --session=pc
 
 ### 8. E2E は dev サーバではなく、デプロイする静的ビルド成果物に対して回す
 
-`next dev` に対する E2E は本番挙動を保証しない。`next build` の出力（例: `output: 'export'` を設定した `next build` が出力する `out/`。`next export` コマンドは廃止済み）を `serve` などで配信し、そのサーバーに対して Playwright を実行する。
+`next dev` に対する E2E は本番挙動を保証しない。`next build` の出力（例: `output: 'export'` を設定した `next build` が出力する `out/`。`next export` コマンドは廃止済み）を `serve` などで配信し、そのサーバーに対して Playwright を実行する。Vite 構成でも CI では `vite build` → `vite preview` の配信に切り替え、dev サーバー（未バンドル ESM 配信）はローカル開発用に残す。
 
 **根拠**:
 - `generateStaticParams()` の実装が誤っていると、dev サーバでは該当ページが表示できてしまうのに、ビルド成果物にはそのページ自体が生成されていない、という dev と本番で挙動が異なるバグが起こり得る。dev に対する E2E はこの種のバグを一切検出できない
 - ビルドが重い場合は「入力が同じならビルドを省略する」キャッシュを入れてよいが、判定できないときは必ずビルドする側に倒す。省略判定が壊れたまま古い成果物を検証し続けるのが最も気づきにくい失敗パターンになる
 - git worktree 等で並列実行する場合はポートの動的割当てが必要
 - Playwright のワーカー数は CPU コア数の 50% 程度に抑えると安定する（Playwright の既定値も論理コア数の半分なので、`workers: '50%'` は既定を明示しているだけ）
+- 正しさだけでなく速度の問題もある。Vite の dev サーバーはモジュールを未バンドルの ESM のまま個別に配信するため、`page.goto` のたびに大量のファイル取得が発生する。React + Vite の約 640 件のシナリオテストで、1 画面あたりのリクエストが dev サーバー 991 件 / 21.7 MB に対しビルド済みバンドル 33 件 / 0.4 MB、ロード時間の最悪値が 3,549 ms → 1,486 ms となり、CI だけ `vite preview` に切り替えて最遅シャードを 13.3 分 → 6.3 分に短縮したと報告されている（シャードごとのビルドは約 3 秒）
 
 **コード例**:
 ```ts
@@ -685,9 +686,16 @@ export default defineConfig({
 > "判定できないときは必ずビルドする側に倒しています。省略の判定が壊れたときに古い成果物を検証し続けるのが、いちばん困る失敗だからです。"
 > ([dev サーバではなく、デプロイする静的 HTML に対して E2E を回す](https://qiita.com/kodomo-news/items/b2e1222a6e6da1fe2ee0), セクション "ビルドが重いので、入力が同じなら省略する") ※2026-08-15に実際にfetch成功
 
-**バージョン**: Next.js 15+（`output: 'export'` を使う構成を想定）, Playwright 1.40+
+> "1つのシャードの中で page.goto は約160回呼ばれます。画面遷移のたびに約1,000件のファイルフェッチが走るため"
+> ([Playwright実行時間を半減させ開発スピードに寄与するためのDeveloper Experience改善備忘録](https://zenn.dev/techbiz/articles/62981737621aa7), セクション "調査 2：全シャードを重くしていた未バンドルの Vite devサーバー") ※2026-11-30に実際にfetch成功
+
+**出典**:
+- [dev サーバではなく、デプロイする静的 HTML に対して E2E を回す](https://qiita.com/kodomo-news/items/b2e1222a6e6da1fe2ee0) (Qiita kodomo-news)
+- [Playwright実行時間を半減させ開発スピードに寄与するためのDeveloper Experience改善備忘録](https://zenn.dev/techbiz/articles/62981737621aa7) (Zenn テックビズ、Vite dev サーバー配信が CI を遅くする計測と `vite preview` への切り替え) ※2026-11-30 fetch
+
+**バージョン**: Next.js 15+（`output: 'export'` を使う構成を想定）, Vite, Playwright 1.40+
 **確信度**: 中
-**最終更新**: 2026-10-25
+**最終更新**: 2026-11-30
 
 ---
 

@@ -115,6 +115,7 @@ PR で連続 push した時に古い CI run をキャンセルする `concurrenc
 - main ブランチや release タグでは実行中の run をキャンセルしない
 - `cancel-in-progress: false` でも、同じグループで待機（pending）できるのは既定で 1 件だけ。新しい run が来ると既存の pending は置き換えられる（キャンセルされる）ため、「全 run が順に実行される」わけではない
 - 全 run を順に実行したい場合は `queue: max` を指定する（pending を最大 100 件まで保持し、超えた分はキャンセル。`cancel-in-progress: true` との併用は workflow の検証エラーになる）
+- 待機中の run は起動（dispatch）順ではなく、concurrency group で待ち始めた時刻の FIFO で処理され、順序は保証されない（公式）。検証ジョブの所要時間がずれると、古いコミットの deploy が新しいコミットの deploy を置き換える（既定の `queue: single`）か、その後ろに並んで（`queue: max`）最後に走る。ブランチの最新状態に揃えればよい静的サイト等では、deploy ジョブが順番を得てから checkout する時点でブランチ先端を取り直し、検証してから配信する方式が報告されている（承認済み SHA だけを配るリリースには使わない）
 - GitHub Actions の billing は run-minute 課金なので、cancel は直接コスト削減
 
 **設定例**:
@@ -148,7 +149,7 @@ jobs:
     concurrency:
       group: deploy-production
       cancel-in-progress: false  # 実行中の production デプロイは中断しない
-      # 既定（queue: single）では、待機中の古いデプロイは新しい run に置き換わり、最新だけが続けて実行される
+      # 既定（queue: single）では、待機中の run は後から待機に入った run に置き換わる。順序は待機開始時刻順で、push 順ではない
       # 全コミットを順にデプロイしたい場合だけ queue: max にする（最大 100 件。cancel-in-progress: true とは併用不可）
     runs-on: ubuntu-latest
     steps:
@@ -158,6 +159,7 @@ jobs:
 **よくある失敗**:
 - main への push にも `cancel-in-progress: true` を適用 → 連続 push で実行中の検証がキャンセルされ、どのコミットで壊れたか追えなくなる
 - `cancel-in-progress: false` なら全 run が順に実行されると思い込む → 待機できるのは 1 件だけで、間の run はキャンセルされる
+- 直列化した deploy で各 run が「自分の run のコミット」を配る → 検証の終わる順が逆転すると、古いコミットが最後に配信される（`queue: max` でも防げない）
 - group キーが PR 単位でない → 別 PR が同じグループに入ってお互いキャンセル
 - production デプロイで cancel → 中途半端なデプロイ状態が残る
 - 連続 push のデバウンスを `cancel-in-progress: true` に任せる → キャンセルされた run の conclusion は `cancelled` で、コミット一覧のチェックアイコンでは失敗と同じ赤い ✕ に見えると報告されている。コミット一覧を健全性の指標に使うなら、待機後に `gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha` で自分のコミットが最新か確かめ、追い越されていたら exit 0 で終える形にする
@@ -176,11 +178,15 @@ jobs:
 - [Why GitHub shows a red X on commits whose deploys succeeded: cancel-in-progress](https://dev.to/mohamedgado/why-github-shows-a-red-x-on-commits-whose-deploys-succeeded-cancel-in-progress-9c2) (dev.to mohamedgado、cancel でデバウンスするとコミットに赤い ✕ が並ぶ事例と、キャンセルせず exit 0 で終える代替) ※2026-11-26 fetch
   > "A GitHub Actions run cancelled by concurrency: cancel-in-progress: true puts a red X on its commit, the same mark a failed run gets."
   > (セクション 冒頭)
-- [Control the concurrency of workflows and jobs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) (GitHub Docs、pending は既定で 1 件・`queue: max` は最大 100 件・`cancel-in-progress: true` と併用不可) ※2026-10-25 確認
+- [Control the concurrency of workflows and jobs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) (GitHub Docs、pending は既定で 1 件・`queue: max` は最大 100 件・`cancel-in-progress: true` と併用不可・待機開始時刻の FIFO で順序は保証されない) ※2026-10-25 確認、2026-11-30 fetch
+  > "Jobs or workflow runs in the same concurrency group are processed in first-in-first-out (FIFO) order according to the time each one started waiting on the concurrency group, not the time each workflow was dispatched."
+- [本番deployを直列化しても、古いコミットが最後に来る](https://zenn.dev/miyakona/articles/serialized-deploy-ships-branch-tip) (Zenn miyakona、直列化後も古いコミットが最後に配信される経路と、順番を得た時点でブランチ先端を配る方式) ※2026-11-30 fetch
+  > "deployがgroupの順番を得た後、checkoutする時点で先端を選びます。"
+  > (セクション "先端を取り直すのは、deployの順番が来てから")
 
 **バージョン**: GitHub Actions
 **確信度**: 高
-**最終更新**: 2026-11-26
+**最終更新**: 2026-11-30
 
 ---
 
