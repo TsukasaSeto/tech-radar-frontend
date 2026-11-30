@@ -5902,3 +5902,65 @@ git "${GIT_SAFE[@]}" diff --no-ext-diff --no-textconv
 **最終更新**: 2026-11-27
 
 ---
+
+### 72. 秘密情報を含むファイルは Claude Code に Read / Edit / Write させない — 編集前スナップショットは `~/.claude/file-history/<session>/` に、読んだ内容は会話記録に平文で残る。触らせた後は `claude purge` で消す
+
+Claude Code はファイル編集ツール（Edit / Write）で変更したファイルの編集前スナップショットを、`/rewind` 用に `~/.claude/file-history/<session>/` へ保存する。会話記録（`~/.claude/projects/<project>/<session>.jsonl`）も含めてローカル保存は暗号化されないため、「`.env` のキーを消して」と頼んで作業ツリーから消えても、キー入りの編集前 `.env` と Read の結果がディスクに残る。秘密情報を含むファイルは `permissions.deny` で Read / Edit とも拒否し、キーの差し替えは人が行う。触らせてしまったときは `claude purge <project-path>` でそのプロジェクトの会話記録・`file-history/` を削除する。
+
+**根拠**:
+- 公式の `.claude` ディレクトリ解説は `file-history/<session>/` を「Claude が変更したファイルの編集前スナップショット」と説明し、保存先が平文であること（暗号化なし・OS のファイル権限だけが保護）と、ツールが `.env` を読むと値が会話記録に書かれることを明記している
+- 自動削除は `cleanupPeriodDays`（既定 30 日・最小 1）経過後で、checkpoint の上限（100 件）を超えた古いスナップショットも削除されるが、各ファイルの最初のスナップショットは削除対象から除かれる（公式）。編集直後〜保持期間中はキー入りのコピーが残り続ける
+- Claude Code 2.1.332 での検証記事は、Edit でも Write でも編集前の `.env` が `@v1` としてキー入りで残り、`/exit` 後も消えず、権限は `-rw-r--r--`（umask 022 の環境）だったと報告している。Bash（`sed -i`）だけで書き換えたファイルはスナップショットが作られなかったが（公式も「Bash だけで変更したファイルは追跡しない」と記載）、Read した時点で値は会話記録に入るため、Bash に回しても漏れは止まらない
+- `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1` でスナップショット自体を作らせないこともできるが、`/rewind` でコードを戻せなくなる。秘密ファイルを扱うセッションに限定した回避策として使う
+
+**コード例**:
+```jsonc
+// Good: .claude/settings.json — 秘密ファイルは読ませず、編集もさせない
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)", "Read(./.env.*)",
+      "Edit(./.env)", "Edit(./.env.*)"
+    ]
+  }
+}
+```
+
+```bash
+# Good: 誤って触らせた後は、値を表示せずに残存を確認してからプロジェクト単位で消す
+D="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+find "$D/file-history" -type f | wc -l
+claude purge ~/work/my-repo --dry-run   # 削除計画だけ表示
+claude purge ~/work/my-repo             # 確認プロンプトの後に削除（会話記録・file-history・history.jsonl の該当行）
+# 加えて、漏れたキーはローテーションする（ローカルに残った時点で「消した」とはみなさない）
+
+# Bad: 「.env から OPENAI_API_KEY を消して」と Claude に編集させ、作業ツリーから消えたので完了とする
+#   → ~/.claude/file-history/<session>/<hash>@v1 にキー入りの編集前 .env が残る
+```
+
+**アンチパターン**:
+- `.gitignore` に入っているから Claude に `.env` を編集させても漏れないと考える（漏れ先は git ではなく `~/.claude` 配下）
+- Read だけ deny して Edit / Write を許可する、またはその逆（どちらの経路でも平文のコピーが残る）
+- `/exit` やセッション終了で `file-history/` が片付くと期待する
+
+**出典引用**:
+> "Transcripts and history are not encrypted at rest. OS file permissions are the only protection."
+> ([Explore the .claude directory](https://code.claude.com/docs/en/claude-directory), セクション "Plaintext storage") ※2026-11-30に実際にfetch成功
+
+> "Pre-edit snapshots of files Claude changed, used for checkpoint restore."
+> ([Explore the .claude directory](https://code.claude.com/docs/en/claude-directory), セクション "Cleaned up automatically") ※2026-11-30に実際にfetch成功
+
+> "変更前の .env がまるごと ~/.claude/file-history/<セッションID>/ に平文でコピーされていました"
+> ([Claude Code に .env のキーを消させても、変更前の .env が ~/.claude/file-history に平文で残る](https://qiita.com/supportapp3/items/6154bbc7c830bc038502), セクション "先に結論") ※2026-11-30に実際にfetch成功
+
+**出典**:
+- [Explore the .claude directory](https://code.claude.com/docs/en/claude-directory) (Claude Code 公式、`file-history/` の内容・自動削除・平文保存・`claude purge`) ※2026-11-30 fetch
+- [Checkpointing](https://code.claude.com/docs/en/checkpointing) (Claude Code 公式、スナップショットの保持と Bash 変更が追跡されない制約) ※2026-11-30 fetch
+- [Environment variables](https://code.claude.com/docs/en/env-vars) (Claude Code 公式、`CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING`) ※2026-11-30 fetch
+- [Claude Code に .env のキーを消させても、変更前の .env が ~/.claude/file-history に平文で残る](https://qiita.com/supportapp3/items/6154bbc7c830bc038502) (Qiita supportapp3、v2.1.332 での Edit / Write / Bash 別の検証結果) ※2026-11-30 fetch
+
+**バージョン**: Claude Code（`claude purge` は v2.1.288+。それ以前は `claude project purge`）
+**確信度**: 高
+**最終更新**: 2026-11-30
+
+---
