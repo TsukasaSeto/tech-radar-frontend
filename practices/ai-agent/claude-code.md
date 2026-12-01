@@ -208,6 +208,7 @@ disallowed-tools: Write Edit
 ```
 
 `allowed-tools` は「この Skill を呼んだターンだけ、列挙したツールを確認なしで使わせる」事前承認で、列挙していないツールも通常の権限設定のもとで使える。`disallowed-tools` は Skill の実行中だけ指定したツールを使える一覧から外す。どちらも次のメッセージを送ると解除される。`settings.json` に Skill 単位の権限キーは無いため、`"skills": {"<name>": {"allowedTools": ...}}` のように書いても何も制限されない。`disallowed-tools: Write Edit` でも Bash から `sed -i` やリダイレクトで書き込めるため、塞ぐ必要がある操作は `permissions.deny` か PreToolUse hook で止める。
+Skill 同梱のスクリプトを事前承認するときは、`Bash(*)` のように広げず、`allowed-tools: Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)` のように Skill ディレクトリを指す `${CLAUDE_SKILL_DIR}` でそのスクリプトだけに絞り、本文からも同じ書き方で呼ぶ。公式 docs によると両方の `${CLAUDE_SKILL_DIR}` が Skill のインストール先に展開されるため、`allowed-tools` のルールが本文で指示したコマンドと一致し、そのスクリプトだけが確認なしで走る（置き場所が変わっても書き換え不要）。
 
 **実装前チェックリスト（抜粋）**:
 - [ ] 1文で目的が言える（「〜と〜」が必要なら分割）
@@ -215,6 +216,7 @@ disallowed-tools: Write Edit
 - [ ] 各ステップの失敗時の動作が明記されている
 - [ ] Skill が使う環境変数の置き場所が決まっている（チーム共通の固定値は `settings.json` の `env`、マシン依存の値や秘密情報はシェルの export。`env` では `${}` が展開されない）
 - [ ] パスが絶対パスまたは `$(git rev-parse --show-toplevel)` 相対
+- [ ] Skill 同梱スクリプトの事前承認は `${CLAUDE_SKILL_DIR}` でそのスクリプトのパスに絞っている
 - [ ] SKILL.md の `allowed-tools` が最小限で、使わせないツールは `disallowed-tools` に、必ず止める操作は `permissions.deny` / PreToolUse hook に置いている
 
 **Plugin API 固有の落とし穴（storehero 観測、2026-05-26）**:
@@ -235,12 +237,15 @@ disallowed-tools: Write Edit
 
 **出典**:
 - [Extend Claude with skills](https://code.claude.com/docs/en/skills) (Claude Code 公式 docs、`allowed-tools` は事前承認でツールを制限しない・`disallowed-tools` は実行中だけツールを外す) ※2026-10-25 確認
+- [Extend Claude with skills](https://code.claude.com/docs/en/skills) (Claude Code 公式 docs、`allowed-tools` で `${CLAUDE_SKILL_DIR}` を使い同梱スクリプトだけを事前承認する書き方) ※2026-12-01 fetch
+  > "The `allowed-tools` rule then matches the exact command the skill body tells Claude to run, so the script runs without prompting."
+- [12/1 の公式ドキュメント更新：スキル・サブエージェントの定義と設定診断の追記](https://qiita.com/akihidem/items/b4bf28a348b8a516ae54) (Qiita akihidem、同記述の追加を報告した記事) ※2026-12-01 fetch
 - [Environment variables](https://code.claude.com/docs/en/env-vars) (Claude Code 公式 docs、"Set variables in settings files": `env` の値は書いたとおりにコピーされ、シェルで処理されないため `~` や `$HOME` は展開されない) ※2026-10-25 確認
 - [All settings](https://code.claude.com/docs/en/settings-reference) (Claude Code 公式 docs、`env` の値はシェルで export した同名の変数を上書きする) ※2026-10-25 確認
 
 **バージョン**: Claude Code（全バージョン共通）
 **確信度**: 中
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-01
 
 ---
 
@@ -2643,6 +2648,7 @@ claude auto-mode config
 - CLAUDE.md に明示的に「残タスクを通知なしに記録するだけで終了することは禁止」と書かなければ、記録が完了シグナルになる
 - 完了条件が書けないのは「プロンプト力の不足」ではなく、タスクがまだ委任できる形になっていないシグナルである。完了条件は検証方法によって3タイプに分類できる：**到達型**（決定的・ゴール既知 → Stop hook で検証スクリプトを実行）、**収束型**（決定的・範囲未知 → 「打ち切り」の定義と試行回数上限を明示）、**ルーブリック＋判定型**（非決定的 → 独立judgeエージェントで十分条件を判定）
 - Stop hook で差し戻すときは、裏で動く作業（テスト・サブエージェント等）を待っている停止まで差し戻さない。公式の 8 回連続差し戻しの上限は Claude がツールを呼ぶたびにリセットされるため、差し戻しのたびに通知を読む・コマンドを走らせる状態だと上限に届かず止まらない。Stop の入力の `background_tasks`（実行中タスクの配列。何も動いていなければ空）が空でない間は差し戻さずに exit 0 する。ただし `background_tasks` には `monitor` や `tail -f` のような常駐のタスクも入る（公式の入力例）ため、常駐タスクを動かしたままのセッションでは完了判定そのものが毎回飛ばされる（必要なら `type` で対象を絞る）。`/goal` を使わず自作した Stop hook が 7.5 秒ごとに差し戻し続け、約 3 時間で 1,314 回差し戻した事例が報告されている
+- 上限で打ち切られた終了は失敗として返らない。直せないテストで Stop hook が 9 回起動して打ち切られた `claude -p` の実行は、終了コード 0・`subtype` が `success`・最終の `result` が空文字だったと報告されている（各条件 1 回の試験）。CI やスクリプトから Stop hook 付きで回すときは、終了コードを完了の判定に使わず、実行後にもう一度テストを走らせて判定する
 - ループ実行のハーネスが弱いと、失敗を量産する。Workflow guard（プロセス制御）・Step guard（手順）・Verdict guard（構造化された判定出力）・Quality gate guard（決定的チェック）・Standards guard（コーディング/テスト規約）の5層でガードを分散配置し、単一の巨大な検証に頼らない
 
 **コード例**:
@@ -2757,9 +2763,13 @@ UI の再設計・認証フローの変更は本タスクに含まない
   > "今回は差し戻しのたびに通知を読むかコマンドを走らせていたので、8回に届かず、効きませんでした。"
   > (セクション "なぜループしたか")
 
+- [Claude Code の Stop フックでテストを検証させた。分かった上限と、効かなかった場面](https://zenn.dev/oaoage/articles/claude-code-stop-hook-test-check) (Zenn oaoage、上限で打ち切られても `claude -p` が成功扱いで終わる観測) ※2026-12-01 fetch
+  > "自動化に使うなら、終了コードを信用せず、最後にもう一度テストを走らせる必要があります。"
+  > (セクション "気づいたこと")
+
 **バージョン**: Claude Code（全バージョン）
 **確信度**: 高
-**最終更新**: 2026-11-15
+**最終更新**: 2026-12-01
 
 ---
 
@@ -4005,18 +4015,20 @@ CLAUDE_CODE_EFFORT_LEVEL=low claude
 
 ### 39. 複数組織で Claude Code を使う場合は `CLAUDE_CONFIG_DIR` を組織ごとに分離し、`direnv` で自動切り替えする
 
-業務委託・複数社契約などで複数組織の Claude Code を同一マシンで使うと、MCP サーバーは一度認証すれば透過的に使えてしまうため、切り替え忘れによる接続先の取り違え（別組織の Sentry / Notion 等に誤接続）に気づきにくい。`CLAUDE_CONFIG_DIR` 環境変数でプロジェクトごとに設定ディレクトリ自体を分離し、`direnv` でディレクトリ移動と同時に自動切り替えする。
+業務委託・複数社契約などで複数組織の Claude Code を同一マシンで使うと、MCP サーバーは一度認証すれば透過的に使えてしまうため、切り替え忘れによる接続先の取り違え（別組織の Sentry / Notion 等に誤接続）に気づきにくい。`CLAUDE_CONFIG_DIR` 環境変数でプロジェクトごとに設定ディレクトリ自体を分離し、`direnv` でディレクトリ移動と同時に自動切り替えする。サブスクリプションのログインでアカウントを分けるなら、同じ `.envrc` で `ANTHROPIC_API_KEY` も `unset` する。
 
 **根拠**:
 - Claude Code は `CLAUDE_CONFIG_DIR`（未設定時は `~/.claude`）配下に `.claude.json`（メイン設定）・`history.jsonl`（プロンプト履歴）を保持する公式の環境変数であり、値を変えるだけで設定一式が丸ごと切り替わる
 - MCP は認証後は透過的に動くため、誤った組織の設定のまま作業しても即座にはエラーにならず、構造的に取り違えに気づきにくい
 - 個人用ディレクトリに戻す際は `export` で空文字を設定するのではなく `unset` を使う必要がある（`export CLAUDE_CONFIG_DIR=""` は「空文字ディレクトリ」として解釈されうる誤りパターン）
+- 認証情報の優先順位では `ANTHROPIC_API_KEY` が `/login` のサブスクリプション OAuth より上にあり、サブスクリプションがあってもキーが環境にあれば承認後はキーが使われる（公式）。設定ディレクトリを分けても、シェルに残ったキーで別組織の API 従量課金に流れる取り違えが起き得ると報告されている
 - MCP サーバー定義は `claude mcp add-json` に `CLAUDE_CONFIG_DIR` を指定した状態で実行することで、既存設定から別の組織用ディレクトリへ個別に移送できる
 
 **コード例**:
 ```bash
 # ~/work/company-a/.envrc（direnv）
 export CLAUDE_CONFIG_DIR="$HOME/.claude-a"
+unset ANTHROPIC_API_KEY   # 残っているとサブスクのログインより優先される
 
 # ~/work/personal/.envrc — 既定に戻す場合は unset を使う（export "" ではない）
 unset CLAUDE_CONFIG_DIR
@@ -4040,9 +4052,19 @@ env CLAUDE_CONFIG_DIR="$HOME/.claude-a" \
 > "MCPは一度認証すれば透過的に使えるからこそ、接続先の取り違えに気づきにくい構造があります。"
 > ([複数社で働くエンジニアのClaude Code環境分離 — CLAUDE_CONFIG_DIR × direnvでMCPの誤連携を防ぐ](https://zenn.dev/shigerufukada/articles/d5d0ea2e7e6dec), セクション "課題") ※2026-08-11に実際にfetch成功
 
+> "If you have an active Claude subscription but also have `ANTHROPIC_API_KEY` set in your environment, Claude Code uses the API key once you approve it."
+> ([Authentication](https://code.claude.com/docs/en/authentication), セクション "Sign in without an API key") ※2026-12-01に実際にfetch成功
+
+**出典**:
+- [複数社で働くエンジニアのClaude Code環境分離 — CLAUDE_CONFIG_DIR × direnvでMCPの誤連携を防ぐ](https://zenn.dev/shigerufukada/articles/d5d0ea2e7e6dec) (Zenn shigerufukada) ※2026-08-11 fetch
+- [Authentication](https://code.claude.com/docs/en/authentication) (Claude Code 公式 docs、"Authentication precedence" で `ANTHROPIC_API_KEY` がサブスクリプション OAuth より優先される) ※2026-12-01 fetch
+- [Claude Code × 複数アカウント | CLAUDE_CONFIG_DIRで仕事用と個人用を分離し、取り違えを防ぐまで](https://zenn.dev/yunisuta/articles/claude-code-config-dir-claudecode-4uwcap) (Zenn yunisuta、`CLAUDE_CONFIG_DIR` 切り替え時に `ANTHROPIC_API_KEY` を外す) ※2026-12-01 fetch
+  > "サブスクでログインしたつもりが API 従量課金で動いていた、という事故につながります。"
+  > (セクション "Step 2: 関数で明示的に切り替える")
+
 **バージョン**: Claude Code（`CLAUDE_CONFIG_DIR` 環境変数搭載バージョン全般、2026年8月時点）
 **確信度**: 中
-**最終更新**: 2026-08-11
+**最終更新**: 2026-12-01
 
 ---
 
@@ -5905,12 +5927,13 @@ git "${GIT_SAFE[@]}" diff --no-ext-diff --no-textconv
 
 ### 72. 秘密情報を含むファイルは Claude Code に Read / Edit / Write させない — 編集前スナップショットは `~/.claude/file-history/<session>/` に、読んだ内容は会話記録に平文で残る。触らせた後は `claude purge` で消す
 
-Claude Code はファイル編集ツール（Edit / Write）で変更したファイルの編集前スナップショットを、`/rewind` 用に `~/.claude/file-history/<session>/` へ保存する。会話記録（`~/.claude/projects/<project>/<session>.jsonl`）も含めてローカル保存は暗号化されないため、「`.env` のキーを消して」と頼んで作業ツリーから消えても、キー入りの編集前 `.env` と Read の結果がディスクに残る。秘密情報を含むファイルは `permissions.deny` で Read / Edit とも拒否し、キーの差し替えは人が行う。触らせてしまったときは `claude purge <project-path>` でそのプロジェクトの会話記録・`file-history/` を削除する。
+Claude Code はファイル編集ツール（Edit / Write）で変更したファイルの編集前スナップショットを、`/rewind` 用に `~/.claude/file-history/<session>/` へ保存する。会話記録（`~/.claude/projects/<project>/<session>.jsonl`）も含めてローカル保存は暗号化されないため、「`.env` のキーを消して」と頼んで作業ツリーから消えても、キー入りの編集前 `.env` と Read の結果がディスクに残る。秘密情報を含むファイルは `permissions.deny` で Read / Edit とも拒否し、キーの差し替えは人が行う。触らせてしまったときは `claude purge <project-path>` でそのプロジェクトの会話記録・`file-history/` を削除する。対話画面にキーを貼ったり打ったりした場合も同じで、入力した文は `history.jsonl` に平文で残るため、キーは対話画面に打たない。
 
 **根拠**:
 - 公式の `.claude` ディレクトリ解説は `file-history/<session>/` を「Claude が変更したファイルの編集前スナップショット」と説明し、保存先が平文であること（暗号化なし・OS のファイル権限だけが保護）と、ツールが `.env` を読むと値が会話記録に書かれることを明記している
 - 自動削除は `cleanupPeriodDays`（既定 30 日・最小 1）経過後で、checkpoint の上限（100 件）を超えた古いスナップショットも削除されるが、各ファイルの最初のスナップショットは削除対象から除かれる（公式）。編集直後〜保持期間中はキー入りのコピーが残り続ける
 - Claude Code 2.1.332 での検証記事は、Edit でも Write でも編集前の `.env` が `@v1` としてキー入りで残り、`/exit` 後も消えず、権限は `-rw-r--r--`（umask 022 の環境）だったと報告している。Bash（`sed -i`）だけで書き換えたファイルはスナップショットが作られなかったが（公式も「Bash だけで変更したファイルは追跡しない」と記載）、Read した時点で値は会話記録に入るため、Bash に回しても漏れは止まらない
+- 対話画面に入力したプロンプトは `~/.claude/history.jsonl` に保存され（↑キーの呼び出し・`Ctrl+R` 検索用）、公式は自動削除の対象外（"Kept until you delete them"）に分類している。Claude Code 2.1.333 での検証記事は、キー入りの 1 行がそのまま `display` に入り、`/clear`・`/exit` 後も残って、同じフォルダで起動し直すと↑キーで入力欄に出たと報告している。`claude purge <project-path>` はそのフォルダで入力した行を `history.jsonl` から消す。秘密を扱う作業だけのセッションは `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1` で起動すると、プロンプト履歴と会話記録をディスクに書かない（公式。`--resume`・`--continue`・↑キーの履歴にも出なくなる）
 - `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1` でスナップショット自体を作らせないこともできるが、`/rewind` でコードを戻せなくなる。秘密ファイルを扱うセッションに限定した回避策として使う
 
 **コード例**:
@@ -5942,6 +5965,7 @@ claude purge ~/work/my-repo             # 確認プロンプトの後に削除�
 - `.gitignore` に入っているから Claude に `.env` を編集させても漏れないと考える（漏れ先は git ではなく `~/.claude` 配下）
 - Read だけ deny して Edit / Write を許可する、またはその逆（どちらの経路でも平文のコピーが残る）
 - `/exit` やセッション終了で `file-history/` が片付くと期待する
+- 対話画面に「この `API_KEY=...` で接続テストして」と打ち、`/clear` すれば消えたと考える（`history.jsonl` の行は残る）
 
 **出典引用**:
 > "Transcripts and history are not encrypted at rest. OS file permissions are the only protection."
@@ -5953,14 +5977,20 @@ claude purge ~/work/my-repo             # 確認プロンプトの後に削除�
 > "変更前の .env がまるごと ~/.claude/file-history/<セッションID>/ に平文でコピーされていました"
 > ([Claude Code に .env のキーを消させても、変更前の .env が ~/.claude/file-history に平文で残る](https://qiita.com/supportapp3/items/6154bbc7c830bc038502), セクション "先に結論") ※2026-11-30に実際にfetch成功
 
+> "Set to `1` to skip writing prompt history and session transcripts to disk."
+> ([Environment variables](https://code.claude.com/docs/en/env-vars), セクション "Variables" の `CLAUDE_CODE_SKIP_PROMPT_HISTORY`) ※2026-12-01に実際にfetch成功
+
 **出典**:
 - [Explore the .claude directory](https://code.claude.com/docs/en/claude-directory) (Claude Code 公式、`file-history/` の内容・自動削除・平文保存・`claude purge`) ※2026-11-30 fetch
 - [Checkpointing](https://code.claude.com/docs/en/checkpointing) (Claude Code 公式、スナップショットの保持と Bash 変更が追跡されない制約) ※2026-11-30 fetch
 - [Environment variables](https://code.claude.com/docs/en/env-vars) (Claude Code 公式、`CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING`) ※2026-11-30 fetch
 - [Claude Code に .env のキーを消させても、変更前の .env が ~/.claude/file-history に平文で残る](https://qiita.com/supportapp3/items/6154bbc7c830bc038502) (Qiita supportapp3、v2.1.332 での Edit / Write / Bash 別の検証結果) ※2026-11-30 fetch
+- [Claude Code の対話画面に貼った API キーは ~/.claude/history.jsonl に平文で残る：/clear 後も↑キーで出てきて、claude purge で消えた（Claude Code 2.1.333で確認）](https://qiita.com/supportapp3/items/f0c4d59a1a43d08e9a9e) (Qiita supportapp3、対話画面の入力が `history.jsonl` に残る・`CLAUDE_CODE_SKIP_PROMPT_HISTORY` と `claude purge` の検証) ※2026-12-01 fetch
+  > "伏せ字にはなっていません"
+  > (セクション "打ったキーがそのまま入る")
 
 **バージョン**: Claude Code（`claude purge` は v2.1.288+。それ以前は `claude project purge`）
 **確信度**: 高
-**最終更新**: 2026-11-30
+**最終更新**: 2026-12-01
 
 ---

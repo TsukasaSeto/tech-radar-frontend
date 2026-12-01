@@ -854,6 +854,68 @@ Sentry.init({
 
 ---
 
+### 12. 広告ブロッカーで落ちる Sentry イベントは、SDK 11.13+ のマネージドトンネル（ブラウザ `tunnel: true` + サーバー `serveTunnelIntegration`）で自社オリジン経由にする — 固定パスの自作トンネルや `tunnelRoute` は使わない
+
+広告ブロッカーは Sentry の ingest ドメインへのリクエストを落とすため、一部ユーザーのエラーとトレースが届かず、届かなかった件数も分からない。Sentry JavaScript SDK 11.13.0 以降では、ブラウザ側の `Sentry.init` に `tunnel: true`、サーバー側の `Sentry.init` に `Sentry.serveTunnelIntegration()` を足すだけで、DSN から導いたパスで自社オリジン経由の転送が組まれる。Next.js / TanStack Start の `tunnelRoute` や固定パスの自作トンネルを使っていれば外して移行する。ブラウザとサーバーで DSN が違うときは、ブラウザの DSN を `allowedDsns` に列挙する。
+
+**根拠**:
+- 公式ドキュメントは、ブラウザがイベントを DSN から導いたパス（例 `/qpo967`）に送り、サーバーが Sentry へ転送する仕組みを v11.13.0 から提供している。パスは DSN のハッシュなので、ブラウザとサーバーのビルドが別プロセスでも、ローリングデプロイで旧バンドルが残っていても一致する（ビルドごとのランダムパスでは分割ビルドと資産のずれで 404 になっていたと Sentry 自身が説明している）
+- 固定パス（以前の `/monitoring` 等）はブロックリストに載る。Sentry は「固定パスはまさにブロックリストに載るものなので、自作の固定パストンネルは移行を検討する」と案内している
+- 転送エンドポイントはオープンプロキシになり得るため、`serveTunnelIntegration` は `allowedDsns` に載った DSN（サーバー自身の DSN は常に許可）のエンベロープだけを転送し、Cookie は転送しない。DSN をローテーションするとパスも変わるので、旧ビルドが消えるまで新旧両方の DSN を `allowedDsns` に並べる
+- トンネルはサーバー SDK が有効なときだけ動く。サーバー側で DSN が無い・`enabled: false` のときはブラウザのイベントが失われる（公式）
+- 転送はアプリの認証 middleware や CSRF チェックより前（ランタイムのリクエスト入口）で応答するため、ログイン前のイベントも落ちない。Vercel 上の Next.js ではビルド時に SDK がルートファイルを書き出す（Sentry ブログ）
+- トンネル経由のイベントは自社サーバー（Serverless Function 等）の実行コストになる。トレースのサンプリング率を高いまま有効化するとコストが跳ねる点は #2 の `tunnelRoute` の事例と同じ
+
+**コード例**:
+```ts
+// Good: instrumentation-client.ts（ブラウザ）— DSN から導いたパスへ送る
+Sentry.init({
+  dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
+  tunnel: true,
+});
+
+// Good: サーバー側の Sentry.init — トンネル要求に応答し、許可した DSN のイベントだけ転送する
+Sentry.init({
+  dsn: process.env.SENTRY_DSN,
+  integrations: [
+    Sentry.serveTunnelIntegration({
+      // サーバー自身の DSN は常に許可。ブラウザが別 DSN ならここに列挙する
+      allowedDsns: [process.env.NEXT_PUBLIC_SENTRY_DSN!],
+    }),
+  ],
+});
+```
+
+```ts
+// Bad: 固定パスのトンネル（ブロックリストに載る）
+Sentry.init({ dsn, tunnel: "/monitoring" });
+
+// Bad: SDK 11.13+ に上げた後も next.config の withSentryConfig に tunnelRoute を残す
+// withSentryConfig(nextConfig, { tunnelRoute: "/monitoring" });
+```
+
+**アンチパターン**:
+- 受け取ったものを何でも Sentry に転送する自作トンネル（DSN を検査しないオープンプロキシになる）
+- 動作確認をせずに導入を終える。広告ブロッカーを有効にしたブラウザでエラーを起こし、Network タブで自社オリジンのパスへの POST が 200 を返すことを確かめる（公式の確認手順）
+
+**出典引用**:
+> "Ad blockers often block requests to Sentry, so your events never arrive."
+> ([Tunneling for Browser JavaScript](https://docs.sentry.io/platforms/javascript/configuration/tunneling/), セクション "Tunneling for Browser JavaScript") ※2026-12-01に実際にfetch成功
+
+> "A forwarding endpoint is an allowlist, not a pipe."
+> ([Digging better tunnels: keeping Sentry events from getting lost to ad blockers](https://blog.sentry.io/sentry-tunnel-ad-blockers/), セクション "What we learned") ※2026-12-01に実際にfetch成功
+
+**出典**:
+- [Tunneling for Browser JavaScript](https://docs.sentry.io/platforms/javascript/configuration/tunneling/) (Sentry 公式 docs、v11.13.0 からの `tunnel: true`・`allowedDsns`・サーバー SDK 無効時の制約・確認手順) ※2026-12-01 fetch
+- [serveTunnelIntegration](https://docs.sentry.io/platforms/javascript/guides/node/configuration/integrations/servetunnel/) (Sentry 公式 docs、インテグレーションのオプション) ※2026-12-01 fetch
+- [Digging better tunnels: keeping Sentry events from getting lost to ad blockers](https://blog.sentry.io/sentry-tunnel-ad-blockers/) (Sentry Blog、DSN ハッシュのパス・転送の allowlist・Next.js on Vercel の扱い・`tunnelRoute` からの移行) ※2026-12-01 fetch
+
+**バージョン**: Sentry JavaScript SDK 11.13.0+
+**確信度**: 高
+**最終更新**: 2026-12-01
+
+---
+
 ## 関連プラクティス
 
 - [`architecture/error-handling.md`](../architecture/error-handling.md) - Next.js エラー境界の設計

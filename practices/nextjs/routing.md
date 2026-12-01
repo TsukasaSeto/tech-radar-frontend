@@ -272,6 +272,8 @@ App Router の SEO 対策は3つのファイルで構成する。
 - `sitemap.ts` / `robots.ts` はルートに置くだけで Next.js が自動的に `/sitemap.xml` / `/robots.txt` として配信
 - `metadata` と `generateMetadata` は Server Component でのみサポートされる（公式）。公式は page.tsx を Server Component のまま保ち、Client Component を別ファイルに分ける方法を示している。親の layout.tsx に metadata を置く方法もあるが、その layout 配下のすべてのページに効く
 - `params` は Promise で渡されるので `await` して読む（v16 で同期アクセスは削除された）
+- `generateSitemaps` で分割した sitemap 関数の `id` も v16.0.0 から `Promise<string>` になった（公式の Version History）。`Number(await props.id)` で数値に直して使う。Next.js 15 の `{ id: number }` の書き方のままだと型チェックもビルドも通り、生成された全ファイルの URL が `NaN` になったと報告されている。分割した sitemap の index ファイルは Next.js が作らないため、`robots.ts` の `sitemap` に各ファイルの URL を並べる
+- Cache Components 有効時に `lastModified: new Date()` と書くと、`/sitemap.xml` がリクエストごとに描画され（ビルド出力で `ƒ`）、`<lastmod>` がリクエストのたびに変わったと報告されている。ページごとに実際の更新日を保持して返す
 
 **コード例**:
 ```tsx
@@ -344,11 +346,15 @@ export function DashboardClient() {
 - [Next.js App RouterでSSG+SEOページを100枚量産する設計パターン](https://zenn.dev/keisuke58/articles/nextjs-ssg-seo-100pages) (Zenn / 2026-05) ※2026-05-06に実際にfetch成功
 - [Next.js Docs: generateMetadata](https://nextjs.org/docs/app/api-reference/functions/generate-metadata) (Next.js 公式、Server Component 限定である点と、page を Server Component のまま Client Component を分ける方法) ※2026-10-25 確認
   > "The `metadata` object and `generateMetadata` function exports are **only supported in Server Components**."
-- [Next.js Docs: sitemap.xml](https://nextjs.org/docs/app/api-reference/file-conventions/metadata/sitemap) (Next.js 公式) ※2026-10-25 確認
+- [Next.js Docs: sitemap.xml](https://nextjs.org/docs/app/api-reference/file-conventions/metadata/sitemap) (Next.js 公式、v16.0.0 で `generateSitemaps` の `id` が Promise に変更) ※2026-12-01 fetch
+  > "id is now a promise that resolves to a string." (Version History, v16.0.0)
+- [Next.js 16 sitemap.ts and robots.ts: NaN URLs, a lastmod that changes every request](https://dev.to/nandot12/nextjs-16-sitemapts-and-robotsts-nan-urls-a-lastmod-that-changes-every-request-and-4-more-5c2j) (dev.to nandot12、Next.js 16.4.6 での `id` の NaN・`lastModified: new Date()`・index 非生成の実測) ※2026-12-01 fetch
+  > "The build passed with no warning, and all three generated files contained this:"
+  > (セクション "3. generateSitemaps: id is now a Promise<string>")
 
 **バージョン**: Next.js 15+（`params` は Promise。v14 以前は同期オブジェクト）
 **確信度**: 高（Metadata API の仕様は公式ドキュメントで確認）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-01
 
 ---
 
