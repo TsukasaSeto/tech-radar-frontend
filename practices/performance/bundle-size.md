@@ -304,6 +304,7 @@ HTML:                                  Cache-Control: no-cache（+ ETag / Last-M
 - 依存ライブラリの追加・アップデートでバンドルサイズが無自覚に増大するリスクがある
 - CI で size budget を設定することで、レグレッションを自動検出できる
 - PRごとにサイズ差分をコメントで可視化することでレビュー品質が向上する
+- Next.js 16.5+ では `next build --analyze` で本番ビルドと同時にバンドルレポート（`.next/diagnostics/analyze`）を出せる。`next analyze --output` を別に回す 2 回目のコンパイルが要らず、レポートの JS / CSS / ソースマップがデプロイする本番ビルドと一致する（公式）
 
 **コード例**:
 ```yaml
@@ -331,6 +332,7 @@ jobs:
 
       - name: Build
         run: npm run build
+        # Next.js 16.5+ なら同じビルドでレポートも出す: npx next build --analyze
 
       # bundlesize パッケージでサイズ上限を検証
       - name: Check bundle size limits
@@ -357,10 +359,13 @@ package.json に置く bundlesize の設定。App Router のクライアント J
 **出典**:
 - [bundlesize GitHub](https://github.com/siddharthkp/bundlesize) (siddharthkp / OSS)
 - [Next.js Docs: Optimizing package bundling](https://nextjs.org/docs/app/guides/package-bundling) (Next.js公式)
+- [Next.js 16.5](https://nextjs.org/blog/next-16-5) (Next.js 公式ブログ、`next build --analyze` で本番ビルド中にレポートを生成) ※2026-12-02 fetch
+  > "This lets you avoid running a second compilation of your app, and also guarantees that the JavaScript, CSS, and source maps you see in the bundle report match your production deployment exactly."
+  > (セクション "Bundle reports can now be generated during builds")
 
-**バージョン**: Next.js 13+, GitHub Actions
+**バージョン**: Next.js 13+, GitHub Actions（`next build --analyze` は Next.js 16.5+）
 **確信度**: 中
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-02
 
 ---
 

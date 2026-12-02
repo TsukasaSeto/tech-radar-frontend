@@ -441,3 +441,67 @@ function useDisplayedTheme() {
 **最終更新**: 2026-09-10
 
 ---
+
+### 8. Server Component のレンダー中に Cookie を書き込まない — `cookies().set()` / `.delete()` は Server Function か Route Handler に置き、共通 fetcher の中にも隠さない
+
+`(await cookies()).get()` はどこでも読めるが、`.set()` / `.delete()` は Server Function（Server Action）か Route Handler でしか動かない。Server Component はストリーミングでボディを送り始めている可能性があり、HTTP ではボディの後から `Set-Cookie` ヘッダーを足せないためである。Server Component から呼ばれうる共通 fetcher に「API の `Set-Cookie` をブラウザへ引き継ぐ」処理を入れない。`'use server'` を付けた関数でも、Server Component から直接 `await` すればレンダー中の呼び出しになり、同じエラーになる。
+
+**根拠**:
+- 公式 docs は、HTTP がストリーミング開始後の Cookie 設定を許さないため `.set` は Server Function か Route Handler で使う、と説明している。Server Component のレンダー中は Cookie の設定をサポートしない
+- 検証記事は、Route Handler 経由では動いていた共通 fetcher（API の `Set-Cookie` を `cookieStore.set()` で転送）を新機能で Server Component から呼んだ途端にエラーになった事例を報告している。呼び出し元によって成否が変わる関数になる
+- `'use server'` は関数をクライアントから呼べるエンドポイントにするディレクティブで、実行コンテキストは切り替えない。Server Component から呼べば、ただの関数呼び出しとしてレンダー中に実行される
+- Cookie の更新はブラウザへの指示（`Set-Cookie`）であり、レンダーに置く副作用ではない。Proxy（旧 Middleware）では `cookies()` ではなく `NextResponse` のレスポンスヘッダー経由で書く
+
+**コード例**:
+```ts
+// Bad: Server Component から呼ばれうる共通 fetcher で Cookie を書く
+// → Route Handler 経由では動くが、Server Component から呼ぶとエラーになる
+export async function fetcher(path: string) {
+  const res = await fetch(`${API_BASE}${path}`);
+  const setCookie = res.headers.get('set-cookie');
+  if (setCookie) (await cookies()).set(parseCookie(setCookie));
+  return res.json();
+}
+
+// Bad: 'use server' を付けても、レンダー中に直接 await すれば同じ
+export default async function Page() {
+  await saveSession(token); // saveSession は 'use server' だが、ここではただの関数呼び出し
+  return <Screen />;
+}
+```
+
+```ts
+// Good: fetcher は読むだけ。書き込みはクライアントから呼ぶ Server Action か Route Handler に寄せる
+// app/actions/session.ts
+'use server';
+import { cookies } from 'next/headers';
+
+export async function refreshSession() {
+  const res = await fetch(`${API_BASE}/session/refresh`, { method: 'POST' });
+  const { token } = await res.json();
+  (await cookies()).set('session', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });
+}
+```
+
+**アンチパターン**:
+- `cookies().set()` を書いた箇所だけを探す（エラーの原因はヘルパー関数の奥にあることが多い）
+- エラーを消すためにヘルパーのファイルへ `'use server'` を足して終わりにする
+
+**出典引用**:
+> "HTTP does not allow setting cookies after streaming starts, so you must use .set in a Server Function or Route Handler."
+> ([Next.js Docs: cookies](https://nextjs.org/docs/app/api-reference/functions/cookies), セクション "Good to know") ※2026-12-02に実際にfetch成功
+
+> ""use server" はその関数を「クライアントから呼び出し可能なエンドポイントにする」ディレクティブであり、実行コンテキストを切り替えるものではありません。"
+> ([Next.js App RouterでCookie操作制約について — Server ActionとRoute Handlerの使い分け](https://zenn.dev/wn_engineering/articles/99acbb3b5c6d17), セクション "パターン2: "use server" を付けただけでは解決しない") ※2026-12-02に実際にfetch成功
+
+**出典**:
+- [Next.js Docs: cookies](https://nextjs.org/docs/app/api-reference/functions/cookies) (Next.js 公式 docs、書き込みは Server Function / Route Handler のみ・Server Component のレンダー中は未サポート) ※2026-12-02 fetch
+  > "Setting cookies is not supported during Server Component rendering. To modify cookies, invoke a Server Function from the client or use a Route Handler."
+  > (セクション "Understanding Cookie Behavior in Server Components")
+- [Next.js App RouterでCookie操作制約について — Server ActionとRoute Handlerの使い分け](https://zenn.dev/wn_engineering/articles/99acbb3b5c6d17) (Zenn、共通 fetcher に隠れた Cookie 書き込みと `'use server'` の誤解の事例) ※2026-12-02 fetch
+
+**バージョン**: Next.js 15+（`cookies()` は非同期。16 で `await` 必須）
+**確信度**: 高
+**最終更新**: 2026-12-02
+
+---

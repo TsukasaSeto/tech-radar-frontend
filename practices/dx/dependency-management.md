@@ -369,6 +369,7 @@ strictPeerDependencies: true  # 不一致を error にする
 - bundle に乗らなくても install 時間とリスクは残る
 - `knip` / `depcheck` は静的解析で未使用 export / 未使用 deps を検出
 - CI に組み込めば自動防御
+- テストからだけ import されているファイルは既定モードでは「使用中」と判定され消し忘れが残る。Knip の production mode（`knip --production`、`entry` / `project` の本番パターンに `!` を付ける）は出荷するコードだけを解析し、テスト専用になったコードも未使用として報告する（公式）。CI では既定モードと production mode の両方を回す運用が報告されている
 
 **`knip` セットアップ**:
 ```bash
@@ -482,10 +483,15 @@ pnpm dlx license-checker --failOn 'GPL;AGPL'
 - [knip](https://knip.dev/) (knip)
 - [depcheck](https://github.com/depcheck/depcheck) (depcheck)
 - [license-checker](https://github.com/davglass/license-checker)
+- [Production Mode - Knip docs (webpro-nl/knip `packages/docs/src/content/docs/features/production-mode.md`)](https://github.com/webpro-nl/knip/blob/main/packages/docs/src/content/docs/features/production-mode.md) (Knip 公式 docs のソース、`--production` と `!` 付きパターン) ※2026-12-02 fetch
+  > "Knip features a "production mode" to focus only on the code that you ship."
+  > (セクション冒頭)
+- [使われなくなったコードを、Knip で検出する](https://zenn.dev/gobo_cello/articles/detect-unused-code-with-knip) (Zenn、呼び出し元を消した後にテストだけが参照するファイルを production mode で検出する例) ※2026-12-02 fetch
+  > "production mode の利点は、テストからは参照されているが本番では使用されていないコードを dead code として検出できることにある。"
 
 **バージョン**: knip 5+
 **確信度**: 高
-**最終更新**: 2026-05-16
+**最終更新**: 2026-12-02
 
 ---
 

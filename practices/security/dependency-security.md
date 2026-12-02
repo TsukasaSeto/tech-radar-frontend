@@ -1198,6 +1198,7 @@ Next.js は 2026-07-13 に、それまでの unscheduled ad-hoc パッチ運用�
 - 月次の枠外でも out-of-band の臨時リリースが出る。2026-10-14 には 9月リリースから上流依存の遅延で見送られた修正を含む v16.4.1 / v15.5.28 が公開され、`use cache` 関数が typed array を複数返す場合の認証不要 RCE（Critical、回避策なし）、SVG の Image Optimization 経由の RCE（Critical、Next.js を glibc 系 Linux で動かしている場合に影響。回避策は Next.js が使う `sharp` を 0.35.5 以上にすること）、Server Actions を使う App Router の DoS（High）を修正した。告知を見たら次の月次枠を待たず、当日中に使用中の系列の修正版へ更新する（`npm install next@16.4.1` / `npm install next@15.5.28`。`next@latest` は 15 系から 16 系のようにメジャーを跨ぐので緊急パッチには使わない）
 - 2026-10-27 の事前告知は、11/3（火）の月次リリースで medium 7 件を修正すると予告し、詳細アドバイザリ・影響バージョン・手順はリリースと同時に公開するとした。深刻度が medium でも、告知日から公開日までに検証環境と担当を確保し、公開後に対象バージョンを確認してから適用する
 - 2026-11-03 の月次リリース（v16.4.5 / v15.5.29）は、予告の「medium 7 件」より重い **High 1 件 + Medium 6 件**（計 7 件）だった。High は `unstable_cache` と `use cache` を併用した際のテナント間キャッシュ漏えい（GHSA-mfr8-8qww-v76h）で、残りも `use cache` のキャッシュ識別・Edge ルートの `x-middleware-set-cookie`・Image Optimization の SVG 判定など。事前告知の最大深刻度は変わりうるため、公開当日にアドバイザリを読み直して緊急度を再判定する（キャッシュ側の対策は `nextjs/caching.md` Rule #12）
+- 2026-12-01 の事前告知は、12/15（火）の月次リリースで high 8・medium 1・low 1 件（Vercel の Next.js 統合の medium 1 件も同時）を修正すると予告し、修正は 12/2 に出る 16.5.0 以降の **16.5.x 系に載る**と明記した。マイナー更新の検証に時間がかかるチーム向けに、通常 1 週間の予告を 2 週間にしている。修正が最新マイナーの系列に載るため、マイナー版の更新を後回しにしているチームはパッチ日までにマイナー更新の検証を済ませておく
 
 **運用への組み込み方**:
 - Next.js Blog（`https://nextjs.org/blog`）を月次で確認するプロセスを CI/リリース計画に組み込む（Renovate/Dependabot の自動 PR だけに頼らず、深刻度と告知内容を人が確認する）
@@ -1205,6 +1206,7 @@ Next.js は 2026-07-13 に、それまでの unscheduled ad-hoc パッチ運用�
 - ad-hoc（緊急）パッチの告知は深刻度に関わらず最優先でトリアージする
 - 16.4 以降は `next build` の脆弱性通知を CI ログで拾えるようにし、告知を見落としても既知の脆弱な版のままリリースしない
 - 告知に「Critical を含む」と書かれていたら、公開当日にアドバイザリを読んで対象バージョンを確認し、同日中に patch を適用できるよう日程を空けておく（詳細は公開当日まで出ない前提で計画する）
+- 事前告知に「パッチは 16.5.x 系に載る」のように修正版の系列が書かれていたら、現行のマイナー版と比べ、マイナー更新が必要なら告知直後から検証を始める
 - 告知の「回避策なし」「Cache Components / Server Actions を使うアプリのみ影響」といった適用条件を確認し、自アプリが該当しなくても（告知が "upgrade immediately even if ..." と明記する場合）アップグレードを優先する
 
 **出典引用**:
@@ -1223,6 +1225,9 @@ Next.js は 2026-07-13 に、それまでの unscheduled ad-hoc パッチ運用�
 - [Next.js Security Update for a Critical Upstream Issue](https://nextjs.org/blog/nextjs-security-update-september-22-2026) (Next.js 公式ブログ、`next/og` RCE の out-of-band 緊急パッチの実例) ※2026-09-23 fetch
 - [September 2026 Security Release](https://nextjs.org/blog/september-2026-security-release) (Next.js 公式ブログ、9/30 リリースで修正された 7 件（high 1・medium 5・low 1）と `next dev` MCP エンドポイントの修正) ※2026-09-30 fetch
 - [November 2026 Security Release](https://nextjs.org/blog/november-2026-security-release) (Next.js 公式ブログ、v16.4.5 / v15.5.29 で High 1 件・Medium 6 件を修正。予告時の「medium 7 件」から最大深刻度が上がった) ※2026-11-03 fetch
+- [Upcoming Next.js December Security Release](https://nextjs.org/blog/upcoming-nextjs-security-release-december-2026) (Next.js 公式ブログ、12/15 に high 8 件を含む月次リリースを 2 週間前に予告。修正は 16.5.x 系) ※2026-12-02 fetch
+  > "Please note: we expect to release Next.js 16.5.0 on Wednesday, December 2. This means that the security patch will be on the 16.5.x line."
+  > (セクション "Upcoming December release")
 - [Upcoming Next.js November Security Release](https://nextjs.org/blog/upcoming-nextjs-security-release-november-2026) (Next.js 公式ブログ、11/3 に medium 7 件の月次リリースを事前告知) ※2026-10-28 fetch
 - [Upcoming Next.js September Security Release](https://nextjs.org/blog/upcoming-nextjs-security-release-september-2026) (Next.js 公式ブログ、9/29・9/30 の追記: 16.3.7 にはセキュリティ修正が含まれない、critical・high の 2 件は後日のリリースに回す) ※2026-10-25 確認（routine-followup マージ時の修正）
 - [Upcoming Next.js Security Update for Upstream Vulnerabilities](https://nextjs.org/blog/upcoming-nextjs-security-update-october-2026) (Next.js 公式ブログ、上流依存の Critical 2件・High 1件を対象とする 2026-10-14 の臨時アップデート事前告知) ※2026-10-08 fetch
@@ -1236,7 +1241,7 @@ Next.js は 2026-07-13 に、それまでの unscheduled ad-hoc パッチ運用�
 
 **バージョン**: Next.js 16.2+ / 15.5+（2026-11-03 時点の修正版は 16.4.5 / 15.5.29（10-14 は 16.4.1 / 15.5.28）。`next/og` の Node.js `ImageResponse` RCE 対策は 16.3.6 以降で 15.x は対象外）
 **確信度**: 高
-**最終更新**: 2026-11-17
+**最終更新**: 2026-12-02
 
 ---
 

@@ -3422,6 +3422,7 @@ Next.js 16.3 以降、`next dev` 起動時に AGENTS.md へのポインタが自
 - **発火条件はエージェント検出ベースで、人間のみの開発では起動しない** — `@vercel/detect-agent` 相当の判定で AI エージェントのセッションを検知した時だけ書き込みが走るため、人間だけで作業している間は AGENTS.md が勝手に生成・更新されることはない
 - **モノレポでは `next` パッケージへの相対パス解決に注意が必要** — AGENTS.md からの相対パスでコンテンツを解決するため、リポジトリルートから `next` が直接見えない構成（ワークスペース跨ぎ）だと解決に失敗しうる。配置場所を検証してから運用に乗せる
 - **Next.js 16.4 の `next upgrade --agent` と `experimental.agentUpgrade` でバージョンアップもエージェントに委譲できる** — 現行バージョンの確認・移行ガイド・codemod・検証手順をエージェントに渡し、`next dev` / `next build` 時に更新を通知する（`'security'` が既定 / `'latest'` / `false`）。`experimental.agentFeedback` はエージェントが作る不具合レポート草稿をブラウザで確認し、送信を選んだ時だけ送る（テレメトリ有効が前提、CI では動かない）
+- **Next.js 16.5 の `next upgrade --ci` で、アップグレードを GitHub Actions の定期実行に載せられる** — 対象（セキュリティアドバイザリのみ / 新しい安定版すべて）とエージェント（Codex / Claude Code）を選ぶと、ワークフローを追加する PR を開き、認証情報をリポジトリの secrets に置く手順を案内する。マージ後は毎日新リリースを確認し、方針に合えばエージェントがアップグレードして結果を PR にする。マージ前のレビューは人が行う
 
 **コード例**:
 ```bash
@@ -3485,10 +3486,13 @@ curl https://nextjs.org/docs/llms.txt
 - [Next.js 16.3で入ったAGENTS.md自動生成を実際に検証する](https://zenn.dev/orisend/articles/nextjs-agents-md-auto-generation) (Zenn、管理ブロックの保持範囲・エージェント検出ベースの発火条件・モノレポでの相対パス解決を実機検証) ※2026-08-11に実際にfetch成功
 - [Next.js 16.4](https://nextjs.org/blog/next-16-4) (Next.js 公式ブログ、`next upgrade --agent` / `experimental.agentUpgrade` / `agentFeedback`) ※2026-10-06 fetch
   > "The new `--agent` option for `next upgrade` helps your agent upgrade your app from start to finish."
+- [Next.js 16.5](https://nextjs.org/blog/next-16-5) (Next.js 公式ブログ、`next upgrade --ci` による定期アップグレード) ※2026-12-02 fetch
+  > "Once merged, the workflow checks for a new release every day. When one matches your policy, the agent upgrades the app and opens a pull request with the result for you to review."
+  > (セクション "Automatically upgrade your app in CI")
 
-**バージョン**: Next.js 16.3+（`next upgrade --agent` / `agentUpgrade` は 16.4+）
+**バージョン**: Next.js 16.3+（`next upgrade --agent` / `agentUpgrade` は 16.4+、`next upgrade --ci` は 16.5+）
 **確信度**: 高（公式ブログ一次情報 + 実機検証記事）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-02
 
 ---
 
@@ -4680,6 +4684,8 @@ cron / launchd / CI から回す `claude -p` は、ツール拒否が **終了�
 - `--output-format text` では `permission_denials` が見えない
 - サブエージェント定義の `model:` が無効（存在しない名前）でも、メインの `claude -p` は終了コード 0・`is_error: false`・`subtype: success` で終わり、404 は Agent ツールの結果と標準エラーにしか出なかったと報告されている（Claude Code 2.1.305 / 2.1.318、Windows 11 で実測）。サブエージェントに任せた成果物も実在確認の対象に含める。サブエージェントのモデルは呼び出し時の `model` → 定義の `model` → `CLAUDE_CODE_SUBAGENT_MODEL` → メインのモデルの順に決まる（公式 docs）ため、どこに無効な名前が残っているかもこの順で探す
 - 公式 docs によれば v2.1.302 より前は、フィーチャーフラグを取得しない構成（サードパーティプロバイダーや `DISABLE_TELEMETRY` など）で `-p` 実行が auto モードで始まりうる場合があった。以後は Manual 固定のため、挙動をバージョン間で揃えたいなら `--permission-mode` を明示する
+- `claude -p` の終了コードはレビュー結果も表さない。CI で `/code-review` を回しても指摘が何件あっても 0 で終わるため、プロンプトで最終行に判定行（例 `REVIEW_RESULT: PASS|FAIL`）を出させてシェルで読み、「指摘あり（exit 1）」と「レビュー自体の失敗・判定行なし（exit 2）」を分けると、API キー切れで全 PR が赤くなったときに指摘と取り違えずに済むと報告されている
+- 止め方でも終了コードが変わる。SIGINT で止めた `claude -p` は 0 で終わったと報告されており（Claude Code 2.1.319）、公式 docs も SIGINT は進行中のターンを終えさせ、SIGTERM は 143 で終了してそのターンの result を残さないと説明している。タイムアウトで止めた実行を成功と数えないよう、監視側は SIGTERM で止め、「自分で止めたか」と `result` イベントの `subtype` で完走を判定する
 - `--json-schema` 付きの `claude -p` でも、スキーマ違反の指示でモデルが諦めると `subtype: "success"`・終了コード 0 のまま `structured_output` キーが無い結果になりうる。わざと違反させた 33 回のうち終了コード 1 になったのは 1 回だけだったと報告されている（Claude Code 2.1.296 / Haiku）。`subtype == "success"` かつ `structured_output` に値がある場合だけ成功とみなす
 
 **コード例**:
@@ -4729,10 +4735,17 @@ claude -p "..." --output-format text && echo done
 - [Claude Code の selected model エラー: モデル指定の優先順位とサブエージェントを claude -p で実測](https://zenn.dev/yorusuzu/articles/claude-code-selected-model-issue) (Zenn、サブエージェントの `model:` が無効でもメインは exit 0 で終わる実測) ※2026-11-11 fetch
   > "サブエージェントだけは違います。定義の model: が無効でも、メインの実行は終了コード 0 のまま終わります。"（セクション "1. 先に結論: 切り分けの 3 手"）
 - [Create custom subagents](https://code.claude.com/docs/en/sub-agents) (Claude Code 公式 docs、"Choose a model": サブエージェントのモデル決定順) ※2026-11-11 fetch
+- [GitHub Actions で /code-review を PR ごとに回す — claude -p の終了コードで「指摘ありのときだけ」CI を落とす](https://qiita.com/joinclass/items/a4acc01630666876587b) (Qiita joinclass、判定行で exit 0 / 1 / 2 を分ける CI スクリプト) ※2026-12-02 fetch
+  > "claude -p は処理が正常に終われば、指摘が10件あっても終了コード 0 を返します。"
+  > (セクション "前提：claude -p の終了コードは「指摘の有無」を表さない")
+- [claude -p を自動で回すときの落とし穴 4 つ](https://zenn.dev/usagit/articles/fb43046996fbf0) (Zenn ウサギット、SIGINT では 0・SIGTERM では 143 で終わる実測と、result イベントで完走を判定する呼び出し例) ※2026-12-02 fetch
+  > "SIGINT を受けた claude -p は、自分から終わって 0 を返しました。SIGTERM なら 143 です。"
+  > (セクション "4 つの中身")
+- [Run Claude Code programmatically](https://code.claude.com/docs/en/headless) (Claude Code 公式 docs、SIGTERM で止めると終了コード 143・進行中のターンの result は記録されない) ※2026-12-02 fetch
 
 **バージョン**: Claude Code 2.1.x（2.1.293 で実測。権限モードの既定は 2.1.302+ で Manual）
 **確信度**: 高（異なる著者 2 記事 + コード例、パターン2）
-**最終更新**: 2026-11-11
+**最終更新**: 2026-12-02
 
 ---
 
@@ -5934,6 +5947,7 @@ Claude Code はファイル編集ツール（Edit / Write）で変更したフ�
 - 自動削除は `cleanupPeriodDays`（既定 30 日・最小 1）経過後で、checkpoint の上限（100 件）を超えた古いスナップショットも削除されるが、各ファイルの最初のスナップショットは削除対象から除かれる（公式）。編集直後〜保持期間中はキー入りのコピーが残り続ける
 - Claude Code 2.1.332 での検証記事は、Edit でも Write でも編集前の `.env` が `@v1` としてキー入りで残り、`/exit` 後も消えず、権限は `-rw-r--r--`（umask 022 の環境）だったと報告している。Bash（`sed -i`）だけで書き換えたファイルはスナップショットが作られなかったが（公式も「Bash だけで変更したファイルは追跡しない」と記載）、Read した時点で値は会話記録に入るため、Bash に回しても漏れは止まらない
 - 対話画面に入力したプロンプトは `~/.claude/history.jsonl` に保存され（↑キーの呼び出し・`Ctrl+R` 検索用）、公式は自動削除の対象外（"Kept until you delete them"）に分類している。Claude Code 2.1.333 での検証記事は、キー入りの 1 行がそのまま `display` に入り、`/clear`・`/exit` 後も残って、同じフォルダで起動し直すと↑キーで入力欄に出たと報告している。`claude purge <project-path>` はそのフォルダで入力した行を `history.jsonl` から消す。秘密を扱う作業だけのセッションは `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1` で起動すると、プロンプト履歴と会話記録をディスクに書かない（公式。`--resume`・`--continue`・↑キーの履歴にも出なくなる）
+- メモリ調査用の隠しコマンド `/heapdump` が書き出す `<session-id>.heapsnapshot`（`~/Desktop`、無ければホーム直下）は、公式 docs が「会話全文と認証情報を含むプロセス内のすべての文字列」を含むと警告している。Claude Code 2.1.334 での検証記事は、対話画面に打ったキー・環境変数 `ANTHROPIC_API_KEY`・ツールで読ませた `.env` の値・`.mcp.json` の Authorization ヘッダーがすべて平文で入り、`/exit` 後も `claude purge` 後も残ったと報告している（同時に出る `-diagnostics.json` には入っていなかった）。メモリの不具合報告に添付するのは `-diagnostics.json` だけにし、調べ終えた `.heapsnapshot` は手で削除する
 - `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1` でスナップショット自体を作らせないこともできるが、`/rewind` でコードを戻せなくなる。秘密ファイルを扱うセッションに限定した回避策として使う
 
 **コード例**:
@@ -5956,6 +5970,8 @@ find "$D/file-history" -type f | wc -l
 claude purge ~/work/my-repo --dry-run   # 削除計画だけ表示
 claude purge ~/work/my-repo             # 確認プロンプトの後に削除（会話記録・file-history・history.jsonl の該当行）
 # 加えて、漏れたキーはローテーションする（ローカルに残った時点で「消した」とはみなさない）
+# /heapdump の .heapsnapshot は claude purge の対象外。調べ終えたら手で消す
+rm -f ~/Desktop/*.heapsnapshot ~/*.heapsnapshot
 
 # Bad: 「.env から OPENAI_API_KEY を消して」と Claude に編集させ、作業ツリーから消えたので完了とする
 #   → ~/.claude/file-history/<session>/<hash>@v1 にキー入りの編集前 .env が残る
@@ -5966,6 +5982,7 @@ claude purge ~/work/my-repo             # 確認プロンプトの後に削除�
 - Read だけ deny して Edit / Write を許可する、またはその逆（どちらの経路でも平文のコピーが残る）
 - `/exit` やセッション終了で `file-history/` が片付くと期待する
 - 対話画面に「この `API_KEY=...` で接続テストして」と打ち、`/clear` すれば消えたと考える（`history.jsonl` の行は残る）
+- `/heapdump` の `.heapsnapshot` を公開 Issue に添付する、またはデスクトップに置いたままにする
 
 **出典引用**:
 > "Transcripts and history are not encrypted at rest. OS file permissions are the only protection."
@@ -5988,9 +6005,14 @@ claude purge ~/work/my-repo             # 確認プロンプトの後に削除�
 - [Claude Code の対話画面に貼った API キーは ~/.claude/history.jsonl に平文で残る：/clear 後も↑キーで出てきて、claude purge で消えた（Claude Code 2.1.333で確認）](https://qiita.com/supportapp3/items/f0c4d59a1a43d08e9a9e) (Qiita supportapp3、対話画面の入力が `history.jsonl` に残る・`CLAUDE_CODE_SKIP_PROMPT_HISTORY` と `claude purge` の検証) ※2026-12-01 fetch
   > "伏せ字にはなっていません"
   > (セクション "打ったキーがそのまま入る")
+- [Troubleshooting](https://code.claude.com/docs/en/troubleshooting) (Claude Code 公式、"High CPU or memory usage": `/heapdump` の出力先と `.heapsnapshot` を共有しない警告) ※2026-12-02 fetch
+  > "The `.heapsnapshot` file contains every string in the process, including your full conversation and credentials."
+- [Claude Code の /heapdump が書き出す .heapsnapshot には、貼った API キーも環境変数のキーも MCP のヘッダーも平文で入る：/exit 後も残り、claude purge でも消えなかった（Claude Code 2.1.334で確認）](https://qiita.com/supportapp3/items/e13d1dff5a2dabd09ef8) (Qiita supportapp3、`.heapsnapshot` に入るキーの種類と `claude purge` 後も残る検証) ※2026-12-02 fetch
+  > "/exit で閉じたあとも、2つのファイルはそのまま残っていました。"
+  > (セクション "/exit しても、claude purge しても残る")
 
 **バージョン**: Claude Code（`claude purge` は v2.1.288+。それ以前は `claude project purge`）
 **確信度**: 高
-**最終更新**: 2026-12-01
+**最終更新**: 2026-12-02
 
 ---

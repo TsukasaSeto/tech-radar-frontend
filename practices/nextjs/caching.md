@@ -909,3 +909,50 @@ async function getProfile(userKey: Uint8Array) {
 **最終更新**: 2026-11-15
 
 ---
+
+### 13. `'use cache: remote'` 関数では `process.env` を動的に読まない — Next.js 16.5 のデプロイ間キャッシュ再利用が効かなくなる
+
+Next.js 16.5 から、`'use cache: remote'` の関数はコードと依存が変わっていなければ、前のデプロイのキャッシュエントリを新しいデプロイでも使い回せる。Turbopack が関数本体・推移的な import・関数が読む環境変数からキャッシュキーを作るためで、それまではキーにビルド / デプロイ ID が入り、無関係なページを直しただけでも再デプロイのたびにキャッシュが空になっていた。依存を解析しきれない関数はデプロイ単位のキーに戻るため、キャッシュ関数の中では `process.env.DATABASE_URL` のように環境変数を名前で直接読み、`process.env[name]` や `parseConfig(process.env)` のような動的な読み方をしない。
+
+**根拠**:
+- 公式ブログによると、16.5 の Turbopack はキャッシュ関数とその依存を走査し、関数本体・依存コード・読む環境変数からキーを作る。対象の関数のコードと依存が変わっていなければ、新しいデプロイが前のデプロイのエントリを使える
+- 期限切れと再検証は従来どおり動き、推移的な import か読んでいる環境変数のどれかが変われば再利用をやめる
+- Turbopack が依存を決めきれない関数は、従来どおりデプロイ固有のキーに戻る。公式はその典型として `process.env[variable]` や `parseConfig(process.env)` のような動的アクセスを挙げている
+- 再利用できないと、再デプロイ直後の最初の呼び出しが毎回データベースなどへ問い合わせる
+
+**コード例**:
+```ts
+// app/catalog/data.ts
+import { db } from '@/lib/db';
+
+// Good: 環境変数は名前で直接読む → 依存が解析でき、無関係な再デプロイではエントリを再利用できる
+export async function getProduct(id: string) {
+  'use cache: remote';
+  const region = process.env.CATALOG_REGION;
+  return db.product.findUnique({ where: { id, region } });
+}
+
+// Bad: 動的なキーや env オブジェクトごと渡す → デプロイ固有のキーに戻り、再デプロイのたびにキャッシュが空になる
+export async function getProductBad(id: string, key: string) {
+  'use cache: remote';
+  const config = parseConfig(process.env); // または process.env[key]
+  return db.product.findUnique({ where: { id, region: config.region } });
+}
+```
+
+**アンチパターン**:
+- 設定読み込みヘルパーに `process.env` を丸ごと渡し、その戻り値を `'use cache: remote'` の関数の中で使う
+- 16.5 に上げれば全 `'use cache: remote'` 関数が自動でデプロイをまたいで再利用されると考え、ヒット率を確かめない
+
+**出典引用**:
+> "Notably, this happens when accessing process.env in a dynamic way, such as process.env[variable] or parseConfig(process.env)."
+> ([Next.js 16.5](https://nextjs.org/blog/next-16-5), セクション "Cross-deployment caching") ※2026-12-02に実際にfetch成功
+
+**出典**:
+- [Next.js 16.5](https://nextjs.org/blog/next-16-5) (Next.js 公式ブログ、`'use cache: remote'` のデプロイ間キャッシュ再利用とキーの作り方) ※2026-12-02 fetch
+
+**バージョン**: Next.js 16.5+（Turbopack、`'use cache: remote'`）
+**確信度**: 高
+**最終更新**: 2026-12-02
+
+---
