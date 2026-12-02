@@ -854,7 +854,7 @@ Sentry.init({
 
 ---
 
-### 12. 広告ブロッカーで落ちる Sentry イベントは、SDK 11.13+ のマネージドトンネル（ブラウザ `tunnel: true` + サーバー `serveTunnelIntegration`）で自社オリジン経由にする — 固定パスの自作トンネルや `tunnelRoute` は使わない
+### 12. 広告ブロッカーで落ちる Sentry イベントは、SDK 11.13+ のマネージドトンネル（ブラウザ `tunnel: true` + サーバー `serveTunnelIntegration`）で自社オリジン経由にする — 固定パスの自作トンネルや `tunnelRoute` は使わない（Vercel 上でセッション確認の proxy がトンネルを止める場合だけ、SDK の固定パス + `matcher` 除外にする）
 
 広告ブロッカーは Sentry の ingest ドメインへのリクエストを落とすため、一部ユーザーのエラーとトレースが届かず、届かなかった件数も分からない。Sentry JavaScript SDK 11.13.0 以降では、ブラウザ側の `Sentry.init` に `tunnel: true`、サーバー側の `Sentry.init` に `Sentry.serveTunnelIntegration()` を足すだけで、DSN から導いたパスで自社オリジン経由の転送が組まれる。Next.js / TanStack Start の `tunnelRoute` や固定パスの自作トンネルを使っていれば外して移行する。ブラウザとサーバーで DSN が違うときは、ブラウザの DSN を `allowedDsns` に列挙する。
 
@@ -863,7 +863,7 @@ Sentry.init({
 - 固定パス（以前の `/monitoring` 等）はブロックリストに載る。Sentry は「固定パスはまさにブロックリストに載るものなので、自作の固定パストンネルは移行を検討する」と案内している
 - 転送エンドポイントはオープンプロキシになり得るため、`serveTunnelIntegration` は `allowedDsns` に載った DSN（サーバー自身の DSN は常に許可）のエンベロープだけを転送し、Cookie は転送しない。DSN をローテーションするとパスも変わるので、旧ビルドが消えるまで新旧両方の DSN を `allowedDsns` に並べる
 - トンネルはサーバー SDK が有効なときだけ動く。サーバー側で DSN が無い・`enabled: false` のときはブラウザのイベントが失われる（公式）
-- 転送はアプリの認証 middleware や CSRF チェックより前（ランタイムのリクエスト入口）で応答するため、ログイン前のイベントも落ちない。Vercel 上の Next.js ではビルド時に SDK がルートファイルを書き出す（Sentry ブログ）
+- 転送はアプリの認証 middleware や CSRF チェックより前（ランタイムのリクエスト入口）で応答するため、ログイン前のイベントも落ちない。Vercel 上の Next.js ではビルド時に SDK がルートファイルを書き出す（Sentry ブログ）。ただし Next.js 向け公式ガイドによると、Vercel では `withSentryConfig` が追加するそのルートより前に `proxy.ts` / `middleware.ts` が走る。セッションの無いリクエストを止める proxy があればトンネル要求も止まるため、ブラウザの `tunnel: "/monitoring"` とサーバーの `serveTunnelIntegration({ path: "/monitoring" })` で固定パスにそろえ、proxy の `matcher` から除外する。止めない proxy でも、除外しないとイベントごとにセッション確認（Supabase 等）が走ったと報告されている
 - トンネル経由のイベントは自社サーバー（Serverless Function 等）の実行コストになる。トレースのサンプリング率を高いまま有効化するとコストが跳ねる点は #2 の `tunnelRoute` の事例と同じ
 
 **コード例**:
@@ -887,7 +887,19 @@ Sentry.init({
 ```
 
 ```ts
-// Bad: 固定パスのトンネル（ブロックリストに載る）
+// Good (Vercel + セッションを要求する proxy.ts): SDK の固定パスにそろえ、proxy の対象から外す
+// instrumentation-client.ts
+Sentry.init({ dsn: process.env.NEXT_PUBLIC_SENTRY_DSN, tunnel: "/monitoring" });
+// sentry.server.config.ts / sentry.edge.config.ts
+Sentry.init({ dsn: process.env.SENTRY_DSN, integrations: [Sentry.serveTunnelIntegration({ path: "/monitoring" })] });
+// proxy.ts
+export const config = {
+  matcher: ["/((?!monitoring|_next/static|_next/image|favicon.ico).*)"],
+};
+```
+
+```ts
+// Bad: 認証 proxy で止められない構成なのに固定パスにする（ブロックリストに載る）
 Sentry.init({ dsn, tunnel: "/monitoring" });
 
 // Bad: SDK 11.13+ に上げた後も next.config の withSentryConfig に tunnelRoute を残す
@@ -909,10 +921,14 @@ Sentry.init({ dsn, tunnel: "/monitoring" });
 - [Tunneling for Browser JavaScript](https://docs.sentry.io/platforms/javascript/configuration/tunneling/) (Sentry 公式 docs、v11.13.0 からの `tunnel: true`・`allowedDsns`・サーバー SDK 無効時の制約・確認手順) ※2026-12-01 fetch
 - [serveTunnelIntegration](https://docs.sentry.io/platforms/javascript/guides/node/configuration/integrations/servetunnel/) (Sentry 公式 docs、インテグレーションのオプション) ※2026-12-01 fetch
 - [Digging better tunnels: keeping Sentry events from getting lost to ad blockers](https://blog.sentry.io/sentry-tunnel-ad-blockers/) (Sentry Blog、DSN ハッシュのパス・転送の allowlist・Next.js on Vercel の扱い・`tunnelRoute` からの移行) ※2026-12-01 fetch
+- [Set Up a Tunnel (Next.js)](https://docs.sentry.io/platforms/javascript/guides/nextjs/configuration/tunneling/) (Sentry 公式 docs、Vercel では proxy / middleware がトンネルのルートより前に走る・固定パスと `matcher` 除外) ※2026-12-02 fetch
+  > "If your middleware blocks requests, for example ones without a session, use a fixed path and exclude it in the matcher"
+  > (セクション "Add the Integration to Your Server")
+- [【2026年版】Next.js(Vercel)にSentryを無料枠で導入する｜PII対策・ソースマップ・つまずき対応まで](https://zenn.dev/taruroma/articles/b05f8b8f4b1ba6) (Zenn、`/monitoring` が認証 proxy を通りリクエストごとにセッション確認が走った事例と、既存の `matcher` との統合) ※2026-12-02 fetch
 
 **バージョン**: Sentry JavaScript SDK 11.13.0+
 **確信度**: 高
-**最終更新**: 2026-12-01
+**最終更新**: 2026-12-02
 
 ---
 

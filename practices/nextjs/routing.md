@@ -704,6 +704,7 @@ html {
 - `navigation()` はプリフェッチ時に対象を除外しナビゲーション時に描画、`prefetch()` はルートのシェルに入るはずのキャッシュ内容を除外し明示プリフェッチまで遅延する
 - 遅延する部分は `<Suspense>` で囲み、フォールバックを用意する
 - 先読みの粒度を「全部」か「なし」の二択にせず、段階ごとに調整できる
+- Next.js 16.5 では、次に押される可能性が高い 1 本のリンク（「次の未読」ボタン等）だけ `<Link prefetch="navigation">` にすると、`await navigation()` で遅延した内容も含めて対象ページのキャッシュ済みコンテンツを全部先読みする。一覧の多数のリンクは通常の `prefetch` のまま、確度の高いリンクだけ積極的にする
 
 **コード例**:
 ```tsx
@@ -727,9 +728,13 @@ async function Thread({ id }: { id: string }) {
   const thread = await getThread(id);
   return thread.map((m) => <div key={m.id}>{m.body}</div>);
 }
+
+// Good (16.5+): 押される確度が高い 1 本だけ、遅延分も含めて全部先読みする
+<Link href={`/message/${nextUnreadId}`} prefetch="navigation">次の未読</Link>
 ```
 
 **アンチパターン**:
+- 一覧の全リンクに `prefetch="navigation"` を付ける（`navigation()` で遅延した意味がなくなる）
 - 重いデータを含むページへのリンクすべてに `prefetch` を付け、使われない先読みでサーバー負荷を増やす
 - 負荷を理由に `prefetch` を外して読み込み状態を復活させる（段階的な遅延で両立できる）
 
@@ -739,10 +744,13 @@ async function Thread({ id }: { id: string }) {
 
 **出典**:
 - [Next.js 16.4](https://nextjs.org/blog/next-16-4) (Next.js 公式ブログ、2026-10-06公開) ※2026-10-06に実際にfetch成功
+- [Next.js 16.5](https://nextjs.org/blog/next-16-5) (Next.js 公式ブログ、リンク単位の `prefetch="navigation"`) ※2026-12-02 fetch
+  > "In Next.js 16.5, you can use <Link prefetch='navigation'> to prefetch all cached content for a target page, even content that would otherwise be deferred by await navigation():"
+  > (セクション "Per-link navigation prefetching")
 
-**バージョン**: Next.js 16.4+（`cacheComponents: true` + `partialPrefetching: true`）
+**バージョン**: Next.js 16.4+（`cacheComponents: true` + `partialPrefetching: true`）、`prefetch="navigation"` は 16.5+
 **確信度**: 高（Next.js 公式ブログ）
-**最終更新**: 2026-10-06
+**最終更新**: 2026-12-02
 
 ---
 
