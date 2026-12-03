@@ -400,3 +400,82 @@ export function Panel({ table }) {
 **最終更新**: 2026-11-02
 
 ---
+
+### 8. 非表示にしても state を残したい UI は条件付きレンダーではなく `<Activity mode>` で切り替え、DOM 由来の副作用は Effect のクリーンアップで止める
+
+`{isVisible && <Page />}` で隠すとアンマウントされ、state と DOM が破棄されて再表示時は初期状態に戻る。React 19.2 の `<Activity mode={isVisible ? 'visible' : 'hidden'}>` は、hidden の間は子を `display: none` で隠しつつ state と DOM を保持し、Effect は破棄（クリーンアップ）する。再び visible になると以前の state で表示を戻し、Effect を作り直す。タブ・サイドパネル・次に開かれそうな画面のように「また表示される可能性が高い UI」に使う。
+
+**根拠**:
+- 公式: hidden の間も子は新しい props に応じて再レンダーされるが、他のコンテンツより低い優先度で行われる。Effect は破棄されるので、隠れた UI の購読などは止まる
+- 公式: hidden でも DOM は破棄されないため、DOM 自体が持つ副作用は残る。例として `<video>` はアンマウントなら再生が止まるが、Activity で隠しただけでは音声が流れ続ける。`ref` を使った Effect のクリーンアップで `pause()` するなど、アンマウント前提で書いていた後始末を Effect のクリーンアップに移す
+- 公式: hidden の Activity で次に表示されそうな部分を事前レンダーできるが、事前に取得されるのは Suspense を起動するデータ源（`use` で読む Promise など）だけで、Effect の中で取得するデータは対象外
+- 公式: 問題のある Effect を早めに見つけるには `<StrictMode>` を使う（Activity のアンマウント・マウントを積極的に実行する）
+- 公式: hidden の Activity の中でテキストだけを返すコンポーネントは、表示の切り替えを適用する DOM 要素がないため何も描画されない
+- `display: none` の切り替えでも state と DOM は残るが、Effect は動き続ける。Effect を止めたいかどうかで使い分ける（Zenn 記事の比較）
+
+**コード例**:
+```tsx
+import { Activity, useLayoutEffect, useRef, useState } from 'react';
+
+// Good: タブを隠しても入力途中の state と DOM を保持し、隠れている間の Effect は止める
+function Tabs() {
+  const [tab, setTab] = useState<'home' | 'video'>('home');
+  return (
+    <>
+      <TabButtons current={tab} onChange={setTab} />
+      <Activity mode={tab === 'home' ? 'visible' : 'hidden'}>
+        <Home />
+      </Activity>
+      <Activity mode={tab === 'video' ? 'visible' : 'hidden'}>
+        <VideoTab />
+      </Activity>
+    </>
+  );
+}
+
+// Good: DOM が残っても再生が続かないよう、クリーンアップで止める
+function VideoTab() {
+  const ref = useRef<HTMLVideoElement>(null);
+  useLayoutEffect(() => {
+    const video = ref.current;
+    return () => {
+      video?.pause();
+    };
+  }, []);
+  return <video ref={ref} src="/intro.mp4" controls />;
+}
+
+// Bad: 条件付きレンダーで隠すと、戻ったときに入力途中の state が消える
+function TabsBad() {
+  const [tab, setTab] = useState<'home' | 'video'>('home');
+  return (
+    <>
+      <TabButtons current={tab} onChange={setTab} />
+      {tab === 'home' && <Home />}
+      {tab === 'video' && <VideoTab />}
+    </>
+  );
+}
+```
+
+**アンチパターン**:
+- state を残すためだけに、各タブの state を親へ持ち上げて巨大化させる
+- 後始末をアンマウント任せにして Effect のクリーンアップを書かない（Activity で隠しただけでは `<video>` の再生などが続く）
+- Activity の事前レンダーで、Effect 内の `fetch` も先に走ると期待する
+
+**出典引用**:
+> "When an Activity boundary is hidden, React will visually hide its children using the display: "none" CSS property. It will also destroy their Effects, cleaning up any active subscriptions."
+> ([<Activity> – React](https://react.dev/reference/react/Activity), セクション "Reference") ※2026-12-03に実際にfetch成功
+
+> "Most notably, since a hidden component’s DOM is not destroyed, any side effects from that DOM will persist, even after the component is hidden."
+> ([<Activity> – React](https://react.dev/reference/react/Activity), セクション "Troubleshooting" > "My hidden components have unwanted side effects") ※2026-12-03に実際にfetch成功
+
+**出典**:
+- [<Activity> – React](https://react.dev/reference/react/Activity) (React 公式 docs、hidden 時の挙動・DOM 由来の副作用・事前レンダーの対象・StrictMode での検出) ※2026-12-03に実際にfetch成功
+- [React v19.2 で出た `<Activity>` とは？](https://zenn.dev/gobo_cello/articles/react-activity-component) (Zenn、条件付きレンダー・`display: none` との比較) ※2026-12-03 fetch
+
+**バージョン**: React 19.2+
+**確信度**: 高（React 公式 docs）
+**最終更新**: 2026-12-03
+
+---

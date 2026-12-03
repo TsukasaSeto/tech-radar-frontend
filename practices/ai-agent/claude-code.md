@@ -477,6 +477,7 @@ CLAUDE.md に全ルールを直接書かずに、`.claude/rules/` ディレク�
 - `paths` フロントマターを設定すると、対象ファイルを読む・書く・編集したとき（`cat` / `head` など読み取りとみなされる Bash コマンドを含む）にだけルールが読み込まれる（条件付き読み込み / Select 戦略）
 - CLAUDE.md を目次として詳細を rules/ に委譲することで、トークン消費を最大 1/3 に削減できた事例がある
 - 使用頻度の低いルールは `.claude/skills/` に `disable-model-invocation: true` で置くと呼び出すまでトークン0
+- `paths` を付けない rules は起動時に `.claude/CLAUDE.md` と同じ優先度で読み込まれる（公式）。CLAUDE.md から rules へ移すだけではトークンは減らないので、移すルールには必ず `paths` を付け、全ターンで効かせたいものだけを CLAUDE.md に残す
 - HTML コメント `<!-- -->` はコンテキスト注入前に除去されるためトークン0（内部メモに活用できる）
 - タスクのフェーズ境界（調査完了→実装開始など）で `/clear` を実行する Compress 戦略は、前フェーズの不要な会話コンテキストを消去し、新フェーズに必要な情報のみで再スタートできる。情報を「入れる」だけでは不十分で、「何を入れないか」「いつ入れるか」を設計する必要がある
 
@@ -587,10 +588,14 @@ jq -n --arg ctx "$(cat "$rule_file")" \
 **出典**:
 - [How Claude remembers your project](https://code.claude.com/docs/en/memory) (Claude Code 公式 docs、`paths` 付きルールは Read / Write / Edit と読み取りとみなされる Bash コマンドで読み込まれる) ※2026-10-25 確認
 - [Hooks reference](https://code.claude.com/docs/en/hooks) (Claude Code 公式 docs、command hook の入力は stdin の JSON) ※2026-10-25 確認
+- [How Claude remembers your project](https://code.claude.com/docs/en/memory) (Claude Code 公式 docs、`paths` のない rules は起動時に `.claude/CLAUDE.md` と同じ優先度で読み込まれる) ※2026-12-03に実際にfetch成功
+  > "Rules without `paths` frontmatter are loaded at launch with the same priority as `.claude/CLAUDE.md`."
+- [Claude Code のサブエージェント・hook・rules、どこに何を置くか ― Luup Android の構成とその理由](https://zenn.dev/luup_developers/articles/android-mt-20261203) (Zenn / Luup Developers、読み込まれるタイミングで CLAUDE.md・rules・skills・agents・hooks・docs の置き場所を決め、CLAUDE.md を 413 行から 53 行に縮めた。rules には必ず `paths` を付ける運用) ※2026-12-03 fetch
+  > 「paths を指定しない rules は起動時に必ず読み込まれるので、CLAUDE.md に書くのと変わりません。」
 
 **バージョン**: Claude Code（全バージョン共通）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-03
 
 ---
 
