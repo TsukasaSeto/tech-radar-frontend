@@ -1413,17 +1413,19 @@ runs:
 
 ---
 
-### 16. GitHub Actions の依存は workflow dependency lockfile（`actions.lock`）で固定し、CI で鮮度を検証する（2026-10-28 GA）
+### 16. GitHub Actions の依存は workflow dependency lockfile（`actions.lock`）で固定し、CI で鮮度を検証する — reusable workflow の呼び出しは対象外なので完全長 SHA で固定する（2026-10-28 GA）
 
-タグやブランチは後から動かせるため、同じ `uses:` 参照でも次回実行時に別コードを指しうる。GitHub が 2026-10-14 に public preview で公開し、2026-10-28 に一般提供（GA）とした workflow dependency lockfile は、レビュー済みのコミットを `.github/workflows/actions.lock` に記録し、workflow ファイル側は通常の参照のまま実行時は記録済みコミットを使わせる。Rule #9 の SHA ピン留めを `uses:` ごとに手で書き換える代わりに、推移的依存（アクション内部の `uses:`）と呼び出す reusable workflow まで一括で固定できる（reusable workflow の中の依存は、その workflow を定義しているリポジトリの lockfile が固定する）。
+タグやブランチは後から動かせるため、同じ `uses:` 参照でも次回実行時に別コードを指しうる。GitHub が 2026-10-14 に public preview で公開し、2026-10-28 に一般提供（GA）とした workflow dependency lockfile は、レビュー済みのコミットを `.github/workflows/actions.lock` に記録し、workflow ファイル側は通常の参照のまま実行時は記録済みコミットを使わせる。Rule #9 の SHA ピン留めを `uses:` ごとに手で書き換える代わりに、推移的依存（アクション内部の `uses:`）まで一括で固定できる。ただし reusable workflow の呼び出し（`jobs.<job_id>.uses`）は lockfile では固定されないため、従来どおり完全長のコミット SHA で参照する（reusable workflow の中の依存は、その workflow を定義しているリポジトリの lockfile が固定する）。
 
 **根拠**:
 - 公式 changelog: ロックは「依存が安全か」を判定しない。`Locking does not determine whether the dependency itself is safe, so review dependencies before locking them.` — ロック前のレビューが前提
-- 公式 docs は、lockfile を導入したリポジトリでは workflow ファイル内の SHA ピン留めは不要になるとしている。ただし lockfile にない依存（未 onboard の workflow を含む）は従来どおり完全長 SHA が必要で、workflow 単位で段階的に移行する
+- 公式 docs は、lockfile を導入したリポジトリでは workflow ファイル内の SHA ピン留めは不要になるとしている（lockfile が対象にするアクションについて。reusable workflow の呼び出しは対象外）。ただし lockfile にない依存（未 onboard の workflow を含む）は従来どおり完全長 SHA が必要で、workflow 単位で段階的に移行する
 - onboard 済み workflow は全依存に lockfile エントリが必要になる（公式）。依存を追加・削除したら `gh actions-lock` を再実行し、PR では `gh actions-lock --verify` で lockfile が古くないかを検証する。古いとエラーで終了するため、必須チェックにできる（公式）
 - Dependabot version updates は onboard 済み workflow の lockfile エントリを同じ PR で再生成する。ロック更新が人手の作業にならない
 - lockfile は「差分を読む人がいて初めてセキュリティ統制になる」。レビュー時は変更された `commit`、`owner_id` / `repo_id` の変化、新規の推移的 `uses:`、`workflows` セクションから消えた workflow を確認する
-- reusable workflow の呼び出しは lockfile に記録されるが、reusable workflow の中の依存は呼び出し側の lockfile の対象外で、定義しているリポジトリの lockfile が担う（公式）。共有 workflow を置くリポジトリから先に onboard する。なお第三者検証記事は、拡張 v0.2.0 で job レベルの reusable workflow 呼び出しが記録されなかったと報告しているため、生成された lockfile に呼び出しが入っているかを確認する
+- reusable workflow の呼び出し（`jobs.<job_id>.uses`）は lockfile では固定されない。公式 docs は「固定するなら完全長のコミット SHA で参照する」としている（2026-12-03 時点の公式 docs。以前の版の本ルールは「呼び出しは lockfile に記録される」と書いていたが、公式の現行記述に合わせて修正した。第三者検証記事が拡張 v0.2.0 で job レベルの呼び出しが記録されなかったと報告していたのとも整合する）。reusable workflow の中の依存は呼び出し側の lockfile の対象外で、定義しているリポジトリの lockfile が担う（公式）。共有 workflow を置くリポジトリから先に onboard する
+- 実行時、ロックしたコミットが記録したタグ・ブランチから到達できない場合（フォークにだけ存在するコミットや、タグの付け替えで外れたコミット）は、GitHub がその実行を拒否する（公式）。onboard 済みのアクションでは、SHA ピン留めだけでは防げないフォーク由来のコミット（impostor commit）を GitHub 側が実行時に弾く（OWASP GitHub Actions Security Cheat Sheet も同旨）
+- lockfile が固定するのは「どのアクションのコードが動くか」だけで、入力値・シークレット・ランナーイメージは対象外（公式）
 - 制約（GA 時点）: 対象は GitHub Enterprise Cloud（データレジデンシー含む）/ Team / Free で、GHES は含まれない（preview 時の公式 changelog。GA の changelog も同じプランを挙げている）。GA 後は Enterprise / organization / repository の管理者が「Require lockfile」ポリシーで導入を強制できる（公式 changelog）。コンテナイメージのタグがロックされない点は第三者検証記事による
 
 **コード例**:
@@ -1449,10 +1451,21 @@ dependencies:
         repo_id: ...
 ```
 
+```yaml
+# reusable workflow の呼び出しは lockfile の対象外 — 完全長 SHA で固定する
+jobs:
+  deploy:
+    # Good
+    uses: octo-org/shared-workflows/.github/workflows/deploy.yml@0123456789abcdef0123456789abcdef01234567 # v2.3.0
+    # Bad: lockfile があってもタグの付け替えで別コードが動く
+    # uses: octo-org/shared-workflows/.github/workflows/deploy.yml@v2
+```
+
 **アンチパターン**:
 - lockfile を生成しただけでレビューせずマージする（悪意ある更新を固定化しうる）
 - `@v7` や `@v7.0.1` のようなタグ参照のまま放置する（タグは force push で書き換えられうる。2026 年 3 月の `aquasecurity/trivy-action` への攻撃では、ほとんどのバージョンタグが書き換えられたと報告されている）
 - onboard していない workflow があるのに「SHA ピン留めは不要になった」と判断して Rule #9 を外す
+- lockfile を入れたからと reusable workflow の呼び出しを `@v1` / `@main` のまま残す（lockfile では固定されない）
 
 **出典引用**:
 > "Locking does not determine whether the dependency itself is safe, so review dependencies before locking them."
@@ -1471,8 +1484,12 @@ dependencies:
 - [What Are GitHub Actions Lockfiles, and Do They Replace SHA Pinning?](https://dev.to/alisa_hester_1/what-are-github-actions-lockfiles-and-do-they-replace-sha-pinning-3kg0) (dev.to、`--verify` 検証・レビュー観点・reusable workflow の制約を第三者検証) ※2026-10-24に実際にfetch成功
 - [Locking action dependencies in a repository's workflows](https://docs.github.com/en/actions/how-tos/secure-your-work/lock-workflow-dependencies) (GitHub Docs、onboard 済み workflow では Dependabot の version update が同じ PR で lockfile エントリを再生成する。workflow の onboard は Dependabot が代行しない。reusable workflow の依存は定義側のリポジトリの lockfile が担い、共有 workflow のリポジトリから先に onboard する) ※2026-10-25 確認
 - [Workflow dependency lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles) (GitHub Docs、onboard 済み workflow は全依存が lockfile に必要。推移的依存と reusable workflow を固定し、reusable workflow の中の依存は定義側の lockfile。lockfile を導入したリポジトリでは workflow ファイル内の SHA ピン留めは不要) ※2026-10-25 確認
+- [Workflow dependency lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles) (GitHub Docs、2026-12-03 再確認: reusable workflow の呼び出し `jobs.<job_id>.uses` は固定されず完全長 SHA で参照する。フォークにだけ存在する・到達できないコミットは実行時に拒否。入力値・シークレット・ランナーイメージは対象外) ※2026-12-03に実際にfetch成功
+  > "It doesn't pin calls to reusable workflows (`jobs.<job_id>.uses`). To pin a reusable workflow, reference it by its full commit SHA."
+- [docs: add workflow dep lockfile guidance to GitHub Actions cheat sheet (#3083)](https://github.com/OWASP/CheatSheetSeries/commit/77be18837a107ccf5cbcefc9d6b148b4e6f1f44e) (OWASP GitHub Actions Security Cheat Sheet、lockfile は reusable workflow を固定しない・impostor commit を実行時に拒否・Require lockfile ポリシー) ※2026-12-03に実際にfetch成功
+  > "Lockfiles do **not** pin reusable workflow calls (`jobs.<job_id>.uses`). Keep pinning those to a full commit SHA."
 - [Enforcing lockfiles for action dependencies](https://docs.github.com/en/actions/how-tos/administer/enforce-workflow-lockfiles) (GitHub Docs、PR で `gh actions-lock --verify` を実行し、lockfile が古いとエラーで終了するので必須チェックにできる) ※2026-10-25 確認
 
 **バージョン**: GitHub Actions workflow dependency lockfiles（public preview 2026-10-14〜、GA 2026-10-28〜）/ `gh-actions-lock` 拡張（pre-1.0）
-**確信度**: 高（機能、ロック前レビューの前提、SHA ピン留めとの関係、`--verify`、reusable workflow の扱い、Dependabot による再生成は GitHub 公式。コンテナイメージのタグと拡張 v0.2.0 の挙動は第三者検証記事のみ。GA 済みだが拡張は pre-1.0 のため仕様変更の可能性あり）
-**最終更新**: 2026-10-29
+**確信度**: 高（機能、ロック前レビューの前提、SHA ピン留めとの関係、`--verify`、reusable workflow の呼び出しが固定されない点、フォーク由来コミットの実行時拒否、Dependabot による再生成は GitHub 公式。コンテナイメージのタグと拡張 v0.2.0 の挙動は第三者検証記事のみ。GA 済みだが拡張は pre-1.0 のため仕様変更の可能性あり）
+**最終更新**: 2026-12-03

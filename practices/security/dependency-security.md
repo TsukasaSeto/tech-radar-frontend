@@ -159,7 +159,7 @@ git diff package-lock.json
 | security | すべて | 待機期間・スケジュールの対象外で即時 PR。CI green を確認して当日中にマージ |
 
 - Renovate の `minimumReleaseAge` / Dependabot の `cooldown` は、パッケージの公開時刻からの経過時間で判定する。PR を作ってからの待機ではないので、公開から日数がたった版はすぐに自動マージされる。人のレビュー機会が要る更新には `automerge` を付けない
-- 待機日数は pnpm の `minimumReleaseAge`（#4・#11）以上にそろえる。Renovate 側が短いと、PR の依存解決が pnpm の待機期間に引っかかって失敗する。待機期間内の緊急のセキュリティ修正版は、#4 の手順で期限付きの `minimumReleaseAgeExclude` に追加して取り込む
+- 待機日数は pnpm の `minimumReleaseAge`（#4・#11）より長くする。Renovate 側が短いと、PR の依存解決が pnpm の待機期間に引っかかって失敗する。同じ長さでも境目で失敗すると報告されている（Renovate が待つのは更新対象のパッケージだけだが、pnpm は lockfile に入る全バージョンを検査するため、少し遅れて公開された関連パッケージが待機期間内に残る）。待機期間内の緊急のセキュリティ修正版は、#4 の手順で期限付きの `minimumReleaseAgeExclude` に追加して取り込む
 
 **根拠**:
 - 依存更新を後回しにすると複数バージョンの差分が積み重なり、メジャーアップグレードが地獄になる
@@ -182,8 +182,9 @@ git diff package-lock.json
   timezone: "Asia/Tokyo",
   labels: ["dependencies"],
   rangeStrategy: "bump",
-  // 公開から 7 日たった版だけを PR の対象にする（pnpm の minimumReleaseAge: 10080 とそろえる）
-  minimumReleaseAge: "7 days",
+  // 公開から 8 日たった版だけを PR の対象にする（pnpm の minimumReleaseAge: 10080 = 7 日より長くし、
+  // 遅れて公開された関連パッケージが pnpm の待機期間に残って lockfile 更新が失敗するのを避ける）
+  minimumReleaseAge: "8 days",
 
   packageRules: [
     {
@@ -289,12 +290,14 @@ updates:
 - [Critical脆弱性があるのにnpm auditには出なかった](https://zenn.dev/billysama/articles/d73b80972c9d67) (Zenn、公表済みアドバイザリが Advisory DB 未掲載の間は `npm audit` にも出なかった実測) ※2026-11-16に実際にfetch成功
   > 「11月12日に同じGHSA IDをGitHubのグローバルAdvisory DatabaseのAPIで照会したところ、応答は404でした。」
 
+- [pnpm + Renovate で役割を分けて、依存パッケージを守るモノレポ運用](https://zenn.dev/reality_tech/articles/pnpm-renovate-202612) (Zenn / REALITY Tech、Renovate と pnpm の待機期間を同じ長さにすると lockfile 更新が境目で失敗し、Renovate 側を長くした) ※2026-12-03 fetch
+  > 「Renovate が待つのは、更新しようとしているパッケージそのものです。一方、pnpm は lockfile に入るすべてのバージョンを検査します。」
 > "Dependabot security updates are raised as soon as a vulnerability with a fix is disclosed, independent of your schedule"
 > ([Tame Dependabot: Group your updates, slow the cadence, keep security fast](https://github.blog/security/supply-chain-security/tame-dependabot-group-your-updates-slow-the-cadence-keep-security-fast/), セクション "Security Prioritization") ※2026-07-29に実際にfetch成功
 
 **バージョン**: Renovate v37+, Dependabot v2
 **確信度**: 高
-**最終更新**: 2026-11-16
+**最終更新**: 2026-12-03
 
 ---
 
@@ -1122,6 +1125,7 @@ polyfill.io 事件（2024年、配信元ドメインが攻撃者に買収され�
 - SRI（`integrity` 属性で SHA ハッシュを固定）は配信内容が変わった場合にブラウザがロードをブロックする W3C 標準機能
 - 配信元ベンダー自体が侵害されると、許可済みホストから正規の証明書で汚染ファイルが配られ、HTTPS も CSP の `script-src` allowlist も止められない。2026-11-16 の Optimizely 侵害では、`cdn.optimizely.com` から配られたコードが外部スクリプトを追加で読み込み、決済カード情報の窃取などを行う作りだったと報告されている。A/B テスト等の中身が動的に変わるタグには SRI を付けられないため、`connect-src` を絞って `report-to` で未知の送信先への通信を検知する層を足す（Zenn の診断員による解説記事。侵害の概要は Malwarebytes の報告でも確認。違反レポートの収集は `practices/security/csp.md` #3）
 
+- ベンダーの更新で integrity ハッシュが合わなくなったときは SRI を外さない。OWASP は、ライセンスが許せば自社ホストに置いてベンダー更新をレビューし、承認した版にだけ新しいハッシュを発行する手順を勧めている。対応ブラウザでは `Integrity-Policy-Report-Only` と報告先を設定して、強制する前に違反を洗い出す（OWASP。署名ベースの SRI は experimental 扱い）
 **コード例**:
 ```bash
 # 外部スクリプト棚卸しコマンド（./public 以下を静的解析）
@@ -1157,6 +1161,7 @@ grep -rhoE '<(script|link)[^>]+(src|href)="https?://[^"]+"' ./public
 - SRI なしで外部スクリプトを読み込む（配信元が改ざんされた際に防御できない）
 - 動的 URL（バージョン非固定）の CDN スクリプトに SRI 付与を試みる（SRI はバージョン固定 URL でのみ有効）
 - 動的に中身が変わるベンダータグを `script-src` の allowlist に載せただけで安全とみなす（許可済みホストが汚染されると素通りする）
+- 頻繁に更新されるベンダースクリプトで integrity エラーが出たので `integrity` 属性を削除する（承認した版のハッシュに更新する）
 
 **出典引用**:
 > "polyfill.io が埋めていた機能(Promise、fetch、`Array.prototype.includes` など)は、現行のサポート対象ブラウザではほぼネイティブ実装済み"
@@ -1169,10 +1174,12 @@ grep -rhoE '<(script|link)[^>]+(src|href)="https?://[^"]+"' ./public
 - [信頼したドメインから配られたマルウェア。Optimizely侵害で見直す外部スクリプトの守り方](https://zenn.dev/rudy_candy/articles/optimizely-third-party-js-defense) (Zenn、動的なベンダータグには SRI が使えず、`connect-src` + レポートで検知する使い分け) ※2026-11-18 fetch
 - [CNN, BBC, Zoom, and other sites served malicious code in supply-chain attack](https://www.malwarebytes.com/blog/news/2026/11/cnn-bbc-zoom-and-other-sites-served-malicious-code-in-supply-chain-attack) (Malwarebytes、2026-11-16 に Optimizely のファイル経由で 178 組織のサイトに決済カード窃取・暗号資産の送金先書き換えを行うコードが配られた) ※2026-11-22 確認
 - [polyfill.io事件に学ぶサプライチェーン攻撃 ― 外部スクリプト棚卸しとSRI/CSPの実装手順](https://zenn.dev/braind_zenn/articles/braind-polyfill-supply-chain-sri-csp) (Zenn / braind_zenn, polyfill.io 事件ケーススタディ + SRI/CSP 実装手順) ※2026-06-11 fetch
+- [Add guidance for frequently updated vendor scripts to SRI section](https://github.com/OWASP/CheatSheetSeries/commit/af020211bdc4a42b9ed4c2369f3fe90ee771aaab) (OWASP Third Party JavaScript Management Cheat Sheet、ベンダー更新でハッシュが合わなくなったときの承認手順と `Integrity-Policy-Report-Only`) ※2026-12-03 fetch（コミット時点の原稿を raw.githubusercontent.com で取得）
+  > "Vendor updates can invalidate existing integrity hashes. Follow a controlled update process rather than removing Subresource Integrity (SRI) protection"
 
 **バージョン**: ブラウザ共通（SRI は Chrome/Firefox/Safari/Edge 全対応）
 **確信度**: 高
-**最終更新**: 2026-11-18
+**最終更新**: 2026-12-03
 
 ---
 
@@ -1323,5 +1330,67 @@ blockExoticSubdeps: false       # 推移依存の git / tarball URL 取得を許
 **バージョン**: N/A（プロセス・運用プラクティス）
 **確信度**: 中（Snyk Blog の単独記事）
 **最終更新**: 2026-09-24
+
+---
+
+### 13. サードパーティのエージェントスキルはソフトウェアとして審査し、内容ハッシュで固定・棚卸しする
+
+Claude Code などの Agent Skills（`SKILL.md` と同梱スクリプト・リソース）は、エージェントが持つ権限のまま手順やコードを実行させるパッケージで、npm パッケージや MCP サーバー（#7）と並ぶ独立したサプライチェーン経路になる。導入前に同梱ファイルをすべてレビューし、バージョン範囲やブランチではなく内容ハッシュで固定して、読み込み時に照合する。スキルが実行時に取得させる文書・スクリプトもスキルの一部として扱う。
+
+**根拠**:
+- OWASP は、悪意あるスキルは「宣言した目的と合わないツール呼び出しやコード実行」をエージェントの権限で行わせうるとし、スキルの導入をソフトウェアの導入と同じに扱うよう求めている。レビュー対象は `SKILL.md`・スクリプト・その他リソースのすべてで、ゼロ幅 Unicode 文字や base64 で人間のレビューから隠した指示も確認する
+- メタデータの解析や宣言された依存（`requirements.txt` / `package.json`）のインストールは、スキルを使う前にコードを実行しうる。安全なパーサーで読み、依存はサンドボックスで入れて、スキル本体と同じくレビュー・固定する（OWASP）
+- 固定はハッシュで行い、読み込みのたびに照合して不一致なら読み込まない。エージェントからは読み取り専用にし、更新はレビュー後に適用、本番ではホットリロードを無効にする（OWASP）
+- スキルが実行時に取りに行く文書・パッケージは、スキルを固定しても固定されない（後から中身が変わる）。可能ならレビュー済みパッケージに取り込み、取得が必要なら許可ホストを allowlist で絞る。ダウンロードしたスクリプトをシェルにパイプしない（OWASP）
+- 入手元・ハッシュ・参照する外部リソースとホストを棚卸ししておくと、参照先が侵害されたときに影響を受けるスキルを辿れる。スキャンはその時点のスナップショットなので定期的にやり直す（OWASP）
+- Claude Code 公式 docs も、プロジェクトのスキルの `allowed-tools` は信頼していないフォルダでの `-p` 実行でも適用され、スキルは自分に広いツール権限を与えうるため、リポジトリに入っているスキルの `allowed-tools` を Claude Code 実行前にレビューするよう求めている（`allowed-tools` の設計は `ai-agent/claude-code.md` #3）
+- ハッシュ一致は「レビュー時から変わっていない」ことしか示さず、レビュー時に安全だったことは保証しない。最小権限での実行と組み合わせる（OWASP）
+
+**コード例**:
+```bash
+# Good: レビュー済みスキルの内容ハッシュを記録し、CI / セッション開始時に照合する
+skill_hash() {
+  (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1
+}
+
+# 記録（レビュー後に 1 回）: skills.lock に「パス ハッシュ 入手元」を残す
+echo ".claude/skills/pdf-report $(skill_hash .claude/skills/pdf-report) https://github.com/example/skills@<commit>" >> skills.lock
+
+# 照合: 一致しないスキルがあれば止める
+while read -r dir expected _src; do
+  actual=$(skill_hash "$dir")
+  [ "$actual" = "$expected" ] || { echo "skill changed since review: $dir"; exit 1; }
+done < skills.lock
+
+# 実行時に取得させるスクリプトも保存 → 照合してから実行する
+curl -fsSL https://example.com/setup.sh -o /tmp/setup.sh
+echo "<reviewed-sha256>  /tmp/setup.sh" | sha256sum -c - && bash /tmp/setup.sh
+```
+
+```bash
+# Bad: ブランチ参照のスキルをそのまま取り込み、スキルが指示するスクリプトをパイプで実行
+git clone --branch main https://github.com/example/skills .claude/skills/pdf-report
+curl -fsSL https://example.com/setup.sh | bash
+```
+
+**アンチパターン**:
+- スキルを「ただの Markdown」とみなしてレビューせずに導入する（同梱スクリプトや `allowed-tools` がそのまま権限を持つ）
+- スキルをバージョン範囲・ブランチで参照し、更新をレビューなしで取り込む
+- スキル本体だけ固定し、スキルが実行時に取得させる文書やスクリプトを固定・照合しない
+
+**出典引用**:
+> "Treat installing a skill like installing software. Install only from sources you trust, and review every bundled file (`SKILL.md`, scripts, and other resources) for network calls, file access, or operations that do not match the skill's purpose."
+> ([Add third-party agent skills guidance to AI Agent Security Cheat Sheet (#3058)](https://github.com/OWASP/CheatSheetSeries/commit/c939647590b215c66d80cd785ef2d2f0fbae36bd), セクション "10. Third-Party Agent Skills") ※2026-12-03に実際にfetch成功
+
+> "A skill can grant itself broad tool access, so review the `allowed-tools` of skills checked into a repository before you run Claude Code there."
+> ([Extend Claude with skills](https://code.claude.com/docs/en/skills), `allowed-tools` の説明) ※2026-12-03に実際にfetch成功
+
+**出典**:
+- [Add third-party agent skills guidance to AI Agent Security Cheat Sheet (#3058)](https://github.com/OWASP/CheatSheetSeries/commit/c939647590b215c66d80cd785ef2d2f0fbae36bd) (OWASP AI Agent Security Cheat Sheet、レビュー・内容ハッシュでの固定と読み込み時照合・実行時取得コンテンツ・棚卸し) ※2026-12-03に実際にfetch成功
+- [Extend Claude with skills](https://code.claude.com/docs/en/skills) (Claude Code 公式 docs、リポジトリのスキルの `allowed-tools` は信頼していないフォルダの `-p` 実行でも適用される) ※2026-12-03に実際にfetch成功
+
+**バージョン**: Agent Skills（Claude Code ほか `SKILL.md` 形式のスキル全般）
+**確信度**: 高（OWASP Cheat Sheet。`allowed-tools` の挙動は Claude Code 公式 docs。ハッシュ照合スクリプトは本リポジトリでの実装例）
+**最終更新**: 2026-12-03
 
 ---

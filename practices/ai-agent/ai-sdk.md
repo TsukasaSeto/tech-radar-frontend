@@ -483,3 +483,57 @@ function issueCredential(plan: ApprovedPlan, user: User) {
 **最終更新**: 2026-10-24
 
 ---
+
+### 9. AI SDK 7.1 では `maxRetries` だけに頼らず、ストリーム途中の失敗は `streamRetries`、応答が始まらない詰まりは `timeout.firstChunkMs` で扱い、副作用が順序に依存するツールは `toolCallConcurrency: 1` で直列化する
+
+`maxRetries` が拾うのはレスポンスのストリームが始まる前の失敗だけで、ストリーム開始後にプロバイダーが返すエラーでは再試行されない。AI SDK 7.1 で `streamText` に追加された opt-in の `streamRetries` は、失敗したモデルステップだけをやり直し、完了済みステップ・ツール結果・送出済みの出力は保持する。ストリームは開いたのに最初の内容が届かない詰まりは `timeout.firstChunkMs` でステップを中断させる。1 ステップ内の複数ツール呼び出しは既定で並行実行されるため、後の呼び出しが前の呼び出しの副作用に依存するなら `toolCallConcurrency: 1` でモデルが生成した順に直列実行させる。
+
+**根拠**:
+- 公式: `maxRetries` は「レスポンスのストリーミングが始まる前の失敗」しか拾わない。ストリーム途中のプロバイダーエラーから回復するには `streamRetries` を明示的に有効にする
+- 公式: `streamRetries` の再試行は失敗したモデルステップだけを再実行し、それまでの完了ステップ・ツール結果・ストリームに出力済みの内容を保持する。ツールを再実行しないので、完了済みの副作用が二重に走らない
+- 公式: ステップがエラーで結果を出さずに終わった場合（プロバイダーのリクエストが例外を投げた、ストリームが出力なしで閉じた）は `onStepEnd` ではなく `onStepError` が呼ばれる。ステップ完了の集計を `onStepEnd` だけで行っていると失敗ステップを取りこぼす
+- 公式: `toolCallConcurrency` は `generateText` / `streamText` / `ToolLoopAgent` で指定でき、`1` にするとモデルが生成した順に 1 件ずつ実行する（「ファイルを更新してから読む」のような順序依存の操作）
+- 公式: AI SDK は 2026 年から月次 minor・年 1 回 major（6 月）の固定リリースになり、前の major は 1 年間フルサポート。AI SDK 5 のサポートは 2026 年末、AI SDK 6 は 2027-06-01 に終了する。5 系を使っているプロジェクトは移行を計画する
+
+**コード例**:
+```ts
+import { generateText, streamText } from 'ai';
+
+// Good: ストリーム途中のプロバイダーエラーは失敗ステップだけ再試行し、最初の内容が 10 秒来なければ中断する
+const result = streamText({
+  model,
+  prompt,
+  streamRetries: 2,
+  timeout: { firstChunkMs: 10_000 },
+});
+
+// Good: 「更新してから読む」ように前の呼び出しの副作用に依存するツールは直列実行する
+const updated = await generateText({
+  model,
+  tools,
+  prompt: 'Update the file, then read it.',
+  toolCallConcurrency: 1,
+});
+
+// Bad: maxRetries を増やせばストリーム途中の失敗も再試行されると考える
+//（maxRetries はストリーム開始前の失敗しか拾わない）
+const fragile = streamText({ model, prompt, maxRetries: 5 });
+```
+
+**アンチパターン**:
+- ストリーム途中で切れた応答をアプリ側で丸ごと再リクエストする（完了済みのツール呼び出しが再実行され、副作用が二重に走りうる）
+- 順序依存のツールを既定の並行実行のまま使い、「読んだら更新前の内容だった」競合を起こす
+
+**出典引用**:
+> "maxRetries only catches failures before a response starts streaming. To recover from provider errors that arrive mid-stream, streamText now adds an opt-in streamRetries option."
+> ([AI SDK 7.1](https://vercel.com/blog/ai-sdk-7-1), セクション "Agent and streaming controls" > "Stream retries") ※2026-12-03に実際にfetch成功
+
+**出典**:
+- [AI SDK 7.1](https://vercel.com/blog/ai-sdk-7-1) (Vercel 公式ブログ、`streamRetries`・`timeout.firstChunkMs`・`onStepError`・`toolCallConcurrency`・リリースサイクルとサポート期間) ※2026-12-03に実際にfetch成功
+  > "By default, AI SDK runs multiple tool calls in a step concurrently. When later calls depend on side effects from earlier ones, you can now use toolCallConcurrency in generateText, streamText, or ToolLoopAgent to cap parallel execution."
+
+**バージョン**: AI SDK 7.1+
+**確信度**: 高（Vercel 公式ブログ。AI SDK の提供元）
+**最終更新**: 2026-12-03
+
+---
