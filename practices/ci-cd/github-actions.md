@@ -647,7 +647,8 @@ GitHub Actions の OIDC（OpenID Connect）で AWS に直接フェデレーシ�
 - **OIDC 導入後も `sub` クレーム自体の形式変更を追う必要がある**: GitHub は 2026-07-15 以降に作成・rename されたリポジトリで `sub` のデフォルト形式を「オーナー名/リポジトリ名（可変）」から「オーナーID/リポジトリID を付加した immutable subject claim」に変更した（例: `repo:octocat/my-repo:ref:refs/heads/main` → `repo:octocat@123456/my-repo@456789:ref:refs/heads/main`）。目的はリポジトリ名の再利用（削除→別オーナーが同名で再作成）によるなりすましを防ぐこと。信頼ポリシーの `sub` 条件を名前ベースで書いている既存環境は、移行時に**新形式を先に追加し旧形式を残したまま切り替え、最後に旧形式を削除する**順序を守らないと、切り替え中に正当なワークフローの認証が失敗する
 - **EC2 への運用アクセスにも同じ「長期クレデンシャルを持たない」原則を延長できる**: OIDC で発行した短命トークンで IAM ロールを assume し、そのロールの権限で `aws ssm send-command` を実行すれば、SSH ポート開放・EC2 固定 IP・GitHub Secrets への長期 SSH 秘密鍵保存のいずれも不要になる。SSM Agent 経由の内部通信のみで完結するため、インバウンドのネットワーク経路自体が不要になる点が OIDC 単体（AssumeRole のみ）との違い
 - **フェデレーションは「侵害されたジョブ」を信頼できるものにしない**: OWASP は、信頼ポリシー（どの外部ワークロードが資格情報を取得できるか）と権限ポリシー（その資格情報で何ができるか）を別々に設計するよう求めている。`iss` / `aud` / `sub` を厳密に絞っても、デプロイ用ロールが管理者権限なら補えない。`id-token: write` は**トークン要求を許可するだけ**で、クラウド権限そのものは付与しないため、クラウドアクセスが必要なジョブ単位で付ける。また発行されたクラウド資格情報はジョブや OIDC トークンの終了とは別の有効期限を持つ。信頼できない Pull Request のコードは、本番アクセスを取得できるジョブから切り離す
-- **OIDC 未対応のデプロイ先では「長期トークン + 保護 environment」で露出面を狭める**: Vercel は Marketplace ベンダーに長期 API キーから OIDC・短命トークンへの移行を求めているが、公式の GitHub Actions デプロイガイドは依然 `VERCEL_TOKEN` シークレットを要求する。OIDC が使えるまでは、トークンに有効期限を設定し、required reviewers 付きの `environment` に置き、fork 起点のジョブから隔離し、定期的にローテーションする。OIDC は「誰がシークレットを読めるか」ではなく「どの workflow がポリシーに一致して動けるか」に信頼判断を移すため、信頼ポリシーが緩いと静的シークレットと同じ露出になる
+- **Vercel CLI のデプロイも OIDC（Workload Identity Federation）に移行する（2026-12-04 公式対応）**: Vercel CLI が GitHub workflow 等の OIDC トークンを短命の Vercel CLI アクセストークンに交換できるようになり、公式は CI/CD を PAT から OIDC へ移行するよう推奨している。チームの Settings → Build and Deployment → OIDC Policies（または `vercel oidc-policies create`）で Vercel CLI policy を作り、workflow では `permissions.id-token: write` を付けて `vercel/authenticate-cli-action@v1.0.0` を Vercel CLI の前に置く（`team` には slug ではなくチーム ID `team_…` を渡す。action が `VERCEL_TOKEN` / `VERCEL_ORG_ID` を後続 step に設定する）。policy で選んだコマンドは「そのコマンドだけ」ではなく必要スコープの和集合を付与し、他のコマンドも暗黙に有効になるため、`vercel oidc-policies inspect` で実際のスコープを確認する。複数 policy が一致すると交換が `Multiple OIDC policies matched.` で失敗するので、claims を絞るか `policy` 入力で ID を指定する。一部の CLI コマンドは引き続きユーザートークンを要する
+- **OIDC 未対応のデプロイ先では「長期トークン + 保護 environment」で露出面を狭める**: 長期トークンが残る場合（上記のユーザートークン必須コマンドなど）は、トークンに有効期限を設定し、required reviewers 付きの `environment` に置き、fork 起点のジョブから隔離し、定期的にローテーションする。OIDC は「誰がシークレットを読めるか」ではなく「どの workflow がポリシーに一致して動けるか」に信頼判断を移すため、信頼ポリシーが緩いと静的シークレットと同じ露出になる
 
 **コード例**:
 ```yaml
@@ -829,13 +830,16 @@ const jwt = `${message}.${Buffer.from(signature, 'base64').toString('base64url')
 - [Docker OIDC connections for GitHub Actions available for Docker Orgs](https://www.docker.com/blog/docker-oidc-connections-for-github-actions-available-for-docker-orgs/) (Docker 公式ブログ 2026-07-31、対象プランと組織、Docker Home での connection 作成、ruleset、workflow 例) ※2026-10-25 確認
 - [Docker Docs: OIDC connections](https://docs.docker.com/enterprise/security/oidc-connections/) (Docker 公式、プランごとの connection 数の上限、1 connection あたり ruleset 5 個、トークンは workflow ごとの短命トークン) ※2026-10-25 確認
 - [docker/login-action README](https://github.com/docker/login-action#docker-hub) (Docker 公式、Docker Hub OIDC は v4.5.0 で追加。`id-token: write`、`username` に組織名、`password` は省略、`DOCKERHUB_OIDC_CONNECTIONID`) ※2026-10-25 確認
+- [Vercel CLI supports OIDC token exchange](https://vercel.com/changelog/vercel-cli-supports-oidc-token-exchange) (Vercel Changelog 公式 2026-12-04、Vercel CLI の OIDC トークン交換（WIF）対応と PAT からの移行推奨) ※2026-12-04に実際にfetch成功
+  > "We recommend migrating CI/CD workflows from PATs to OIDC. Some CLI commands still require a user token."
+- [Vercel Docs: Authenticate Vercel CLI from CI/CD with OIDC](https://vercel.com/docs/cli/oidc) (Vercel 公式、`vercel/authenticate-cli-action` の入力・コマンド単位スコープの和集合・複数 policy 一致時のエラー) ※2026-12-04 確認
 
 > "It exchanges the workflow's OIDC token for a short-lived Vercel access token, then uses that token to log in to vcr.vercel.com."
 > ([Push images to Vercel Container Registry from GitHub Actions](https://vercel.com/changelog/vcr-login-github-action), セクション本文) ※2026-09-26に実際にfetch成功
 
 **バージョン**: GitHub Actions, aws-actions/configure-aws-credentials v4+（例は v6）, Google Cloud KMS, GCP Workload Identity Federation, Docker Hub OIDC federation（docker/login-action v4.5.0+）, immutable subject claims（2026-07-15以降の新規リポジトリでデフォルト化）, Azure Microsoft Entra ID Federated Credentials, AWS Systems Manager (SSM) Session Manager, vercel/vcr-action/login@v1
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-04
 
 ---
 
