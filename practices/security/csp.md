@@ -134,12 +134,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 **注意点**:
 - `headers()` を使うと自動的に dynamic rendering になる。静的最適化は失われる
 - static 化を保ちたい場合は、nonce ではなく hash ベースの CSP に切り替える（Next.js では実験的な Subresource Integrity: `experimental.sri` が、ビルド時に JS ファイルの hash を `integrity` 属性として付与する。App Router のみ）。`'strict-dynamic'` は nonce か hash で信頼の起点を作らないと成立しないため、単独では static 化の代替にならない（#5）
+- `experimental.sri` が `integrity` を付けるのはビルド時の外部 JS ファイルだけで、App Router が RSC ペイロードを渡すインラインスクリプト（`self.__next_f.push(...)`）は対象外のため、`'unsafe-inline'` なしの CSP ではインラインスクリプトがブロックされてハイドレーションされないと報告されている。公式ガイドも SRI の制約に「動的に生成されるスクリプトは扱えない」と書いている。SRI を Strict CSP の代替として採用する前に、Report-Only（#4）で違反が出ないことを確かめる
 - Pages Router では `_document.tsx` の `getInitialProps` で nonce を取得する
 
 **出典**:
 - [Next.js Docs: Content Security Policy](https://nextjs.org/docs/app/guides/content-security-policy) (Next.js 公式、nonce には動的レンダリングが必須であることと、代替の `experimental.sri`) ※2026-10-25 確認
 - [Next.js Docs: headers()](https://nextjs.org/docs/app/api-reference/functions/headers) (Next.js 公式)
 - [script-srcのunsafe-inlineを消すために、Next.js 16のmiddlewareでリクエスト毎のnonceを配った話](https://zenn.dev/sen_web3/articles/vouch-csp-nonce-middleware) (Zenn、静的プリレンダリングでのnonce焼き込み問題を実例で確認) ※2026-07-25に実際にfetch成功
+- [Vercel 超え：Arkor は世界で唯一、Next.js の PPR でも Strict CSP に対応](https://zenn.dev/romanark/articles/arkor-ppr-strict-csp) (Zenn Arkor、`experimental.sri` はインラインの RSC スクリプトを許可できないという反例。自社ホスティングの紹介記事) ※2026-12-04に実際にfetch成功
+  > "experimental.sri を有効にしても、integrity が付くのは外部スクリプトだけで、これらのインラインスクリプトには何も付きません。"
 
 **出典引用**:
 > "nonceは仕様上「リクエストごとに一意」でなければ意味がないため、ビルド時に固定された値は本質的にCSPのセキュリティ効果を持たなくなります。"
@@ -147,7 +150,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
 **バージョン**: Next.js 13+ (App Router)、Next.js 16 で追加確認（v16 は `proxy.ts`、v15 以前は `middleware.ts`）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-04
 
 ---
 

@@ -3605,15 +3605,16 @@ git ls-remote origin refs/heads/<branch-name>
 
 ---
 
-### 30. セッションを再開する際は `--continue`（直近）または `--resume`（選択式）を使う
+### 30. セッションを再開する際は `--continue`（直近）または `--resume`（選択式）を使う — ラッパーから再開するときもシステムプロンプトフラグを毎回渡す
 
-Claude Code は会話を作業中ずっとローカルの JSONL ファイル（`~/.claude/projects/<project>/<sessionID>.jsonl`）に継続保存している。ターミナルを閉じても会話は消えていないため、`claude --continue` で直近セッションから、`claude --resume` でセッション一覧から選んで再開できる。起動オプション（`--mcp-config` 等）は再開時に引き継がれないため再指定が必要な点に注意する。
+Claude Code は会話を作業中ずっとローカルの JSONL ファイル（`~/.claude/projects/<project>/<sessionID>.jsonl`）に継続保存している。ターミナルを閉じても会話は消えていないため、`claude --continue` で直近セッションから、`claude --resume` でセッション一覧から選んで再開できる。起動オプション（`--mcp-config` 等）は再開時に引き継がれないため再指定が必要な点に注意する。`claude -p` を呼ぶ自作ラッパーで `--resume` する場合も、`--system-prompt-file` などのシステムプロンプトフラグを新規セッション時だけでなく毎回渡す。
 
 **根拠**:
 - セッションはローカルファイルに永続化されているため、ターミナルを閉じる／SSH切断などで会話が失われることはない
 - `--continue` は直近の1件を無条件に再開する。複数プロジェクト・複数セッションを並行させている場合は `--resume` で一覧から選ぶ方が事故が少ない
 - `/rename` でセッションに名前を付けておくと `--resume <name>` で直接指定でき、一覧から探す手間が減る
 - MCP サーバー接続などの起動時オプションはセッションファイルに含まれないため、再開後に想定した MCP ツールが使えない場合はオプションの再指定漏れを疑う
+- 公式 CLI リファレンスによると、システムプロンプトは会話の最初のリクエストで一度だけ組み立てられてセッションに記録され、圧縮（compaction）までは `--resume` / `--continue` 後もその記録が使われる。再開時に別のフラグ文言を渡す・何も渡さない変更は、圧縮後か新しい会話から効く。新規時だけフラグを渡すラッパーは、最初の圧縮でシステムプロンプトを失い、付け直しても次の圧縮まで戻らないと報告されている。毎回再生成するプロンプトの文言を `--continue` 実行ごとに反映させたい場合は `--system-prompt-snapshot off` で毎リクエスト再構築にする
 
 **コード例**:
 ```bash
@@ -3626,15 +3627,26 @@ claude --resume my-feature
 
 # 起動オプションは再開時に引き継がれないため明示的に再指定する
 claude --resume my-feature --mcp-config ./.mcp.json
+
+# Good: ラッパーは resume 時もシステムプロンプトフラグを渡す（圧縮後に反映される）
+claude -p "$PROMPT" --resume "$SESSION_ID" --system-prompt-file ./spec_anchor.md
+# Bad: 新規時だけ渡す → 最初の圧縮後にシステムプロンプトが失われる
+# if [ -z "$SESSION_ID" ]; then claude -p "$PROMPT" --system-prompt-file ./spec_anchor.md; else claude -p "$PROMPT" --resume "$SESSION_ID"; fi
 ```
 
 **出典引用**:
 > "Claude Code は、その会話を作業中ずっとローカルのファイルに継続保存しています"
 > ([Claude Codeの会話は閉じても消えていない ― --continue で直前の続きから再開する](https://zenn.dev/akira_papa/articles/da5655c3e09c8e), セクション セッション永続化の仕組み) ※2026-08-01に実際にfetch成功
 
-**バージョン**: Claude Code CLI
-**確信度**: 中
-**最終更新**: 2026-08-01
+> "If you pass different system prompt flag text, or none, on that later launch, it takes effect once the conversation is compacted or when you start a new conversation."
+> ([Claude Code Docs: CLI reference](https://code.claude.com/docs/en/cli-reference), セクション "System prompt flags in resumed conversations") ※2026-12-04に実際にfetch成功
+
+> "resume の時にフラグを渡していないラッパーは、最初の圧縮でシステムプロンプトを失います。"
+> ([Claude Code の --resume で、システムプロンプトが 96 日届いていなかった話](https://zenn.dev/nopposan/articles/2ec989036e714f), セクション "今の版でも起きる") ※2026-12-04に実際にfetch成功（Zenn、ラッパーの分岐で 96 日間システムプロンプトが届かなかった事例と現行 v2.1.332 での再現）
+
+**バージョン**: Claude Code CLI（システムプロンプトの記録と `--system-prompt-snapshot` は公式 CLI リファレンス記載の現行版）
+**確信度**: 高
+**最終更新**: 2026-12-04
 
 ---
 

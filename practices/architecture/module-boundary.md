@@ -158,6 +158,7 @@ export type ApiError = {
 - `import/no-cycle` ルールが循環依存を早期に検出し、バンドルサイズの肥大化を防ぐ
 - `no-restricted-imports` でプロジェクト固有のレイヤー規則を Lint ルールとして明文化できる
 - ESLint の AST 解析が届かない「依存グラフ全体の検査」には dependency-cruiser を追加する。feature 間クロス依存の防止にはパスの後方参照（`$1`）を使うルールが有効で、例外はベースライン allowlist に明示させることで audit trail をコードに残せる。"アーキテクチャ規約は書いた瞬間から腐り始める——レビューの目視だけでは守りきれない"
+- dependency-cruiser の `--validate` は `--config` の別名で、直後のパスを設定ファイルとして受け取る。`--config .dependency-cruiser.cjs --validate packages/*/src` と書くとシェル展開された最初のパッケージが設定ファイル扱いになり、検査対象から黙って外れる（グリーンのまま）と報告されている。`--validate` を重ねず、`--config` の後にパスを続けるなら `--` で区切る。検査範囲を直したら、禁止した import を意図的に 1 行入れて CI が落ちることを確かめる
 - 循環依存検出（reactive）と依存方向ルール（proactive）の2層で守る。Stable Dependencies Principle（SDP）では不安定度 `I = Fan-Out / (Fan-In + Fan-Out)` を指標とし、依存は常に I が小さい（安定した）モジュールへ向かうべきとされる。utils/types（I≈0）← features（I≈0.5）← pages（I≈1.0）の方向を強制することで、変更が波及しにくい構造になる
 
 **コード例**:
@@ -249,12 +250,25 @@ module.exports = {
 };
 ```
 
+```bash
+# Bad: --validate は --config の別名。packages/adapters/src が「設定ファイル」として食われ検査対象から外れる
+dependency-cruiser --config .dependency-cruiser.cjs --validate packages/*/src
+# Good: 設定は 1 回だけ指定し、検査対象のパスを全て渡す
+dependency-cruiser --config .dependency-cruiser.cjs packages/*/src
+# Good: --config の直後にパスを置くときは -- で区切る
+dependency-cruiser --config -- src
+```
+
 **出典**:
 - [eslint-plugin-import](https://github.com/import-js/eslint-plugin-import) (import-js / GitHub、flat config での設定例) ※2026-10-25 確認
 - [Next.js Docs: How to upgrade to version 16 — ESLint Flat Config](https://nextjs.org/docs/app/guides/upgrading/version-16#eslint-flat-config) (Next.js公式、v16 で flat config が既定) ※2026-10-25 確認
 - [Feature-Sliced Design: Linting](https://feature-sliced.design/docs/guides/linting) (Feature-Sliced Design公式 / 2023)
 - [アーキテクチャを"規約"ではなく"CI"で守る — 依存方向を機械強制するフロントエンドテンプレートの設計](https://zenn.dev/hacobu/articles/5717458ca99f9b) (Zenn hacobu、dependency-cruiser と check-structure.mjs の2層CI設計) ※2026-06-18 fetch
 - [Stop circular dependencies before they stop you — dependency-cruiser & the Stable Dependencies Principle](https://dev.to/wojciech_kot_b82f5d7cbfc6/stop-circular-dependencies-before-they-stop-you-dependency-cruiser-the-stable-dependencies-34ho) (dev.to、SDP 不安定度公式・2層防御・3ティア設計) ※2026-06-23 fetch
+- [dependency-cruiser CLI: `--config`/ `--validate`](https://github.com/sverweij/dependency-cruiser/blob/main/doc/cli.md#--config---validate) (dependency-cruiser 公式、`--validate` は `--config` の別名・`--config src` で src が設定ファイルと解釈される) ※2026-12-04に実際にfetch成功
+  > "if you run `dependency-cruiser --config src`, _src_ will be interpreted as the rules file."
+- [依存チェックは通っていた。でも、1パッケージが検査対象から抜けていた](https://zenn.dev/yusuke_shiki/articles/depcruise-missing-package) (Zenn、モノレポで `--validate packages/*/src` の先頭パッケージが抜けた事例と、意図的な違反 import による検証) ※2026-12-04に実際にfetch成功
+  > "v18.9.0の実装を見ると --validate [file] と書かれていて、--config の別名になっています。"
 
 **出典引用**:
 > "アーキテクチャ規約は書いた瞬間から腐りはじめる。レビューの目視だけでは守りきれない。"
@@ -265,6 +279,6 @@ module.exports = {
 
 **バージョン**: eslint-plugin-import 2.31+, ESLint 9+（flat config）, dependency-cruiser 16+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-04
 
 ---
