@@ -1336,3 +1336,57 @@ dialog[open] { opacity: 1; }
 **最終更新**: 2026-11-28
 
 ---
+
+### 22. 入力に合わせて伸びる `<textarea>` / `<input>` は JavaScript で高さを測らず `field-sizing: content` で書き、`min-*` / `max-*` で上下限を付ける
+
+`input` イベントで `scrollHeight` を測って `style.height` を書き換える自動伸長は、`field-sizing: content` に置き換える。サイズの上下限は `rows` / `size` 属性や固定の `height` ではなく、`min-block-size` / `max-block-size`（`min-height` / `max-height`）などで指定し、上限に達したらスクロールさせる。
+
+**根拠**:
+- `field-sizing: content` はフォーム部品の既定の推奨サイズを上書きし、入力に合わせて縮み・伸びる。`<textarea>` は幅が制約されると高さ方向に伸び、高さの制約に達するとスクロールバーを出す（MDN）
+- `field-sizing: content` を指定した `<textarea>` では `rows` / `cols`、テキスト系 `<input>` では `size` 属性が効かない。初期の高さを `rows` で決めていた既存コードは、`min-block-size` などの CSS に移す（MDN）
+- 固定の `width` / `height` を指定すると固定サイズに戻ってしまう。`min-width` / `max-width` などの上下限と組み合わせるのが有効（MDN）
+- MDN では Baseline 2026（2026 年 6 月から主要ブラウザの最新版で利用可能）。Qiita の記事は 2026-12-03 時点の対応を Chrome / Edge 123 以降・Firefox 152 以降・Safari / iOS Safari 26.2 以降としている。古いブラウザでは通常の固定サイズの入力欄として表示されるだけなので、上限の `max-block-size` + `overflow: auto` があれば入力は続けられる
+
+**コード例**:
+```css
+/* Good: CSS だけで入力に合わせて伸び、上限でスクロールする */
+#comment {
+  box-sizing: border-box;
+  display: block;
+  inline-size: 100%;
+  field-sizing: content;
+  min-block-size: 3.5rem; /* 初期の高さ（rows は効かなくなる） */
+  max-block-size: 12rem;  /* 上限。超えたらスクロール */
+  overflow: auto;
+}
+```
+
+```js
+// Bad: 入力のたびに高さを測り直す（field-sizing: content で不要になる）
+const comment = document.querySelector('#comment');
+comment.addEventListener('input', () => {
+  comment.style.height = 'auto';
+  comment.style.height = `${comment.scrollHeight}px`;
+});
+```
+
+**アンチパターン**:
+- `field-sizing: content` と固定の `height` を同時に指定する（固定サイズに戻る）
+- 初期の高さを `rows="2"` だけで決め、`field-sizing: content` を足して「最初の高さが変わった」と戸惑う（`rows` は無視される）
+
+**出典引用**:
+> "rows and cols attributes modify the default preferred size of a <textarea>. As a result, rows/cols have no effect on <textarea> elements with field-sizing: content set."
+> ([field-sizing - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/field-sizing), セクション "Elements affected by field-sizing: content") ※2026-12-05に実際にfetch成功
+
+> "field-sizing: content を指定すると、入力した内容に合わせて欄の高さが変わります！"
+> ([2026年の CSS の進化はすごい！textarea 勝手に伸びるようになったんやで！](https://qiita.com/tanimoto-hikari/items/92eb671c776f51e1bf6a), セクション "入力した分だけ textarea が伸びる field-sizing") ※2026-12-05に実際にfetch成功
+
+**出典**:
+- [field-sizing - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/field-sizing) (MDN、Baseline 2026・対象要素・`rows` / `cols` / `size` が無効になる・固定サイズとの干渉) ※2026-12-05 fetch
+- [2026年の CSS の進化はすごい！textarea 勝手に伸びるようになったんやで！](https://qiita.com/tanimoto-hikari/items/92eb671c776f51e1bf6a) (Qiita、`scrollHeight` で高さを測る従来実装からの置き換え例とブラウザ対応状況) ※2026-12-05に実際にfetch成功
+
+**バージョン**: CSS Form Control Styling Level 1 / MDN で Baseline 2026
+**確信度**: 高（プロパティの挙動は MDN。ブラウザのバージョン番号は単一記事の報告）
+**最終更新**: 2026-12-05
+
+---

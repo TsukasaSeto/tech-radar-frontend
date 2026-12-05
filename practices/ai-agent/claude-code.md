@@ -814,6 +814,7 @@ JSON stdin → 処理 → exit コードというパイプラインを理解し�
 - **フックは deny の取りこぼしを再検査し、本当に止まるかをテストで確かめる**: `permissions.deny` はコマンド文字列に一致するため `git -C . push` のような等価な別形式で抜けられる（一致仕様は Rule #36）。PreToolUse フックは `tool_input.command` を解析して `-C`/`-c` オプション・`env`/`timeout` 等の前置・`bash -c` や `$( )` の中身まで再検査し、`exit 2` で止める。フック自体のクラッシュ・タイムアウト・パス誤りでもコマンドが通らないよう fail-closed にする（Rule #54 の `"onFailure": "block"`）。must-block / must-allow のテスト一覧でフックを検証し、パーサをわざと壊してテストが落ちることも確認する。なお `.claude/settings.json` とフックスクリプトは AI 自身が編集できる通常ファイルなので、最終的な防壁は専用 OS アカウント（push 資格情報なし）とブランチ保護で担保する
 - **ガードは「確実に判定できる形でだけ止め」、判定不能な部分は通す**: 誤ブロックは作業を止めるだけでなく、止められた人を「確かめずにすり抜ける」方向へ押すため、ガードが無いより悪くなりうる。ファイルの判定は付随テキストの部分一致ではなく、ファイル自身が宣言するマーカーで行い、情報表示だけのフックは block ではなく warn にする。各ガードには「止めるべき入力」と「通すべき入力」の両方のテストを書く（誤ブロック実例: リダイレクトの誤解析、変数名を漏洩値と誤認、引用符内の文字列をコマンド扱い、読み取り専用コマンドのキーワード誤マッチ）
 - **ルールは「不変条件（hook で強制）」と「推奨（CLAUDE.md）」に分け、同じ間違いが繰り返された時点で hook を足す**: 自然言語の指示は全て「お願い」であり、`.env` 読み取りや生成物ディレクトリ編集のような破られて困る数カ所だけを PreToolUse hook で `exit 2` + stderr に代替手段を説明して機械的に守る
+- **CLAUDE.md の禁止事項は、commit と CI でも機械に検査させる**: 長い会話の終わりには最初に読んだ決まりが抜けることがある、という問題意識から、CLAUDE.md の中に正規表現の「禁止の欄」（`<!-- gate:deny -->` 〜 `<!-- /gate:deny -->`）を置き、pre-commit フックが commit に足される行だけをその欄で検査する実装が報告されている。同記事は pre-commit ではステージ済みの CLAUDE.md、CI（`origin/main...HEAD`）では比較元の版から欄を読み（ブランチ上で欄を消しても元の決まりで検査される）、`git` の失敗や比較元の未取得を「問題なし」と扱わず exit 1 で止め、CI 側を必須チェックにしている。人とエージェントが読む決まりと機械が検査する型を 1 か所に置けるので、二重管理による食い違いが起きない。同様に、CLAUDE.md の「自動化は台帳に登録してから動かす」を、台帳（Markdown の表）に `ACTIVE` の行が無い定期実行の作成・再開を PreToolUse で exit 2 にする hook に移した例もある（停止中の再開も人が決める。対象を定期実行の作成・再開に絞り、その範囲で入力や台帳が読めないときは止める）
 
 ```json
 {
@@ -1145,12 +1146,18 @@ exit 1
   > "A hook that runs for a Monitor command can deny it or have Claude Code ask you about it."
   > ([Hooks reference](https://code.claude.com/docs/en/hooks), セクション "Match Monitor commands")
 - [11/6 の公式ドキュメント更新：Monitor コマンドへのフック適用と環境変数の追加](https://qiita.com/akihidem/items/2ec5494898b9ce6d6766) (Qiita、公式更新の紹介記事・補足出典) ※2026-11-06 fetch
+- [CLAUDE.md に書いた禁止を、commit の瞬間に止める——標準ライブラリだけの pre-commit フック](https://zenn.dev/zeuslab/articles/dab4f0aff7d11d) (Zenn、CLAUDE.md の禁止欄を pre-commit / CI が読み、追加行だけを検査する実装と失敗時に止める設計) ※2026-12-05 fetch
+  > "止めたいなら、ファイルが履歴に入る瞬間——commit——に、機械が見る場所へ決まりを移すのが確かです。"
+  > (冒頭)
+- [Claude Code の PreToolUse フックで、台帳に無い定期実行を作る直前に止める](https://zenn.dev/sekisyo_note/articles/claude-code-hook-registry-guard) (Zenn、台帳照合で未登録・停止中の定期実行を exit 2 で止める hook) ※2026-12-05 fetch
+  > "スクリプトが終了コード 2 で終わると、その呼び出しは実行されず、標準エラーに書いた文が Claude に返ります。"
+  > (セクション "仕組みは 3 つ")
 - [githooks — pre-push](https://git-scm.com/docs/githooks#_pre_push) (Git 公式 docs、pre-push はリモート名と URL を引数で受け取る・`--no-verify` で pre-commit を飛ばせる) ※2026-10-25 確認
 - [gitleaks `.pre-commit-hooks.yaml`](https://github.com/gitleaks/gitleaks/blob/master/.pre-commit-hooks.yaml) (gitleaks 公式、pre-commit フックの `entry` は `gitleaks git --pre-commit --redact --staged --verbose`。`git` サブコマンドは v8.19.0 以降で、`gitleaks git [flags] [repo]` の形でリポジトリのパスを渡せる) ※2026-10-25 確認
 
 **バージョン**: Claude Code（全バージョン共通）
 **確信度**: 高
-**最終更新**: 2026-11-06
+**最終更新**: 2026-12-05
 
 ---
 
@@ -2262,8 +2269,14 @@ CLAUDE.local.md
 - [zenn/README.md](zenn/README.md) — Zenn記事公開手順
 ```
 
+目次の 1 行には「配置先・何があるか・いつ読むか（例: 記事の推敲を頼まれたとき / 提案の前）」を書き、行数のようにすぐ古くなる情報は書かない。目次の 1 行から読む必要が伝わらなければ、案内先にどれだけ重要なことが書いてあっても開かれない、という運用報告がある。目次を直したら案内先ファイルが実在するかを確かめ、ファイルを足したら目次にも 1 行足す（案内先の欠損は Rule #23 の定期 grep でも検出する）。目次は `@import` と違い起動時に中身を読み込まないので、読む量そのものを減らせる（公式は CLAUDE.md を 1 ファイル 200 行未満にする目安を示している）。
+
 **出典**:
 - [CLAUDE.md の目次に 3 行足したら、Claude の迷子が到達率 25%→100% になった](https://zenn.dev/ruri/articles/doc-wayfinder) (Zenn ruri、8ケースのBefore/After計測とトークンコスト比較) ※2026-08-27に実際にfetch成功
+- [AIへの指示ファイルを目次にする設計：膨らむCLAUDE.mdやAGENTS.mdを短く保つための運用](https://zenn.dev/genda_jp/articles/8b0774f25f12a6) (Zenn GENDA、目次の 1 行に参照タイミングを書く・案内先の作り忘れと目次自体の欠損という 2 つの失敗) ※2026-12-05 fetch
+  > "一行には、すぐに古くなる情報を書かないようにもしています。"
+  > (セクション "目次の一行に記載する項目設計")
+- [How Claude remembers your project](https://code.claude.com/docs/en/memory) (Claude Code 公式 docs、"target under 200 lines per CLAUDE.md file") ※2026-12-05 fetch
 
 > "CLAUDE.md の先頭に、1 行説明つきの目次を置いただけ。"
 > ([CLAUDE.md の目次に 3 行足したら、Claude の迷子が到達率 25%→100% になった](https://zenn.dev/ruri/articles/doc-wayfinder), セクション "実測: 迷子は「遠回り」ではなかった") ※2026-08-27に実際にfetch成功
@@ -2286,7 +2299,7 @@ CLAUDE.local.md
 
 **バージョン**: Claude Code（全バージョン共通）
 **確信度**: 中
-**最終更新**: 2026-11-12
+**最終更新**: 2026-12-05
 
 ---
 

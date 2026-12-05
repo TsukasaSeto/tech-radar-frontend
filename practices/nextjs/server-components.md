@@ -355,6 +355,7 @@ Rule #6 の「レンダー本体でブラウザ専用 API に直接触れると�
 **根拠**:
 - Hydration Mismatch は React が「サーバー出力とクライアント出力が食い違ったため Hydration を中断した」際に起きるもので、Rule #6 の `ReferenceError` によるサーバー側の即時クラッシュとは別の失敗モードである
 - `useId()` は React 18 で導入された安定 ID 生成 API で、`Math.random()` 等の代わりに使うとサーバー/クライアントで同じ値を生成できる
+- モジュールスコープのカウンター（`let nextId = 0` を `useRef` で採番する等）も避ける。サーバーでは同時に処理する全リクエストで共有されるため、ID がリクエストをまたいでずれる（dev.to の記事）。`useId` はリストの `key` やキャッシュキーには使わず（データから作る）、1 ページに独立した React ルートを複数置く場合（埋め込みウィジェット・マイクロフロントエンド等）は `createRoot` / `hydrateRoot` に `identifierPrefix` を渡し、サーバー側 API と同じ値にする（React 公式）
 - クライアント専用の値（`localStorage` 等）はマウント済みフラグを経由して読むことで、初回レンダーはサーバーと同じ「未確定値」で揃い、マウント後の再レンダーで実値に更新される
 - `suppressHydrationWarning` は差分そのものを解消するわけではなく警告を黙らせるだけなので、タイムスタンプ表示など「差分が原理的に避けられない」要素にのみ限定して使う
 - マウント済みフラグ経由の `useEffect` はクライアント専用の値を扱う代表的な回避策だが、初回レンダー後にもう1回の再レンダーを挟む。値がレンダー前から DOM 上に実在する場合（`<html data-theme>` など、インラインスクリプトで先に設定済みの属性）は、`useSyncExternalStore` で DOM を「外部ストア」として直接購読する方が、React state に値を二重管理させずに済む
@@ -436,9 +437,15 @@ function useDisplayedTheme() {
 - 参考として同日 Medium にも同テーマの記事（entepazhe 名義）が見つかったが、本文取得は403/500/408で全段階失敗したため出典に含めていない（取得統計参照）
 - [Stop Using a mounted Flag to Fix Theme Flash: Use useSyncExternalStore Instead](https://dev.to/udlxix/stop-using-a-mounted-flag-to-fix-theme-flash-use-usesyncexternalstore-instead-4emo) (dev.to、マウント済みフラグの代替として `useSyncExternalStore` で DOM を外部ストアとして直接購読するコード例) ※2026-09-10 fetch
 
+- [useId – React](https://react.dev/reference/react/useId) (React 公式、リストの key に使わない・複数ルートでは `identifierPrefix` を渡しサーバーとクライアントで揃える) ※2026-12-05 fetch
+  > "If you render multiple independent React applications on a single page, pass identifierPrefix as an option to your createRoot or hydrateRoot calls."
+- [Two `<FormField>`s, One `id`. `useId` Stops Them From Colliding.](https://dev.to/parsajiravand/two-s-one-id-useid-stops-them-from-colliding-182b) (dev.to、固定 id・モジュールスコープのカウンター・`Math.random()` が壊れる理由の比較) ※2026-12-05 fetch
+  > "nextId lives at module scope, so it's shared by every request your Node process handles concurrently."
+  > (セクション "The hardcoded id was never going to survive two instances")
+
 **バージョン**: Next.js 13+ / React 18+（`useId` は React 18 で導入。`useSyncExternalStore` も React 18 で導入）
 **確信度**: 高（パターン2: 異なる著者2名〔dev.to / Zenn〕が同時期に同じ知見を独立に記事化し、両方に具体的なコード例あり。ただし Zenn 側の著者 `fd_ai_teacher` は過去 changelog（2026-08-11）で「AI生成の "tech-daily" 定型記事で品質に疑義」と記録された前歴があるため、dev.to 側のコード例を一次根拠とし Zenn 側は裏付けとして扱う）
-**最終更新**: 2026-09-10
+**最終更新**: 2026-12-05
 
 ---
 
