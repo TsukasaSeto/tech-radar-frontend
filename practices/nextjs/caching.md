@@ -15,6 +15,7 @@ Next.js 14+ には4つのキャッシュ層がある。それぞれの役割と�
 - デフォルトが変わったバージョン（13→15）があるため明示的な指定が安全
 - **Vercel にデプロイする場合、Data Cache は Runtime Cache に移行する（2026-10-30 告知）**: `fetch` キャッシュと `unstable_cache` はコード変更なしで Runtime Cache に切り替わる。リージョンごとに独立したキャッシュで、ミス時に他リージョンは参照されない。移行後はこれまで無課金だった Data Cache の読み書きが Runtime Cache 料金で課金されるため、移行前に Observability で読み書き量を確認し、不要な読み書きを減らす
 - **開発モードでの検証は Data Cache の挙動を隠す**: `fetch` リクエストに `cache-control: no-cache` ヘッダーが付く場合（開発モードのハードリロード等）、`options.cache` / `options.next.revalidate` / `options.next.tags` は無視される。そのためローカル開発では「DB更新後すぐ最新が表示される」ように見えても、本番相当の環境では Data Cache が効いたまま古いデータが表示され続けるバグに気づけない
+- **「動的ルートだからデータも毎回新しい」「`x-nextjs-cache` ヘッダーが無いから Data Cache も効いていない」とは判断しない**: Cache Components 無効の Next.js 16.3.4（`next build --webpack` + `next start`）での検証記事では、`await connection()` で動的にしたルートでも `fetch` を `force-cache` にすると 2 回目以降のリクエストで取得元に届かず同じ値を返し、`x-nextjs-cache: HIT` は静的生成されたルート（Full Route Cache）にだけ付いたと報告されている。同記事では `no-store` でも 1 回のレンダー内の同一 GET は 1 回にまとまり（Request Memoization）、ブラウザの「戻る」では取得元に届かなかった（Router Cache）。古い値の原因を調べるときは、取得元にリクエスト回数を返させ「同一レンダー内 / 別 HTTP リクエスト / 戻る操作」のどれで値が変わらないかを切り分けてから、無効化する層を選ぶ。`router.refresh()` は現在のルートの Client Cache を消すがサーバー側のキャッシュは無効化しない（公式）ので、サーバー側で古いデータは `revalidatePath` / `revalidateTag`（#2）で無効化する
 
 **コード例**:
 ```
@@ -29,6 +30,11 @@ Next.js 14+ には4つのキャッシュ層がある。それぞれの役割と�
 - [Next.js App Router で DB を更新しても表示データが古いまま — 原因はサーバー側の Data Cache だった](https://zenn.dev/miyuyu/articles/nextjs-data-cache-not-updated) (Zenn yuyami-ya、開発モードで `no-cache` ヘッダーが付くと cache オプションが無視され本番との挙動差でバグを見逃す原因を解説) ※2026-07-08に実際にfetch成功
 - [Data Cache is moving to Runtime Cache](https://vercel.com/changelog/data-cache-is-moving-to-runtime-cache) (Vercel Changelog、移行時期・課金変更) ※2026-10-30に実際にfetch成功
 - [Simplifying runtime caching on Vercel](https://vercel.com/blog/simplifying-runtime-caching-on-vercel) (Vercel Blog、リージョン別キャッシュとタグ無効化の仕組み) ※2026-10-30に実際にfetch成功
+- [Next.js 16のキャッシュを、レスポンスと取得回数で見分ける](https://zenn.dev/hirodeath/articles/nextjs-cache-response-experiment) (Zenn ヒロ、取得元の到達回数・`x-nextjs-cache`・build 分類で 4 層を切り分けた検証。Next.js 16.3.4 / Cache Components 無効) ※2026-12-05 fetch
+  > "動的レンダーだから取得データも毎回新しい、とは判断できません。"
+  > (セクション "同じレンダー内と、次のリクエストを分ける")
+- [Functions: useRouter — router.refresh()](https://nextjs.org/docs/app/api-reference/functions/use-router) (Next.js 公式、refresh はサーバー側キャッシュを無効化しない) ※2026-12-05 fetch
+  > "This clears the Client Cache for the current route, but does not invalidate the server-side cache."
 
 > "Next.js fetch caching and unstable_cache will switch over on every version without code changes."
 > ([Data Cache is moving to Runtime Cache](https://vercel.com/changelog/data-cache-is-moving-to-runtime-cache), 冒頭) ※2026-10-30に実際にfetch成功
@@ -41,7 +47,7 @@ Next.js 14+ には4つのキャッシュ層がある。それぞれの役割と�
 
 **バージョン**: Next.js 14+
 **確信度**: 高
-**最終更新**: 2026-10-30
+**最終更新**: 2026-12-05
 
 ---
 

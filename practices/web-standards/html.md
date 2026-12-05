@@ -843,3 +843,67 @@ import Image from 'next/image';
 **最終更新**: 2026-11-14
 
 ---
+
+### 13. 折りたたむ本文は `display: none` で隠さず、`<details>` か `hidden="until-found"` で隠してページ内検索とフラグメントリンクから届くようにする
+
+「続きを読む」やスクリプト製アコーディオンのパネルを `display: none` や `hidden` で隠すと、ブラウザのページ内検索（Ctrl+F）・ページ内アンカー・テキストフラグメント（`#:~:text=`）が中身に届かない。ネイティブで済むなら `<details>` を使い、見出しを含むなどの理由でスクリプト製アコーディオンを残す場合は、パネルを `hidden="until-found"` にする。検索やフラグメントで一致するとブラウザが `beforematch` を発火し、`hidden` を外してスクロールするので、`beforematch` でトリガーボタンの `aria-expanded` を同期する。
+
+**根拠**:
+- `hidden`（`hidden="until-found"` 以外の値）はブラウザが `display: none` で実装してよく、描画されない要素はページ内検索やフラグメント移動の対象にならない。`until-found` の状態だけが、隠したまま「Find in page」とフラグメント移動から到達できる（MDN）
+- 一致時のブラウザの動作は「`beforematch` を発火 → `hidden` 属性を削除 → スクロール」。属性は外れたままになるので、JavaScript 側の開閉状態（`aria-expanded`）を `beforematch` で合わせないと、開いたパネルのボタンが「閉じている」と読み上げられる
+- `content-visibility: hidden` を自分で付けても検索対象にはならず、`hidden="until-found"` を付けたときだけ検索できる、と dev.to の記事（HTMHell Advent Calendar の Roy Keur 氏の解説の紹介）は述べている。同記事は、`until-found` はスクリーンリーダー向けの対策ではないこと、リーダーモードでは `hidden` の付いた要素は（`until-found` でも）表示されないことも挙げている
+- パネルに `display: none` / `contents` / `inline` が当たっていると、`until-found` でも検索やフラグメント移動で表示されない（MDN）。CSS の `display` 上書きと組み合わせない
+- 未対応ブラウザでは通常の `hidden` として扱われ中身が見えなくなる（MDN の例）。未対応時・JavaScript 無効時にどちらを見せるかを決めておく
+
+**コード例**:
+```html
+<!-- Bad: display: none / hidden で隠すと Ctrl+F でもアンカーでも届かない -->
+<button type="button" aria-expanded="false" aria-controls="more">続きを読む</button>
+<div id="more" hidden>出発時刻は 11:30 です。</div>
+
+<!-- Good: hidden="until-found" で隠し、検索・フラグメントで開いたら aria-expanded を同期する -->
+<button type="button" aria-expanded="false" aria-controls="more">続きを読む</button>
+<div id="more" hidden="until-found">出発時刻は 11:30 です。</div>
+<script>
+  const panel = document.getElementById('more');
+  const button = document.querySelector('[aria-controls="more"]');
+  panel.addEventListener('beforematch', () => {
+    // ブラウザが hidden を外す直前に呼ばれる。ボタンの状態を開いた側に揃える
+    button.setAttribute('aria-expanded', 'true');
+  });
+  button.addEventListener('click', () => {
+    const open = button.getAttribute('aria-expanded') === 'true';
+    button.setAttribute('aria-expanded', String(!open));
+    if (open) panel.setAttribute('hidden', 'until-found');
+    else panel.removeAttribute('hidden');
+  });
+</script>
+
+<!-- Good: ネイティブで足りるなら <details> を使う（排他開閉は Rule #6 の name 属性） -->
+<details>
+  <summary>続きを読む</summary>
+  <p>出発時刻は 11:30 です。</p>
+</details>
+```
+
+**アンチパターン**:
+- アコーディオンのパネルに `hidden="until-found"` を付けつつ、CSS で `.panel { display: block | none }` を切り替える（`display: none` の間は検索で開かない）
+- `until-found` をスクリーンリーダー対応として扱う（支援技術向けの状態伝達は `aria-expanded` で行う）
+
+**出典引用**:
+> "In the hidden until found state, the element is hidden but its content will be accessible to the browser's "Find in page" feature or to fragment navigation."
+> ([hidden - HTML | MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/hidden), セクション "The hidden until found state") ※2026-12-05に実際にfetch成功
+
+> "Setting content-visibility yourself doesn't make an element searchable; only hidden="until-found" does."
+> ([Collapsed content shouldn't vanish from find-in-page. hidden="until-found" stops that](https://dev.to/leobaniak/collapsed-content-shouldnt-vanish-from-find-in-page-hiddenuntil-found-stops-that-3i4e), セクション "What until-found does differently") ※2026-12-05に実際にfetch成功
+
+**出典**:
+- [hidden - HTML | MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/hidden) (MDN、`until-found` の状態・一致時の `beforematch` → 属性削除 → スクロール・`display` 値による無効化) ※2026-12-05 fetch
+- [Element: beforematch event - MDN](https://developer.mozilla.org/en-US/docs/Web/API/Element/beforematch_event) (MDN、Baseline 2025・未対応ブラウザでは通常の `hidden` として隠れる) ※2026-12-05 fetch
+- [Collapsed content shouldn't vanish from find-in-page. hidden="until-found" stops that](https://dev.to/leobaniak/collapsed-content-shouldnt-vanish-from-find-in-page-hiddenuntil-found-stops-that-3i4e) (dev.to、APG アコーディオンへの適用・`aria-expanded` 同期・リーダーモードでは表示されない制約) ※2026-12-05に実際にfetch成功
+
+**バージョン**: HTML Living Standard（`beforematch` は MDN で Baseline 2025）
+**確信度**: 高（属性の挙動は MDN。リーダーモードとスクリーンリーダーに関する制約は単一記事の報告）
+**最終更新**: 2026-12-05
+
+---
