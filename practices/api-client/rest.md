@@ -11,6 +11,7 @@ AbortController を必ず組み合わせる。
 **根拠**:
 - ユーザーが画面を離れた後もリクエストが完了し、アンマウント済みコンポーネントの state を更新しようとする
 - Next.js の Route Handler / Server Actions では `request.signal` を fetch に渡すことで上流キャンセルに対応できる
+- `request.signal` を上流（fetch・AI SDK の `streamText` の `abortSignal` など）へ渡しても、クライアント切断がそのシグナルに伝わるかはサーバーランタイムとホスティング次第と指摘されている。ハンドラ関数を直接呼ぶテストでは確かめられないため、実際に起動したサーバーへ HTTP で送り、最初のチャンクを受け取ってから中断し、サーバー・上流の双方が abort を観測したことと「完了」が記録されないことを確認する（Next.js 16.4.6・AI SDK 7.0.177 のローカル検証の報告。デプロイ先では同じテストを別途行う）
 - ブラウザの AbortController は全モダンブラウザでサポートされている
 
 **コード例**:
@@ -58,10 +59,13 @@ useEffect(() => {
 **出典**:
 - [MDN: AbortController](https://developer.mozilla.org/en-US/docs/Web/API/AbortController) (MDN Web Docs)
 - [Next.js Docs: Route Handlers](https://nextjs.org/docs/app/building-your-application/routing/route-handlers) (Next.js公式)
+- [Does Stop Reach the Model? Test Cancellation Through a Real Next.js Route](https://dev.to/gde/does-stop-reach-the-model-test-cancellation-through-a-real-nextjs-route-30bg) (dev.to Google Developer Experts、`req.signal` 伝播の実サーバー経由テストと終端状態の一意化) ※2026-12-06 fetch
+  > "Forwarding req.signal matters only if the server runtime propagates the disconnected client into that signal."
+  > (セクション "Make the cancellation chain explicit")
 
 **バージョン**: 全モダンブラウザ, Node.js 18+
 **確信度**: 高
-**最終更新**: 2026-05-05
+**最終更新**: 2026-12-06
 
 ---
 

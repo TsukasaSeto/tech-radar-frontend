@@ -2167,7 +2167,7 @@ CLAUDE.local.md
 - CLAUDE.md に API キー・内部 URL を書いてコミット → 公開リポジトリで漏洩（機密は CLAUDE.md に書かず、`CLAUDE.local.md` か非追跡ファイルの import に分ける）
 - `AGENTS.md` と `CLAUDE.md` を symlink で共有する → Windows ユーザーは `core.symlinks=false`（デフォルト）のため symlink が9バイトのダミーファイルになり、指示が無警告で消える。クロスプラットフォームチームでは symlink の代わりに `CLAUDE.md` 冒頭に `@AGENTS.md` 1行を書くインクルード形式（Claude Code 公式機能）を使う
 - チームリポジトリで `autoMemoryEnabled`（デフォルト有効）のまま運用する → 開発者ごとに異なる暗黙の文脈が蓄積し、同じコードで異なる挙動になり再現調査が困難になる
-- **`@import` で壊れたリンクを放置する**: タイポや削除でリンク先ファイルが存在しなくなっても、Claude Code は警告なく黙って読み込みをスキップする。サブディレクトリの CLAUDE.md はそのサブディレクトリのファイルに触れるまで読まれない（起動時の `/context` の Memory files 欄にも出ない）という条件と組み合わさると、「書いたつもりのルールが実は一度も読まれていない」状態に気づけない。定期的に import 検証スクリプト（`@`参照先の存在チェック）を CI や棚卸しフローに組み込む
+- **`@import` で壊れたリンクを放置する**: タイポや削除でリンク先ファイルが存在しなくなっても、Claude Code は警告なく黙って読み込みをスキップする。サブディレクトリの CLAUDE.md はそのサブディレクトリのファイルに触れるまで読まれない（起動時の `/context` の Memory files 欄にも出ない）という条件と組み合わさると、「書いたつもりのルールが実は一度も読まれていない」状態に気づけない。定期的に import 検証スクリプト（`@`参照先の存在チェック）を CI や棚卸しフローに組み込む。`@` の直後が日本語の文字（例: `@共通/決まり.md`）の import は会話の始めから読み込まれず、`@./共通/決まり.md`・英数字で始まるパス・絶対パスなら読み込まれたと報告されている（Claude Code 2.1.336 での検証。パスの途中の日本語は問題なし）。読み込まれたファイルは `InstructionsLoaded` フック（`load_reason` が `session_start` / `include` / `compact` など）でログに残して確かめられる
 - 同じ事実を複数ドキュメント（CLAUDE.md・README・`.claude/rules/*`）に重複して書く（SSOT 違反）→ 片方だけ更新されもう片方が古いまま残り、AI が食い違う情報を同時に読んで出力が不安定になる
 
 **出典引用**:
@@ -2296,10 +2296,13 @@ CLAUDE.local.md
 - [Claude Codeとの会話を、チームの記憶にする ── 開発の文脈をメモリに残して共有する仕組み](https://techblog.zozo.com/entry/memory-manager-context-reuse) (ZOZO Tech Blog、Git管理Markdown+SQLite二重索引による組織横断メモリ共有の事例) ※2026-09-10 fetch
 - [How Claude remembers your project](https://code.claude.com/docs/en/memory) (Claude Code 公式 docs、サブディレクトリの CLAUDE.md は配下のファイルを読む・書く・編集した時点で遅延ロード・`CLAUDE.local.md` とホーム配下ファイルの import) ※2026-10-25 確認
 - [Create custom subagents](https://code.claude.com/docs/en/sub-agents) (Claude Code 公式 docs、"Define hooks for subagents": settings の hook はサブエージェント内のツール呼び出しにも発火する) ※2026-10-25 確認
+- [君のルールは。〜Claude Codeがcompactで忘れたと思ったルールは、最初から読まれていなかった〜](https://zenn.dev/murzim/articles/66cdfb591618ef) (Zenn murzim、`@` 直後が日本語の import が読み込まれない条件と `InstructionsLoaded` フックでの読み込み記録) ※2026-12-06 fetch
+  > "@の直後の文字が日本語（漢字やカタカナ）だと、読み込まれませんでした。"
+  > (セクション "どんな書き方だと、読み込まれないのか")
 
 **バージョン**: Claude Code（全バージョン共通）
 **確信度**: 中
-**最終更新**: 2026-12-05
+**最終更新**: 2026-12-06
 
 ---
 
@@ -4200,11 +4203,13 @@ for the <linear_project> project.
 
 ### 42. サブエージェントに永続メモリを持たせるときは `memory: project` を使い、起動時ロード量（先頭200行 or 25KB）を前提に書く
 
-サブエージェントの frontmatter に `memory: project` を指定すると、`.claude/agent-memory/<name>/` 配下にプロジェクトスコープの永続メモリディレクトリが割り当てられ、セッションを跨いで読み書きできる。ただし起動時に読み込まれるのは「先頭200行」または「25KB」のうち小さい方までなので、書き込む内容はこの制約を前提に設計する。
+サブエージェントの frontmatter に `memory: project` を指定すると、`.claude/agent-memory/<name>/` 配下にプロジェクトスコープの永続メモリディレクトリが割り当てられ、セッションを跨いで読み書きできる。ただし起動時に読み込まれるのは「先頭200行」または「25KB」のうち小さい方までなので、書き込む内容はこの制約を前提に設計する。また `memory` を指定すると Read / Write / Edit がサブエージェントのツールに自動で加わり、メモリディレクトリの外のファイルにも使えるため、`tools: Read, Grep, Glob` で読み取り専用にしたつもりのレビュー・調査用サブエージェントでもソースを書き換えられる状態になる。読み取り専用を守る必要があるエージェントには `memory` を付けない。
 
 **根拠**:
 - セッションごとに消える通常のコンテキストと異なり、`memory: project` はプロジェクト単位でサブエージェントの知見を永続化できる
 - 起動時ロードが先頭部分に限定されるため、後から呼び出し側が使える情報になるかどうかは「次回の仕事で安全に使える情報が冒頭に整理されているか」で決まる。詳細ログを際限なく追記する設計は機能しない
+- 公式は `memory` 有効時に Read / Write / Edit を追加し、それらがメモリディレクトリ外でも動くこと、外すには `disallowedTools` に書くことを明記している。`disallowedTools` はツール単位で外すため、Write / Edit を外すとメモリへの書き込みもできなくなる。「ソースは編集禁止・メモリだけ書ける」状態は PreToolUse フックで書き込み先を絞らないと作れないと指摘されている
+- `autoMemoryEnabled: false` や `CLAUDE_CODE_DISABLE_AUTO_MEMORY` でメインの自動メモリを無効にすると、サブエージェントの `memory` も効かなくなる（公式。サブエージェントのメモリは自動メモリの一部として扱われる）
 
 **コード例**:
 ```yaml
@@ -4213,7 +4218,17 @@ name: code-reviewer
 description: Review project code and record durable findings
 tools: Read, Grep, Glob
 model: inherit
-memory: project
+memory: project   # Read / Write / Edit が自動で加わる（メモリディレクトリ外にも書ける）
+---
+```
+
+```yaml
+# Bad: 「読み取り専用のレビュアー」のつもりで memory を付ける — Write / Edit が加わり、ソースも編集できてしまう
+---
+name: readonly-reviewer
+description: Review code without modifying it
+tools: Read, Grep, Glob
+memory: user
 ---
 ```
 ```text
@@ -4230,12 +4245,19 @@ memory: project
 > "次回の仕事で安全に使える情報が整理されているかで決まります"
 > ([Claude Codeのサブエージェントに何を記憶させるべきか：memory: projectの設計と検証](https://zenn.dev/kai_ai/articles/b27c2647bd0f60), セクション "まとめ") ※2026-08-18に実際にfetch成功
 
+> "Claude Code adds Read, Write, and Edit to the subagent's tools, and they work outside the memory directory too. To remove one, list it in `disallowedTools`."
+> ([Create custom subagents](https://code.claude.com/docs/en/sub-agents), セクション "Enable persistent memory") ※2026-12-06に実際にfetch成功
+
 **出典**:
 - [Claude Codeのサブエージェントに何を記憶させるべきか：memory: projectの設計と検証](https://zenn.dev/kai_ai/articles/b27c2647bd0f60) (Zenn、`memory: project` frontmatter の実機検証と起動時ロード上限の実測) ※2026-08-18 fetch
+- [Create custom subagents](https://code.claude.com/docs/en/sub-agents) (Claude Code 公式 docs、`user` / `project` / `local` の保存先・`MEMORY.md` の先頭 200 行 or 25KB・Read / Write / Edit の自動追加) ※2026-12-06 fetch
+- [Claude Code サブエージェントのメモリ機能を調べてみた──仕様の注意点と「自分は使わないかも」と思った理由](https://zenn.dev/aoken/articles/618c6be10941ea) (Zenn aoken、Write / Edit の自動付与で読み取り専用の前提が崩れる点・自動メモリ無効化との連動) ※2026-12-06 fetch
+  > "memory を指定すると Read・Write・Edit が自動付与され"
+  > (セクション "1. 読み取り専用の前提が崩れる（Write / Edit の自動付与）")
 
-**バージョン**: Claude Code（サブエージェント `memory: project`、2026年8月時点）
-**確信度**: 中（公式ツールの frontmatter スキーマを直接検証した単独記事によるパターン1c採用）
-**最終更新**: 2026-08-18
+**バージョン**: Claude Code（サブエージェント `memory: user | project | local`）
+**確信度**: 高（公式 docs で保存先・起動時ロード量・ツールの自動追加を確認）
+**最終更新**: 2026-12-06
 
 ---
 
@@ -5978,6 +6000,7 @@ Claude Code はファイル編集ツール（Edit / Write）で変更したフ�
 - Claude Code 2.1.332 での検証記事は、Edit でも Write でも編集前の `.env` が `@v1` としてキー入りで残り、`/exit` 後も消えず、権限は `-rw-r--r--`（umask 022 の環境）だったと報告している。Bash（`sed -i`）だけで書き換えたファイルはスナップショットが作られなかったが（公式も「Bash だけで変更したファイルは追跡しない」と記載）、Read した時点で値は会話記録に入るため、Bash に回しても漏れは止まらない
 - 対話画面に入力したプロンプトは `~/.claude/history.jsonl` に保存され（↑キーの呼び出し・`Ctrl+R` 検索用）、公式は自動削除の対象外（"Kept until you delete them"）に分類している。Claude Code 2.1.333 での検証記事は、キー入りの 1 行がそのまま `display` に入り、`/clear`・`/exit` 後も残って、同じフォルダで起動し直すと↑キーで入力欄に出たと報告している。`claude purge <project-path>` はそのフォルダで入力した行を `history.jsonl` から消す。秘密を扱う作業だけのセッションは `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1` で起動すると、プロンプト履歴と会話記録をディスクに書かない（公式。`--resume`・`--continue`・↑キーの履歴にも出なくなる）
 - メモリ調査用の隠しコマンド `/heapdump` が書き出す `<session-id>.heapsnapshot`（`~/Desktop`、無ければホーム直下）は、公式 docs が「会話全文と認証情報を含むプロセス内のすべての文字列」を含むと警告している。Claude Code 2.1.334 での検証記事は、対話画面に打ったキー・環境変数 `ANTHROPIC_API_KEY`・ツールで読ませた `.env` の値・`.mcp.json` の Authorization ヘッダーがすべて平文で入り、`/exit` 後も `claude purge` 後も残ったと報告している（同時に出る `-diagnostics.json` には入っていなかった）。メモリの不具合報告に添付するのは `-diagnostics.json` だけにし、調べ終えた `.heapsnapshot` は手で削除する
+- 会話を書き出す `/export` も同じく平文で、プロンプトに貼ったキーがそのまま入る。引数なしで実行して「Save to file」を選ぶと、カレントディレクトリに保存され、既定のファイル名（`日時-送った文.txt`）に送った文から作られた文字列が入るため、キーがファイル名にまで出たと報告されている（Claude Code 2.1.337 での検証。`claude purge` は書き出したファイルを消さなかった）。`/export` にはプロジェクト外の絶対パスを渡し、共有前に中身を確認する（公式は「ファイル名を渡せばそのファイルに直接書き、渡さなければクリップボードへのコピーかファイル保存を選ぶダイアログを開く」と説明している）
 - `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1` でスナップショット自体を作らせないこともできるが、`/rewind` でコードを戻せなくなる。秘密ファイルを扱うセッションに限定した回避策として使う
 
 **コード例**:
@@ -6013,6 +6036,7 @@ rm -f ~/Desktop/*.heapsnapshot ~/*.heapsnapshot
 - `/exit` やセッション終了で `file-history/` が片付くと期待する
 - 対話画面に「この `API_KEY=...` で接続テストして」と打ち、`/clear` すれば消えたと考える（`history.jsonl` の行は残る）
 - `/heapdump` の `.heapsnapshot` を公開 Issue に添付する、またはデスクトップに置いたままにする
+- 引数なしの `/export` →「Save to file」で既定名のまま保存し、`git add .` やチャットへの貼り付けに進む（キーが中身にもファイル名にも入り、プロジェクト直下に未追跡ファイルとして残る）
 
 **出典引用**:
 > "Transcripts and history are not encrypted at rest. OS file permissions are the only protection."
@@ -6040,9 +6064,14 @@ rm -f ~/Desktop/*.heapsnapshot ~/*.heapsnapshot
 - [Claude Code の /heapdump が書き出す .heapsnapshot には、貼った API キーも環境変数のキーも MCP のヘッダーも平文で入る：/exit 後も残り、claude purge でも消えなかった（Claude Code 2.1.334で確認）](https://qiita.com/supportapp3/items/e13d1dff5a2dabd09ef8) (Qiita supportapp3、`.heapsnapshot` に入るキーの種類と `claude purge` 後も残る検証) ※2026-12-02 fetch
   > "/exit で閉じたあとも、2つのファイルはそのまま残っていました。"
   > (セクション "/exit しても、claude purge しても残る")
+- [Claude Code の /export は貼った API キーをファイル名にも入れ、プロジェクト直下に保存した（Claude Code 2.1.337で確認）](https://qiita.com/supportapp3/items/e000b1cb42c84a5a17ff) (Qiita supportapp3、`/export` の書き出し内容・既定ファイル名・`claude purge` 後も残ること・プロジェクト外パスと `.gitignore` での回避) ※2026-12-06 fetch
+  > "ファイル名を指定しないと、既定名に送った文（キーを含む）が入ることがある"
+  > (セクション "気をつけること")
+- [Commands](https://code.claude.com/docs/en/commands) (Claude Code 公式 docs、`/export [filename]` の説明) ※2026-12-06 fetch
+  > "With a filename, writes directly to that file, and on v2.1.327 or later refuses one that already exists. Without, opens a dialog to copy to clipboard or save to a file"
 
 **バージョン**: Claude Code（`claude purge` は v2.1.288+。それ以前は `claude project purge`）
 **確信度**: 高
-**最終更新**: 2026-12-02
+**最終更新**: 2026-12-06
 
 ---

@@ -462,3 +462,75 @@ npm install next@15.5.27  # 15.5 系
 **最終更新**: 2026-10-26
 
 ---
+
+### 8. `experimental.imgOptSafeMode`（Next.js 16.5+）を有効にするときは、本番と同じインストール条件で `/_next/image` の応答を元画像と比べる — HTTP 200 だけで合格にしない
+
+Next.js 16.5 の画像最適化 safe mode は、メモリ安全なデコーダー・プロセス分離・Linux の seccomp サンドボックスで信頼できない画像の処理リスクを下げる実験機能で、`experimental.imgOptSafeMode: true` で有効になる（公式）。ただし処理を担うネイティブ部品（`@next/safe-image-optimization-<platform>`）が実行環境に入っていないと、`/_next/image` は HTTP 200 のまま元画像をそのまま返すと報告されている。導入・アップグレード時は、本番と同じ `npm ci` の条件でビルドした環境で、最適化経路の応答の `Content-Type` とバイト数を元画像と比べ、同じなら失敗とみなす。
+
+**根拠**:
+- 公式ブログは safe mode を「`experimental.imgOptSafeMode` を有効にして試す」実験機能として紹介し、Vercel のように配信基盤が独自の画像最適化を持つ本番環境ではこの設定が無視されうると明記している。自前ホスティング（`next start` / Docker）で効くかどうかは自分の環境で確かめる必要がある
+- Next.js 16.4.6 → 16.5.0 の検証記事では、16.5.0 で `@next/safe-image-optimization` が通常の依存に加わり、プラットフォーム別バイナリ（darwin / linux-gnu / linux-musl / win32 など 11 種）は optionalDependencies として入る。macOS で darwin-arm64 のバイナリを外すと初回の `/_next/image` でサーバーに `Failed to initialize "@next/safe-image-optimization"` の警告が出て、応答は 200 のまま元の PNG（101,372 バイト）だったと報告されている
+- 同記事では Linux（`node:22-bookworm-slim`）で `npm ci --omit=optional` を使うと、safe mode では警告付きで、既定の設定でも元の PNG が返り、16.5.0 の既定設定では警告も出なかったと報告されている。ステータスコードや「ページに画像が出ている」ことでは未最適化に気づけないため、形式とサイズで判定する
+
+**コード例**:
+```ts
+// next.config.ts — safe mode を有効にする（Next.js 16.5+、実験機能）
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  experimental: {
+    imgOptSafeMode: true,
+  },
+};
+
+export default nextConfig;
+```
+
+```bash
+#!/bin/bash
+# Good: 元画像と /_next/image の応答を形式・バイト数で比べ、同じなら失敗にする（CI のスモークテスト用）
+# 使い方: ./check-image-opt.sh http://localhost:3000 /photo.png
+BASE="${1:?server URL}"; IMG="${2:?image path in public/}"
+ENC=$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$IMG")
+IFS='|' read -r o_code o_type o_size < <(curl -s -o /dev/null \
+  -w '%{http_code}|%{content_type}|%{size_download}\n' "$BASE$IMG")
+IFS='|' read -r n_code n_type n_size < <(curl -s -o /dev/null \
+  -H 'Accept: image/avif,image/webp,*/*' \
+  -w '%{http_code}|%{content_type}|%{size_download}\n' \
+  "$BASE/_next/image?url=$ENC&w=640&q=75")
+[ "$o_code" = "200" ] && [ "${o_size:-0}" -gt 0 ] || { echo "NG: original not found"; exit 1; }
+[ "$n_code" = "200" ] || { echo "NG: /_next/image returned $n_code"; exit 1; }
+if [ "$n_type" = "$o_type" ] && [ "$n_size" -eq "$o_size" ]; then
+  echo "NG: not optimized (same type and size as original) — check server logs and optional deps"; exit 1
+fi
+echo "OK: $o_type ${o_size}B -> $n_type ${n_size}B"
+
+# Bad: ステータスコードだけを見る — ネイティブ部品が無く元画像がそのまま返っても 200 で通る
+# curl -sf "$BASE/_next/image?url=%2Fphoto.png&w=640&q=75" -o /dev/null && echo OK
+```
+
+**アンチパターン**:
+- 開発機（macOS）で safe mode の動作を確認しただけで、`npm ci --omit=optional` や別プラットフォーム（linux-musl / arm64）の本番イメージにそのまま出す
+- `/_next/image` の監視を HTTP 200 の死活監視だけで済ませ、サーバーログの `Failed to initialize` 警告を拾わない
+- Vercel など独自の画像最適化を持つ基盤で、`imgOptSafeMode` を有効にしたことを自前の防御策として数える（公式は無視されうるとしている）
+
+**出典引用**:
+> "This option may be ignored in production if your deployment platform provides its own image optimization service, such as on Vercel."
+> ([Next.js 16.5](https://nextjs.org/blog/next-16-5), セクション "Safe mode for image optimization") ※2026-12-06に実際にfetch成功
+
+> "結論は、/_next/image（Next.js の画像最適化の経路）の応答を HTTP ステータスだけで合格にせず、元の画像と形式・バイト数を比べることです。"
+> ([Next.js 16.5の画像最適化が効いているかをcurlとシェルで確かめる（safe mode・依存の差分つき）](https://qiita.com/masakazuimai/items/e817cd060324baaf7214), 冒頭) ※2026-12-06に実際にfetch成功
+
+**出典**:
+- [Next.js 16.5](https://nextjs.org/blog/next-16-5) (Next.js 公式ブログ、safe mode の仕組み・`experimental.imgOptSafeMode`・配信基盤の画像最適化があると無視されうる点) ※2026-12-06 fetch
+  > "This new image optimization mode uses a combination of memory-safe image decoders, process isolation, and Linux seccomp sandboxing to reduce the risks associated with processing untrusted images."
+- [Next.js 16.5の画像最適化が効いているかをcurlとシェルで確かめる（safe mode・依存の差分つき）](https://qiita.com/masakazuimai/items/e817cd060324baaf7214) (Qiita masakazuimai、16.4.6 / 16.5.0 の依存差分・ネイティブ部品欠落時の応答・比較スクリプト) ※2026-12-06 fetch
+  > "safe mode で部品を外すと、両方200でも終了コード1でした。"
+  > (セクション "手順3 画像の応答をスクリプトで比較します")
+- [Next.js 16.5に上げるかの判断｜公式の4.2倍と手元の約2割、200でも元のままの画像](https://zenn.dev/orectic/articles/nextjs-16-5-upgrade-decision-local-measure) (Zenn、同一著者による同じ検証の判断編。本番と同じインストール条件で比べるチェックリスト) ※2026-12-06 fetch
+
+**バージョン**: Next.js 16.5+（`experimental.imgOptSafeMode` は実験機能）
+**確信度**: 中（設定キーは公式で確認。ネイティブ部品欠落時の挙動は 1 著者の検証による報告）
+**最終更新**: 2026-12-06
+
+---
