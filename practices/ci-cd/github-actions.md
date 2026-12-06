@@ -448,6 +448,7 @@ Cache Poisoning を利用して本番環境を汚染される（「PR を出し�
 - CI cache はワークフロー間で共有されるため、悪意あるコードがキャッシュを汚染→後続ビルドに混入
 - npm supply chain 攻撃解説（Zenn 2026-05-15）でも「GitHub Actions の `pull_request_target` を避けるべき」と明記
 - OWASP GitHub Actions Security Cheat Sheet でも同パターンを危険と指摘
+- 2026-12-02 から、Actions のイベントポリシーを持たない公開リポジトリでは GitHub の既定ポリシーが `pull_request_target` のワークフローをブロックする（公式 docs。GA 前から既定ポリシーの対象だったリポジトリで enforce。private / internal は対象外と報告されている）。ブロックされた run はジョブが始まらず Startup failure になると報告されている。`pull_request` へ書き換える前に、本当に `pull_request_target` が必要か（ラベル付け・コメントなどフォークのコードを実行しない用途か）を判断し、残すなら明示的に許可するイベントポリシーを作る。policy insights で影響する run を確認できる。同イベントの run はデフォルトブランチのキャッシュを読み取り専用で扱う（公式）
 - Grafana Labs の実インシデント（2026-05）では単一のアクセストークン奪取からリポジトリ全体が流出した。攻撃者が狙うのは「コード本体」ではなく「コードに触れる権限を持ったトークン」であり、`GITHUB_TOKEN` の過剰な権限付与・長期間有効な PAT・サードパーティ Action の未ピン留めが複合的な侵害経路になる
 
 **危険なパターン（避けること）**:
@@ -605,6 +606,9 @@ jobs:
 > "シークレットへのアクセスと read/write トークンが使えます" / "複数のセーフガードでマルウェア注入を防ぐ"
 > ([DependabotのPRをClaude Codeに自動レビューさせるGitHub Actions](https://zenn.dev/mandenaren/articles/dependabot_auto_review), セクション "セキュリティ上の考慮") ※2026-05-29に実際にfetch成功
 
+> "For public repositories that do not already have an applicable Actions event policy, GitHub adds a default policy that blocks workflows triggered by pull_request_target."
+> ([Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), セクション "How the default policy works") ※2026-12-06に実際にfetch成功
+
 **出典**:
 - [GitHub Actions Cache Poisoning攻撃を理解する](https://zenn.dev/singularity/articles/2026-05-13-github-actions-cache-poisoning) (Zenn) ※2026-05-16 fetch
 - [たった1つのトークンだけでコードベースが丸ごと盗まれる](https://zenn.dev/okamyuji/articles/grafana-github-actions-token-supply-chain) (Zenn) ※2026-05-20 fetch
@@ -618,10 +622,15 @@ jobs:
 - [Claude Code: Authentication](https://code.claude.com/docs/en/authentication) (Anthropic 公式、`ANTHROPIC_API_KEY` は `CLAUDE_CODE_OAUTH_TOKEN` より優先され、非対話では必ず使われる) ※2026-10-25 確認
 - [actions/download-artifact action.yml（v8）](https://github.com/actions/download-artifact/blob/v8/action.yml) (GitHub 公式、別 run・別リポジトリから取得するときは `github-token` が必須) ※2026-10-25 確認
 - [actions/checkout README（v7）](https://github.com/actions/checkout/blob/v7/README.md) (GitHub 公式、`pull_request_target` / `workflow_run` でのフォーク PR checkout を既定で拒否) ※2026-10-25 確認
+- [Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) (GitHub 公式 docs、既定ポリシーによるブロック・2026-12-02 の enforce・明示的に許可するポリシー・キャッシュの読み取り専用化) ※2026-12-06 fetch
+  > "If the workflow must continue to use pull_request_target, create or update an applicable Actions event policy that explicitly allows pull_request_target."
+- [【期限あり】年末年始までに確認したい GitHub の変更 12 件：pull_request_target・code review 課金・モデルルール廃止ほか](https://qiita.com/shahin0809/items/5a80b542d256cc2f0bae) (Qiita shahin0809、公開リポジトリでの Startup failure の再現と、`pull_request` に書き換えず許可ポリシーで残した OSS の判断例) ※2026-12-06 fetch
+  > "GitHub restricts pull_request_target on public repositories by default. To allow the event trigger, configure an Actions policy."
+  > (セクション "実際に何が起きているのか（OSS の現場）")
 
 **バージョン**: GitHub Actions / actions/checkout v7 / anthropics/claude-code-action v1
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-06
 
 ---
 
