@@ -116,6 +116,7 @@ PR で連続 push した時に古い CI run をキャンセルする `concurrenc
 - `cancel-in-progress: false` でも、同じグループで待機（pending）できるのは既定で 1 件だけ。新しい run が来ると既存の pending は置き換えられる（キャンセルされる）ため、「全 run が順に実行される」わけではない
 - 全 run を順に実行したい場合は `queue: max` を指定する（pending を最大 100 件まで保持し、超えた分はキャンセル。`cancel-in-progress: true` との併用は workflow の検証エラーになる）
 - 待機中の run は起動（dispatch）順ではなく、concurrency group で待ち始めた時刻の FIFO で処理され、順序は保証されない（公式）。検証ジョブの所要時間がずれると、古いコミットの deploy が新しいコミットの deploy を置き換える（既定の `queue: single`）か、その後ろに並んで（`queue: max`）最後に走る。ブランチの最新状態に揃えればよい静的サイト等では、deploy ジョブが順番を得てから checkout する時点でブランチ先端を取り直し、検証してから配信する方式が報告されている（承認済み SHA だけを配るリリースには使わない）
+- pending の置き換えで途中の run は実行されないため、変更パスを見て反映対象を絞るデプロイは「今回の push の前後」ではなく「最後に反映が成功したコミット」から差分を取る。起点が取れない・祖先関係を確認できないときは差分を空とみなさず全系統を対象にする、と報告されている
 - GitHub Actions の billing は run-minute 課金なので、cancel は直接コスト削減
 
 **設定例**:
@@ -183,10 +184,13 @@ jobs:
 - [本番deployを直列化しても、古いコミットが最後に来る](https://zenn.dev/miyakona/articles/serialized-deploy-ships-branch-tip) (Zenn miyakona、直列化後も古いコミットが最後に配信される経路と、順番を得た時点でブランチ先端を配る方式) ※2026-11-30 fetch
   > "deployがgroupの順番を得た後、checkoutする時点で先端を選びます。"
   > (セクション "先端を取り直すのは、deployの順番が来てから")
+- [変更を絞るdeployは、何からの差分を取るか](https://zenn.dev/miyakona/articles/deploy-diff-from-last-success) (Zenn miyakona、置き換えられた run の変更が差分から漏れる例と、最後の成功コミットを起点にする判定) ※2026-12-07 fetch
+  > "まず最後に反映が成功したコミットを起点にします。起点が分からない場合は全系統を選びます。"
+  > (セクション 冒頭)
 
 **バージョン**: GitHub Actions
 **確信度**: 高
-**最終更新**: 2026-11-30
+**最終更新**: 2026-12-07
 
 ---
 
@@ -1030,6 +1034,7 @@ rules:
 - `dorny/paths-filter` により無関係のジョブをスキップし、不要なコンピュートコストを削減できる
 - 両者の組み合わせで「速さ × 無駄のなさ」を両立し、開発者体験を維持しながらコストを抑えられる
 - 必須チェック（required status checks）に指定した workflow を workflow 単位の `on.<event>.paths` で絞ると、起動しなかった PR ではチェックが "Pending" のまま残り、PR を merge できなくなる。スキップされた job は "Success" と報告されるため、必須チェックのある workflow は起動させたうえで job の `if`（`dorny/paths-filter` の出力など）で飛ばす（GitHub 公式）
+- 移行後の再発防止として、ブランチ保護の必須チェックを API で読み、その check を出す workflow のトリガーに `paths` / `branches` があれば失敗する lint を CI に置いた事例が報告されている（必須チェックの workflow は全 PR で起動させ、変更ファイルの判定は workflow 内の job で行う）
 - ただし、`needs` で依存する job が失敗すると依存側の job はスキップされ、必須チェックでも merge を止めない場合がある（GitHub 公式）。`needs: changes` + `if` で条件実行する job をそのまま必須チェックにすると、`changes`（paths-filter）が落ちたときにテストの job がスキップ（= Success）になり、テストなしで merge できてしまう。必須チェックには、`if: ${{ always() }}` で常に走り、`needs` の結果（`success` / `failure` / `cancelled` / `skipped`）に `failure` か `cancelled` があれば失敗する集約 job を 1 つだけ指定する
 - 1台の runner で `workers` を増やしても CPU / メモリの上限は変わらないため、`matrix.shard` で runner ごと分散させたほうが実効速度が上がる（総 runner-minutes は増えるが wall-clock は縮む、というトレードオフを意図的に取る）
 - CI では Vite を `dev` サーバーではなく `preview` サーバーで起動すると、ランタイムのモジュール変換オーバーヘッドを避けられる
@@ -1150,6 +1155,9 @@ jobs:
 - [GitHub ActionsのCIスキップを実証。必須チェックで止まるPRと集約gateを比較した](https://qiita.com/Shiro_Shihi/items/06bd8c41baa2956dcd39) (Qiita Shiro_Shihi、workflow 単位の `paths` で必須チェックの check run が作られず `mergeable_state: blocked` になることと、`always()` + `needs.<job>.result` の集約 gate が失敗・キャンセルで fail closed になることを検証リポジトリで確認) ※2026-11-26 fetch
   > "テストの失敗ではなく、pathsでworkflow自体が起動しなかったためです。"
   > (セクション 冒頭)
+- [We added a paths filter to our integration workflow and a one line hotfix could not merge for forty minutes](https://dev.to/sergey_shinder_ab2d943365/we-added-a-paths-filter-to-our-integration-workflow-and-a-one-line-hotfix-could-not-merge-for-forty-338h) (dev.to Sergey Shinder、必須チェックの workflow にトリガー filter が付いていないかを検査する lint) ※2026-12-07 fetch
+  > "A lint step reads our branch protection rules through the API and fails if any required check comes from a workflow with paths or branches on its trigger."
+  > (セクション 冒頭)
 - [Playwright: Sharding — Balancing Shards](https://github.com/microsoft/playwright/blob/main/docs/src/test-sharding-js.md) (Playwright 公式 docs ソース、`fullyParallel` の有無で割り当ての粒度が変わり、なしではファイル単位) ※2026-11-29に実際にfetch成功
   > "Without the fullyParallel setting, Playwright Test defaults to file-level granularity, meaning entire test files are assigned to shards"
 - [Playwrightの分割は件数で割る。15分と39分に割れた4分割を、実測の時間で割り直し、CIを46分から26分前後にした](https://zenn.dev/nishi0001/articles/ci-e2e-shard-by-duration) (Zenn nishi0001、CI でファイル別の実測時間を取り LPT 法で割り当て直した実測) ※2026-11-29 fetch
@@ -1161,7 +1169,7 @@ jobs:
 
 **バージョン**: GitHub Actions 全バージョン、dorny/paths-filter v4
 **確信度**: 中(コミュニティ記事、実績多数)
-**最終更新**: 2026-12-01
+**最終更新**: 2026-12-07
 
 ---
 
