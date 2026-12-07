@@ -2250,10 +2250,18 @@ CLAUDE.local.md
 **CLAUDE.md は「確率的制約」であり「確定的な制約」ではない**: CLAUDE.md のルールはモデルにとって「毎回必ず評価される制約」ではなく「文脈のどこかにある参考情報」に近い。100% 遵守させたい禁止操作は hooks（確定的）に、AI の判断に委ねてよい方針はテキスト（確率的）に書き分ける。これは Rule #9 / #12 の hooks 設計と対になる原則で、CLAUDE.md 単体では「書けば必ず守られる」わけではないことを前提に運用する:
 - **hook が届くのは Claude Code が受けたツール呼び出しまで**: settings・managed settings・plugin で定義した hook は、通常のサブエージェントのツール呼び出しにも発火する（公式仕様）。一方、Bash から起動した別の CLI プロセス（入れ子の `claude -p` や他のエージェント CLI）やスクリプトの内部で行われる操作は、親セッションの hook からは見えず、その別プロセスが読む設定次第になる。CLAUDE.md で禁止していても別プロセス経由なら操作が通るケースが報告されているため、別プロセスを起動させる構成では、そのプロセス側でも hooks と deny が効くかを個別に確認する
 - **数値閾値ルールは過剰遵守を誘発しうる**（例:「3ファイル以上ならPlan Mode」）。数値条件だけを機械的に守り、本来必要な状況判断そのものを放棄する挙動が観測されている
+- **守られない行に IMPORTANT・大文字の強調を足さない**: 公式 best practices は、強調は古いモデル向けの回避策で、現行モデルでは強調を重ねるとルールを過剰に適用させるとしている。例外を許さないルールは hook か deny ルールへ移し、長いファイルで埋もれているならファイルを短くする。古いモデル向けの指示・存在しないファイルへの参照・ファイル間の矛盾は `/doctor prompt-audit`（v2.1.283+。提案のみでファイルは変更しない。パス指定で 1 ファイル／ディレクトリに絞れる）で棚卸しする
 - **`/compact` で消えるのは会話の中だけで伝えた指示**: 公式ドキュメントでは、プロジェクトルートの CLAUDE.md は compaction 後にディスクから読み直されてセッションへ再注入される。圧縮で失われうるのは、会話中にだけ伝えた指示、まだ再ロードされていないサブディレクトリの CLAUDE.md、まだ対象ファイルにマッチしていない `paths:` 付きルールである。残したい指示は会話ではなくルートの CLAUDE.md に書き、確実に止めたい操作は hooks で強制する
 
 **出典**:
 - [How Claude remembers your project](https://code.claude.com/docs/en/memory) (Claude Code 公式 docs、"Instructions seem lost after `/compact`" 節: ルートの CLAUDE.md は compaction 後に再注入される) ※2026-10-25 確認（routine-followup マージ時の修正）
+- [Best practices for Claude Code — What you can stop doing](https://code.claude.com/docs/en/best-practices) (Claude Code 公式 docs、IMPORTANT / ALL CAPS の強調は不要で、曲げられないルールは hook か deny ルールへ) ※2026-12-07 fetch
+  > "Current ones follow a plainly worded line, and piling on emphasis mostly makes Claude over-apply the rule. If it's a rule that can't bend, turn it into a hook or a deny rule."
+- [How Claude remembers your project — Audit your instruction files](https://code.claude.com/docs/en/memory) (Claude Code 公式 docs、`/doctor prompt-audit` の対象範囲と必要バージョン) ※2026-12-07 fetch
+  > "`/doctor prompt-audit` requires Claude Code v2.1.283 or later."
+- [Claude Code安全設定の再設計：denyルール実践と公式の型](https://zenn.dev/miyan/articles/claude-code-hardening-deny-rules) (Zenn、公式の「指示はモデルへ・ルールはハーネスへ」の整理と、CLAUDE.md の行を hook / deny へ移すチェックリスト) ※2026-12-07 fetch
+  > "IMPORTANT や NEVER のような強調は、逆効果になりうる。"
+  > (セクション "公式の転換：手作業の5つの仕事を委ねる")
 - [CLAUDE.mdは確率的制約——144KBのルールが破られた記録と3層防御](https://zenn.dev/zenn_content/articles/claude-md-rules-are-probabilistic) (Zenn、153件のdenyルール・16個のhooksを持つ実運用設定でのルール逸脱の実測記録) ※2026-08-13に実際にfetch成功
 
 > "CLAUDE.mdのルールは、モデルにとって「毎回必ず評価される制約」ではなく「文脈のどこかにある参考情報」に近い"
@@ -2302,7 +2310,7 @@ CLAUDE.local.md
 
 **バージョン**: Claude Code（全バージョン共通）
 **確信度**: 中
-**最終更新**: 2026-12-06
+**最終更新**: 2026-12-07
 
 ---
 
@@ -5303,6 +5311,7 @@ Claude Code が自動で追加する除外は、そのマシンのグローバ�
 - 報告: 公開 GitHub リポジトリの `settings.local.json` 104,185 件のうち 1,122 件に秘密が 1 件以上含まれていたという調査（Apiiro）が紹介されている。gitleaks / TruffleHog でも全件は検出できなかったとされ、点検は「検出 0 件＝安全」とは言えない
 - ファイルを消しても既にコミットした秘密は履歴に残るため、見つけたら先にローテーション（無効化と再発行）を行い、その後に追跡解除と削除をする
 - 「次から聞かない」の承認は秘密以外にもたまり、`git push` や `gh pr create` の allow が入っていた事例が報告されている。ルールはファイルをまたいでも deny → ask → allow の順に評価されるので、プロジェクトの `.claude/settings.json` に `"ask": ["Bash(git push *)", "Bash(git -C * push *)"]` を書けば、`settings.local.json` に残った allow より ask が優先される（公式 docs）。`/permissions` で各ルールの出どころを確認し、push・rm・reset を含む allow は消して ask に移す
+- 報告（Claude Code 2.1.337 で検証）: 先頭が変数代入のコマンドで「don't ask again」を選ぶと、`OPENAI_API_KEY=` / `GH_TOKEN=` のように名前がキーらしい場合は "The rule looks like it contains a secret" と表示されて保存されなかったが、`X_AUTH=` / `AUTH=` / `WEBHOOK_URL=` のように名前が中立な場合は値ごと `allow` に保存されたとされる。キーが先頭以外（`curl -H "Authorization: ..."` 等）にあるときは `curl *` のような前置ルールだけが保存された。`claude purge` では `settings.local.json` の値は消えなかったと報告されているため、点検は「変数代入で始まる `Bash(` ルール」も対象にし、消すのは `/permissions` かファイル編集で行う
 
 **コード例**:
 ```bash
@@ -5310,6 +5319,8 @@ Claude Code が自動で追加する除外は、そのマシンのグローバ�
 git ls-files .claude/settings.local.json                       # 出力があれば追跡されている
 git log --all --oneline -- .claude/settings.local.json         # 削除済みでも履歴に残っていないか
 grep -cEi "password|passwd|token|secret|api[_-]?key|bearer|sshpass" .claude/settings.local.json  # -c で件数だけ数える（-n は付けない。値が表示される）
+# 変数代入で始まる Bash の許可ルール（名前が中立だと秘密検出をすり抜ける）を件数で数える
+grep -cE '"Bash\([A-Za-z_][A-Za-z0-9_]*=' .claude/settings.local.json
 
 # 見つけたら: 1) 秘密をローテーション → 2) 追跡を外す → 3) プロジェクトの .gitignore に追加 → 4) 該当ルールを削除
 git rm --cached .claude/settings.local.json
@@ -5355,10 +5366,13 @@ echo ".claude/settings.local.json" >> .gitignore
 - [Claude Code の「今後確認しない」に秘密が混ざる件を、自分の環境で点検する手順](https://zenn.dev/crossclub_lab/articles/claude-code-settings-local-secrets-check) (Zenn、秘密が混ざるコマンドの例・Apiiro 調査の紹介・読み取り専用の点検手順・ローテーション優先の対処順) ※2026-11-16に実際にfetch成功
 - [Configure permissions](https://code.claude.com/docs/en/permissions) (Claude Code 公式 docs、deny → ask → allow の評価順は設定スコープをまたいでも同じ) ※2026-11-23 fetch
 - [Claude Code の許可リストに git push が入っていた：deny・ask で止める権限ルールを実行して確かめる](https://zenn.dev/charge0315/articles/claude-code-permissions-git-push) (Zenn、たまった allow に push が入っていた事例と、共有設定の ask で止まることの `claude -p` での検証) ※2026-11-23 fetch
+- [Claude Code の「don't ask again」で、コマンド先頭のキーが settings.local.json に残る（Claude Code 2.1.337で確認）](https://qiita.com/supportapp3/items/a84d40ec089c098fd3b3) (Qiita supportapp3、名前がキーらしい変数代入は保存されず中立な名前は保存される・`claude purge` で消えない・代入で始まるルールの点検コマンド) ※2026-12-07 fetch
+  > "claude purge 後も settings.local.json の値は残った"
+  > (セクション "先に結論")
 
 **バージョン**: Claude Code（`.claude/settings.local.json` の `permissions.allow`）
 **確信度**: 中（保存先と除外の範囲・評価順は公式 docs、秘密が平文で残る点と調査件数は単一記事の報告）
-**最終更新**: 2026-11-23
+**最終更新**: 2026-12-07
 
 ---
 

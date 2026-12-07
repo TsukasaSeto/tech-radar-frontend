@@ -246,6 +246,7 @@ TypeScript 7.1+ では Content Mappers で `*.graphql` を生成ファイル無�
 - Apollo Client を使う場合は、client-preset ではなく Apollo 公式が推奨する typescript-operations 構成（#4 を参照）にし、client-preset の fragment masking と Apollo の data masking を併用しない。Apollo は、client-preset は実行時コードでバンドルが増え、Apollo Client と両立しない機能を含むとして推奨していない（以下の client-preset の例は urql など Apollo 以外のクライアント向け）
 - `graphql-tag` の代わりに Codegen の `graphql()` 関数を使うことで型推論が働く
 - CI でスキーマとのチェックを自動化できる
+- 合計金額・累計件数のように 21 億（符号付き 32bit の上限 2,147,483,647）を超えうるフィールドは `Int` にしない（GraphQL 仕様の `Int` は符号付き 32bit）。`BigInt` 等のカスタムスカラーにした場合、レスポンスは文字列でシリアライズされるため、codegen の `config.scalars` に `BigInt: 'string'` を対応付ける（`defaultScalarType: 'unknown'` のままだと `unknown` 型になる）。表示時に `Number()` へ戻すなら `Number.MAX_SAFE_INTEGER` 以内であることと、`Number(null)` が `0` になる点を確認する、と報告されている
 
 **コード例**:
 ```ts
@@ -309,10 +310,14 @@ const [{ data }] = useQuery({ query: GetUserQuery, variables: { id } });
   > (セクション "Content Mappers の仕組み")
 - [Announcing TypeScript 7.1 Beta](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1-beta/) (TypeScript公式ブログ、`contentMappers` の設定と `--runExternalCode`。公式に挙がっているマッパーは Vue / Svelte / Astro / MDX / CSS Modules / Ember で GraphQL はない) ※2026-10-25 確認
 - [microsoft/typescript-go#4712](https://github.com/microsoft/typescript-go/pull/4712) (TypeScript公式リポジトリ、マッパー側 `package.json` の `typescript.contentMapper` と JSON-RPC での呼び出し) ※2026-10-25 確認
+- [トラックの整備費を足し続けたら、21億円でGraphQLが500を返すようになった](https://zenn.dev/hacobell_dev/articles/graphql-int-overflow) (Zenn Hacobell、合計値の `Int` 超過で 500、`BigInt` スカラーへの変更と codegen の `scalars` マッピング) ※2026-12-07 fetch
+  > "BigInt で注意が必要なのは、レスポンスでは文字列としてシリアライズされることです。"
+  > (セクション "BigInt に変えて対応")
+- [GraphQL Code Generator: typescript plugin](https://the-guild.dev/graphql/codegen/plugins/typescript/typescript) (The Guild 公式、`scalars` / `defaultScalarType` 設定の存在を確認) ※2026-12-07 AllOrigins 経由で fetch
 
 **バージョン**: @graphql-codegen/cli 5+, @graphql-codegen/client-preset 4+（Content Mappers 構成は TypeScript 7.1+。2026-10-25 時点では beta）
 **確信度**: 高（codegen 本体）/ 中（Content Mappers の仕組みは公式で確認。GraphQL への適用は単一記事・beta）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-07
 
 ---
 

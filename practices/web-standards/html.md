@@ -907,3 +907,65 @@ import Image from 'next/image';
 **最終更新**: 2026-12-05
 
 ---
+
+### 14. ホバー／フォーカスで出すプレビューは `interestfor` + `popover="hint"` で宣言的に作り、`interestForElement` で機能検出して非対応ブラウザでは通常のリンクとして動かす
+
+リンク先の概要やプロフィールをホバーで出すカード、ボタンのツールチップのように「関心を示したら出す」UI は、`mouseenter` / `focus` / タイマーを JS で組まず、
+起点の `<a href>` / `<button>` / `<area>` に `interestfor="<対象の id>"` を付け、対象を `popover="hint"` にする。
+ホバー・フォーカス・長押しの判定、Esc での解除、表示までの遅延はブラウザが受け持つ。MDN では Experimental 扱いのため、非対応ブラウザでもリンクやボタン本来の動作が成り立つ作りにする。
+
+**根拠**:
+- MDN: interest invokers は、関心ベースのポップオーバーをブラウザが一貫したアクセシブルな方法で JS なしに提供する。関心はホバー・フォーカス・長押しで示され、Esc キーで全ての関心が解除される
+- 起点にできるのは `<a>`（`href` 付き）・`<button>`・`<area>`・SVG の `<a>` だけで、`<div>` や `<input type="button">` に付けても何も起きない（MDN・報告記事）
+- ツールチップは `popover="hint"` にすると、同じボタンでクリック時に開く `popover`（`auto`）の情報パネルを表示してもツールチップが表示されたまま残る（MDN の例）
+- 表示・非表示までの遅延は CSS の `interest-delay`（`interest-delay-start` / `interest-delay-end`）で調整する。リンクが密集したページでは開始遅延を延ばすとちらつきを防げる（MDN の例）
+- 機能検出は `Object.hasOwn(HTMLButtonElement.prototype, "interestForElement")` で行える（MDN）。非対応ブラウザでは `interestfor` は無視され、リンクは通常どおり遷移する
+- 中身に見出しやボタンを含むポップオーバーは、Tab でポップオーバー内へフォーカスが移る。VoiceOver での読み上げは中身が文字だけか否かで変わったと報告されているため、導入時はスクリーンリーダーで確認する
+
+**コード例**:
+```html
+<!-- Good: 宣言的なプレビュー。非対応ブラウザでも普通のリンクとして動く -->
+<a href="/users/alice" interestfor="alice-card">@alice</a>
+<div id="alice-card" popover="hint">
+  <p>Alice — フロントエンドエンジニア</p>
+</div>
+
+<style>
+  a[interestfor] {
+    interest-delay-start: 1s; /* 密集したリンク上でのちらつきを抑える */
+  }
+</style>
+
+<script>
+  const supported = Object.hasOwn(HTMLButtonElement.prototype, "interestForElement");
+  if (!supported) document.documentElement.classList.add("no-interest-invokers");
+</script>
+
+<!-- Bad: div に付ける（起点にできない要素なので何も起きない） -->
+<div interestfor="alice-card">@alice</div>
+
+<!-- Bad: mouseenter / mouseleave だけで表示（キーボード・タッチで開けず、Esc でも閉じない） -->
+<a href="/users/alice" onmouseenter="showCard()" onmouseleave="hideCard()">@alice</a>
+```
+
+**アンチパターン**:
+- プレビューにしか無い情報（操作ボタン等）を置き、非対応ブラウザやタッチ端末で辿れなくする
+- Esc で閉じられない前提の UI を作る（Esc による関心の解除は打ち消せない、と報告されている）
+
+**出典引用**:
+> "Interest invokers enable the browser to provide interest-based popover behavior in a consistent and accessible way, without requiring JavaScript."
+> ([Using interest invokers - MDN](https://developer.mozilla.org/en-US/docs/Web/API/Popover_API/Using_interest_invokers), セクション "Concepts") ※2026-12-07に実際にfetch成功
+
+> "interestforを付けられるのは、<button>とhrefを持つ<a>、<area>だけです。"
+> ([HTMLのinterestfor属性とReact AriaのPreviewTriggerにみるアクセシビリティ](https://zenn.dev/newt_st21/articles/interestfor-previewtrigger), セクション "使い方") ※2026-12-07に実際にfetch成功
+
+**出典**:
+- [Using interest invokers - MDN](https://developer.mozilla.org/en-US/docs/Web/API/Popover_API/Using_interest_invokers) (MDN、起点要素・`popover="hint"`・`interest-delay`・Esc・機能検出・非対応ブラウザでの漸進的拡張) ※2026-12-07 fetch
+  > "in non-supporting browsers, the link works as expected."
+- [HTMLのinterestfor属性とReact AriaのPreviewTriggerにみるアクセシビリティ](https://zenn.dev/newt_st21/articles/interestfor-previewtrigger) (Zenn、Chrome 142 での提供・キーボード／長押し操作・VoiceOver の読み上げ観察・React Aria の PreviewTrigger との比較) ※2026-12-07 fetch
+
+**バージョン**: Chrome 142+（報告記事による。MDN では Experimental）。非対応ブラウザでは属性が無視される
+**確信度**: 高（属性の仕組みは MDN。読み上げ挙動とブラウザ対応状況は単一記事の報告）
+**最終更新**: 2026-12-07
+
+---

@@ -488,3 +488,66 @@ function parseLater(text: string) {
 **最終更新**: 2026-10-25
 
 ---
+
+### 7. Enter で送信する入力欄は `keydown` で `event.isComposing || event.keyCode === 229` を両方見て、IME の確定 Enter を送信に使わない
+
+チャット・コメント欄のように「Enter で送信、Shift+Enter で改行」にする入力欄では、日本語などの IME で変換を確定する Enter も `keydown` に届く。
+`event.isComposing` だけで判定すると、IME を閉じる最後の入力では `compositionend` が `keydown` より先に発火して `isComposing` が `false` になり、確定の Enter で誤送信する。
+MDN が示すとおり、非推奨の `keyCode` が `229` であることも合わせて判定する。
+
+**根拠**:
+- MDN: `compositionend` が `keydown` より前に発火する場合があり、そのとき `isComposing` は `false` だが `keyCode` は `229` のままなので、非推奨でも `keyCode` も確認するのがよいとされている
+- macOS の Safari（WebKit）では確定の Enter の `keydown` が `compositionend` の後に `isComposing: false` で届くと報告されている。WebKit で順序を直す修正が一度入った後に既定で無効へ戻されたとされ、修正済みの Safari が出ても古い Safari の利用者は残る
+- 古いコードが `event.keyCode === 13` で Enter を判定していた場合、IME の Enter は `229` になるため結果的に誤送信していなかった。`event.key === "Enter"` へリファクタリングするときに IME 判定を足さないと退行する、と報告されている
+
+**コード例**:
+```ts
+// Good: isComposing と keyCode 229 の両方で IME の Enter を除外する
+textarea.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey) return;
+  if (event.isComposing || event.keyCode === 229) return; // IME の変換中・確定の Enter
+  event.preventDefault();
+  form.requestSubmit();
+});
+
+// Bad: isComposing だけを見る（Safari などで確定の Enter が送信になる）
+textarea.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    form.requestSubmit();
+  }
+});
+```
+
+```tsx
+// React: nativeEvent から同じ判定をする
+<textarea
+  onKeyDown={(e) => {
+    if (e.key !== "Enter" || e.shiftKey) return;
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    e.preventDefault();
+    e.currentTarget.form?.requestSubmit();
+  }}
+/>
+```
+
+**アンチパターン**:
+- リンターの「`keyCode` は非推奨」の指摘に従って `keyCode` の判定だけを消し、代わりの判定（`compositionend` の直後の Enter を無視する等）を置かない
+- 英字入力だけで動作確認し、IME をオンにした状態の Enter を試さない
+
+**出典引用**:
+> "isComposing is false even when the event is part of composition. However, KeyboardEvent.keyCode is still 229 in these cases"
+> ([Element: keydown event - MDN](https://developer.mozilla.org/en-US/docs/Web/API/Element/keydown_event), セクション "keydown events with IME") ※2026-12-07に実際にfetch成功
+
+> "macOS の Safari（WebKit）では、この順番が逆になっていると報告されています。"
+> ([Safariで日本語変換を確定するEnterが送信になるので、isComposingに加えてkeyCode 229で止める](https://zenn.dev/nadarakainc/articles/aa194aef79516e), セクション "Safari では、確定の Enter が isComposing: false で届く") ※2026-12-07に実際にfetch成功
+
+**出典**:
+- [Element: keydown event - MDN](https://developer.mozilla.org/en-US/docs/Web/API/Element/keydown_event) (MDN、IME 合成中の `keydown` を無視する `event.isComposing || event.keyCode === 229` の例) ※2026-12-07 fetch
+- [Safariで日本語変換を確定するEnterが送信になるので、isComposingに加えてkeyCode 229で止める](https://zenn.dev/nadarakainc/articles/aa194aef79516e) (Zenn、Safari のイベント順序と WebKit Bugzilla の経緯、`keyCode === 13` からのリファクタリングでの退行、`compositionend` 時刻による代替判定) ※2026-12-07 fetch
+
+**バージョン**: 全モダンブラウザ（`KeyboardEvent.isComposing` / `keyCode`。`keyCode` は非推奨だが IME 判定のために残す）
+**確信度**: 高（判定方法は MDN。Safari の順序と WebKit の修正状況は単一記事の報告）
+**最終更新**: 2026-12-07
+
+---
