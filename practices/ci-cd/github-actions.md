@@ -1514,3 +1514,76 @@ jobs:
 **バージョン**: GitHub Actions workflow dependency lockfiles（public preview 2026-10-14〜、GA 2026-10-28〜）/ `gh-actions-lock` 拡張（pre-1.0）
 **確信度**: 高（機能、ロック前レビューの前提、SHA ピン留めとの関係、`--verify`、reusable workflow の呼び出しが固定されない点、フォーク由来コミットの実行時拒否、Dependabot による再生成は GitHub 公式。コンテナイメージのタグと拡張 v0.2.0 の挙動は第三者検証記事のみ。GA 済みだが拡張は pre-1.0 のため仕様変更の可能性あり）
 **最終更新**: 2026-12-03
+
+---
+
+### 17. 本番の認証情報は Repository secrets ではなく Environment secrets に置き、environment に Deployment branches（`main` のみ）・Required reviewers・Prevent self-review を設定する
+
+リポジトリに write 権限を持つアカウントは、Repository secrets を実質的に読める。write 権限のトークンやボットアカウントが侵害されると、`main` を経由せず任意のブランチに push したワークフロー（`on: push`）からシークレットを持ち出せる。
+本番デプロイの認証情報は `environment: production` を参照するジョブだけが使える Environment secrets に移し、environment 側の保護ルール（使えるブランチ・承認者・自己承認の禁止・管理者バイパスの禁止）を**リポジトリ設定で**強制する。ワークフロー YAML の `on.push.branches` を絞るだけでは、侵害されたブランチ上のワークフロー定義そのものが信用できないため防げない。
+
+**根拠**:
+- 公式は、write 権限を持つユーザーはリポジトリに設定されたすべてのシークレットを読めると明記している
+- Environment secrets は environment を参照するジョブにだけ渡り、承認が必要な environment では承認されるまでジョブはシークレットにアクセスできない（公式）。Deployment branches and tags はワークフロー実行の `GITHUB_REF` と照合されるため、`main` に限定すれば一時ブランチからは使えない
+- Prevent self-review を有効にすると、デプロイを開始したユーザーは自分では承認できない（公式）。単一アカウントの侵害だけでは承認まで通らない
+- 2026-12 の HashiCorp の CI 侵害では、侵害されたボット 2 件が一時ブランチに `on: push` のワークフローやテストコードを push し、デフォルトブランチを変更しないまま複数リポジトリからシークレットを持ち出したと報告されている。ブランチ保護は保護対象ブランチへの変更を制御するもので、他のブランチ上のワークフロー実行は止めない
+- プラン制約がある（公式）: GitHub Free では private リポジトリで Environment secrets を使えない。Required reviewers と管理者バイパスの禁止は、Free / Pro / Team では public リポジトリのみ。private リポジトリで承認を強制するには Enterprise が必要
+- self-hosted runner は environment を使っても隔離されないため、Environment secrets も Repository secrets と同じ扱いで守る（公式）
+
+**コード例**:
+```yaml
+# Bad: 本番トークンを Repository secrets に置く
+#  → write 権限のある侵害アカウントが、任意ブランチの on: push ワークフローから読める
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./deploy.sh
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+
+# Good: environment を参照するジョブだけが Environment secrets を受け取る
+# リポジトリ設定 Settings → Environments → production:
+#   Deployment branches and tags: Selected branches → main
+#   Required reviewers: 信頼できる担当者 / Prevent self-reviews: 有効
+#   Allow administrators to bypass configured protection rules: 無効
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: ./deploy.sh
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }} # production の Environment secret
+```
+
+**アンチパターン**:
+- `on.push.branches: [main]` を書いたことで、本番シークレットが他のブランチから守られたと考える
+- Deployment branches を「No restriction」のまま Environment secrets に移す（どのブランチのジョブからも参照できる）
+- 「Protected branches only」を選んだが、リポジトリにブランチ保護ルールが 1 つも無い（公式: その場合は全ブランチがデプロイできる）
+
+**出典引用**:
+> "Any user with write access to your repository has read access to all secrets configured in your repository."
+> ([Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use), セクション "Use secrets for sensitive information") ※2026-12-08に実際にfetch成功
+
+> "If the environment requires approval, a job cannot access environment secrets until one of the required reviewers approves it."
+> ([Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments), セクション "Environment secrets") ※2026-12-08に実際にfetch成功
+
+> "Branch Protectionによるソースコードの保護と、GitHub Actionsの実行環境の保護は別の問題であるということです。"
+> ([Branch Protectionだけでは防げない？Write権限侵害に備えるGitHub Actions多層防御](https://zenn.dev/nrkr/articles/d5daafce235b0c), セクション "なぜWrite権限の侵害がGitHub Actionsにとって危険なのか") ※2026-12-08に実際にfetch成功
+
+**出典**:
+- [Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use) (GitHub Docs、write 権限者は全シークレットを読める・required reviewers で Environment secrets を保護) ※2026-12-08に実際にfetch成功
+- [Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) (GitHub Docs、Required reviewers / Prevent self-review / Deployment branches and tags / 管理者バイパス / Environment secrets とプラン制約) ※2026-12-08に実際にfetch成功
+  > "users who initiate a deployment cannot approve the deployment job, even if they are a required reviewer."
+- [Branch Protectionだけでは防げない？Write権限侵害に備えるGitHub Actions多層防御](https://zenn.dev/nrkr/articles/d5daafce235b0c) (Zenn、write 権限侵害時に可能な操作の整理と、Environment secrets・起動条件・トークン権限・OIDC 信頼ポリシー・Rulesets の多層防御) ※2026-12-08に実際にfetch成功
+- [【2026年12月】HashiCorp CI/CD環境への不正アクセスとリリース署名鍵の流出懸念](https://zenn.dev/tetsurou/articles/hashicorp-ci-supply-chain-attack-2026) (Zenn、侵害ボットによる一時ブランチ上の `on: push` ワークフロー・テストコード経由の持ち出しと、ブランチ保護で防げなかった理由。ベンダー分析の紹介) ※2026-12-08に実際にfetch成功
+  > "ブランチ保護ルールは main 等の保護対象ブランチに対する変更を制御するものであり"
+
+**バージョン**: GitHub Actions（Environment secrets・保護ルールの可否はプランと public / private で異なる）
+**確信度**: 高（シークレットの可視範囲・Environment secrets・保護ルールの挙動とプラン制約は GitHub 公式。侵害事例は第三者の報告）
+**最終更新**: 2026-12-08
+
+---
