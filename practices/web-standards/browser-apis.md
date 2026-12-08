@@ -204,11 +204,13 @@ localStorage.setItem('authToken', token);  // XSS で盗まれる可能性があ
 
 SPA でのルーティング遷移やUI状態の切り替えには `document.startViewTransition()` を使い、
 宣言的なCSSアニメーションで滑らかな遷移を実装する。
+MPA のページ間遷移（Cross-Document）は `@view-transition { navigation: auto; }` を遷移元と遷移先の**両方**の CSS に書き、`prefers-reduced-motion` で囲む。Firefox 162 で対応したため、以前から opt-in していたサイトは Firefox でもコード変更なしでアニメーションするようになる。
 
 **根拠**:
 - ブラウザがスナップショットのキャプチャと合成を自動で行い、実装コストが低い
 - CSS の `view-transition-name` で要素ごとにヒーローアニメーションが実現できる
-- Same-Document は Chrome 111+、Safari 18+、Firefox 144+ でサポート済み（Baseline Newly available: 2025-10）。Cross-Document は Chrome 126+、Safari 18.2+（Firefox は未対応）
+- Same-Document は Chrome 111+、Safari 18+、Firefox 144+ でサポート済み（Baseline Newly available: 2025-10）。Cross-Document は Chrome 126+、Safari 18.2+、Firefox 162+（2026-12-08 リリースで `@view-transition`・`types` 記述子・`pageswap` / `pagereveal` に対応。MDN の Firefox 162 リリースノート）
+- Cross-Document の遷移は、遷移元と遷移先の両方が `@view-transition` で opt-in したときだけ動く（MDN）。同一オリジンで、クロスオリジンのリダイレクトを含まない traverse / push / replace のナビゲーションが対象で、push / replace はページ内のユーザー操作で始まった場合に限る。Firefox 対応で既存の opt-in が新たに動き出すため、テンプレートごとの opt-in の有無、無条件の opt-in に `prefers-reduced-motion` の分岐が無いこと、遷移中に同じ `view-transition-name` が重複していないこと（重複すると遷移がスキップされる）を見直すよう 1 記事が勧めている
 - React の状態更新で DOM を変える場合は、コールバックの中で `flushSync` を使う。`startViewTransition` は新しい状態のスナップショットをコールバック完了直後に取るが、`setState` だけでは React がその時点までに DOM を更新する保証がない
 
 **コード例**:
@@ -304,6 +306,12 @@ React は `<ViewTransition>` コンポーネントで `document.startViewTransit
 - [View Transitions API - MDN Web Docs](https://developer.mozilla.org/en-US/docs/Web/API/View_Transitions_API) (MDN Web Docs)
 - [Smooth transitions with the View Transition API](https://developer.chrome.com/docs/web-platform/view-transitions/) (Chrome for Developers)
 - [web-features: view-transitions](https://github.com/web-platform-dx/web-features/blob/main/features/view-transitions.yml) / [cross-document-view-transitions](https://github.com/web-platform-dx/web-features/blob/main/features/cross-document-view-transitions.yml) (W3C WebDX CG、Same-Document は 2025-10 に Baseline Newly available、Cross-Document は Firefox 未対応) ※2026-10-25 確認
+- [Firefox 162 release notes for developers](https://developer.mozilla.org/en-US/docs/Mozilla/Firefox/Releases/162) (MDN、Cross-Document View Transitions と `blocking="render"` の対応) ※2026-12-08に実際にfetch成功
+  > "Cross-document view transitions are now supported, using the @view-transition at-rule."
+- [@view-transition - MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/@view-transition) (MDN、遷移元・遷移先の両方で opt-in する・対象となるナビゲーションの条件) ※2026-12-08に実際にfetch成功
+  > "The @view-transition at-rule is specified in the CSS for both your current and destination documents of a navigation to opt them both in to the view transition:"
+- [Firefox 162 ships cross-document view transitions, so your old opt-in just went live](https://dev.to/pouyamoradzad/firefox-162-ships-cross-document-view-transitions-so-your-old-opt-in-just-went-live-2i35) (dev.to、既存の opt-in が Firefox で動き出す影響と見直し項目) ※2026-12-08に実際にfetch成功
+  > "A cross-document transition only runs when the old page and the new page both opt in." (セクション "What to check this week")
 - [スケルトンスクリーンからコンテンツへの切り替わりをアニメーションする（ViewTransition & Suspense）](https://zenn.dev/dentyu/articles/animate-skeleton-with-view-transition) (Zenn、React `<ViewTransition>` + `Suspense` の実装例、canary版の制約とレイテンシのトレードオフ) ※2026-08-06に実際にfetch成功
 - [CHANGELOG.md (React 19.3.0)](https://github.com/facebook/react/blob/main/CHANGELOG.md) (React 公式リポジトリ、`<ViewTransition />` が "New React Features" として stable リリースに掲載されていることを確認、canary限定の記述を修正する根拠) ※2026-09-25に実際にfetch成功
 
@@ -313,9 +321,9 @@ React は `<ViewTransition>` コンポーネントで `document.startViewTransit
 > "<ViewTransition />: Adds <ViewTransition /> and addTransitionType APIs to power View Transition animations in React"
 > ([CHANGELOG.md (React 19.3.0, 2026-09-09)](https://github.com/facebook/react/blob/main/CHANGELOG.md), セクション "19.3.0 (September 9, 2026)") ※2026-09-25に実際にfetch成功
 
-**バージョン**: Same-Document は Chrome 111+, Safari 18+, Firefox 144+ / Cross-Document は Chrome 126+, Safari 18.2+；React `<ViewTransition>` は React 19.3+ で stable（2026-09-09リリース、canary限定ではない）
+**バージョン**: Same-Document は Chrome 111+, Safari 18+, Firefox 144+ / Cross-Document は Chrome 126+, Safari 18.2+, Firefox 162+；React `<ViewTransition>` は React 19.3+ で stable（2026-09-09リリース、canary限定ではない）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-08
 
 ---
 

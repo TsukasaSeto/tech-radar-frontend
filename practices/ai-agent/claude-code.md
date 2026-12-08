@@ -478,6 +478,8 @@ CLAUDE.md に全ルールを直接書かずに、`.claude/rules/` ディレク�
 - CLAUDE.md を目次として詳細を rules/ に委譲することで、トークン消費を最大 1/3 に削減できた事例がある
 - 使用頻度の低いルールは `.claude/skills/` に `disable-model-invocation: true` で置くと呼び出すまでトークン0
 - `paths` を付けない rules は起動時に `.claude/CLAUDE.md` と同じ優先度で読み込まれる（公式）。CLAUDE.md から rules へ移すだけではトークンは減らないので、移すルールには必ず `paths` を付け、全ターンで効かせたいものだけを CLAUDE.md に残す
+- Claude Code がルールのフロントマターから読むのは `paths` だけで、`description` など他のフィールドはエラーなしで無視される（公式）。Skills のように description で読み込みを選ばせることはできない
+- `paths` 付き rules は対象ファイルに触れたらどの作業（探索・レビュー・実装）でも読み込まれるため、役割を問わず効く不変条件・前提（「API ハンドラは Zod で入力検証する」など）だけを置く。特定作業の手順やチェックリストは skills に置く（公式: 常にコンテキストに要らないタスク固有の指示は skills を使う）。1 記事は、rules が探索時に邪魔に感じたのは本来 skills に置く手順を rules に入れていたためだったと報告している
 - HTML コメント `<!-- -->` はコンテキスト注入前に除去されるためトークン0（内部メモに活用できる）
 - タスクのフェーズ境界（調査完了→実装開始など）で `/clear` を実行する Compress 戦略は、前フェーズの不要な会話コンテキストを消去し、新フェーズに必要な情報のみで再スタートできる。情報を「入れる」だけでは不十分で、「何を入れないか」「いつ入れるか」を設計する必要がある
 
@@ -592,10 +594,15 @@ jq -n --arg ctx "$(cat "$rule_file")" \
   > "Rules without `paths` frontmatter are loaded at launch with the same priority as `.claude/CLAUDE.md`."
 - [Claude Code のサブエージェント・hook・rules、どこに何を置くか ― Luup Android の構成とその理由](https://zenn.dev/luup_developers/articles/android-mt-20261203) (Zenn / Luup Developers、読み込まれるタイミングで CLAUDE.md・rules・skills・agents・hooks・docs の置き場所を決め、CLAUDE.md を 413 行から 53 行に縮めた。rules には必ず `paths` を付ける運用) ※2026-12-03 fetch
   > 「paths を指定しない rules は起動時に必ず読み込まれるので、CLAUDE.md に書くのと変わりません。」
+- [How Claude remembers your project](https://code.claude.com/docs/en/memory) (Claude Code 公式、ルールのフロントマターで読まれるのは `paths` のみ・タスク固有の指示は skills へ) ※2026-12-08に実際にfetch成功
+  > "paths is the only field Claude Code reads from a rule; any other field is ignored without an error." (セクション "Rule frontmatter reference")
+  > "For task-specific instructions that don’t need to be in context all the time, use skills instead" (セクション "Organize rules with .claude/rules/")
+- [Claude Code の .claude/rules/ をやめて全部 Skills に寄せようと思ったけど、思い直した話](https://zenn.dev/aoken/articles/177ba4efd94977) (Zenn、rules と skills の役割分担と、rules に置く内容を役割非依存の不変条件に絞る運用) ※2026-12-08に実際にfetch成功
+  > "どんな役割（探索・レビュー・実装）で読まれても腐らない内容だけを書く"
 
 **バージョン**: Claude Code（全バージョン共通）
 **確信度**: 高
-**最終更新**: 2026-12-03
+**最終更新**: 2026-12-08
 
 ---
 
@@ -6015,6 +6022,7 @@ Claude Code はファイル編集ツール（Edit / Write）で変更したフ�
 - 対話画面に入力したプロンプトは `~/.claude/history.jsonl` に保存され（↑キーの呼び出し・`Ctrl+R` 検索用）、公式は自動削除の対象外（"Kept until you delete them"）に分類している。Claude Code 2.1.333 での検証記事は、キー入りの 1 行がそのまま `display` に入り、`/clear`・`/exit` 後も残って、同じフォルダで起動し直すと↑キーで入力欄に出たと報告している。`claude purge <project-path>` はそのフォルダで入力した行を `history.jsonl` から消す。秘密を扱う作業だけのセッションは `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1` で起動すると、プロンプト履歴と会話記録をディスクに書かない（公式。`--resume`・`--continue`・↑キーの履歴にも出なくなる）
 - メモリ調査用の隠しコマンド `/heapdump` が書き出す `<session-id>.heapsnapshot`（`~/Desktop`、無ければホーム直下）は、公式 docs が「会話全文と認証情報を含むプロセス内のすべての文字列」を含むと警告している。Claude Code 2.1.334 での検証記事は、対話画面に打ったキー・環境変数 `ANTHROPIC_API_KEY`・ツールで読ませた `.env` の値・`.mcp.json` の Authorization ヘッダーがすべて平文で入り、`/exit` 後も `claude purge` 後も残ったと報告している（同時に出る `-diagnostics.json` には入っていなかった）。メモリの不具合報告に添付するのは `-diagnostics.json` だけにし、調べ終えた `.heapsnapshot` は手で削除する
 - 会話を書き出す `/export` も同じく平文で、プロンプトに貼ったキーがそのまま入る。引数なしで実行して「Save to file」を選ぶと、カレントディレクトリに保存され、既定のファイル名（`日時-送った文.txt`）に送った文から作られた文字列が入るため、キーがファイル名にまで出たと報告されている（Claude Code 2.1.337 での検証。`claude purge` は書き出したファイルを消さなかった）。`/export` にはプロジェクト外の絶対パスを渡し、共有前に中身を確認する（公式は「ファイル名を渡せばそのファイルに直接書き、渡さなければクリップボードへのコピーかファイル保存を選ぶダイアログを開く」と説明している）
+- hooks で自分で書き出すログも同じ扱いになる。公式 hooks ガイドの例（PreToolUse で `jq -r .tool_input.command >> ~/.claude/bash.log`）は、別の hook が拒否したコマンドもログ側が先に実行済みなので記録されると公式自身が説明している。Claude Code 2.1.337 での検証記事は、許可ダイアログで No を選んだコマンドの `Authorization: Bearer ...` も `bash.log` に平文で残り、権限は `-rw-r--r--`、`claude purge` 後も残ったと報告している（hook が作るファイルは Claude Code の保存期間・purge の対象外）。コマンドや `UserPromptSubmit` の `prompt` を丸ごと書き出す hook は入れず、入れる場合は書き出し先を把握して自分で消す
 - `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1` でスナップショット自体を作らせないこともできるが、`/rewind` でコードを戻せなくなる。秘密ファイルを扱うセッションに限定した回避策として使う
 
 **コード例**:
@@ -6081,11 +6089,16 @@ rm -f ~/Desktop/*.heapsnapshot ~/*.heapsnapshot
 - [Claude Code の /export は貼った API キーをファイル名にも入れ、プロジェクト直下に保存した（Claude Code 2.1.337で確認）](https://qiita.com/supportapp3/items/e000b1cb42c84a5a17ff) (Qiita supportapp3、`/export` の書き出し内容・既定ファイル名・`claude purge` 後も残ること・プロジェクト外パスと `.gitignore` での回避) ※2026-12-06 fetch
   > "ファイル名を指定しないと、既定名に送った文（キーを含む）が入ることがある"
   > (セクション "気をつけること")
+- [Automate actions with hooks](https://code.claude.com/docs/en/hooks-guide) (Claude Code 公式、コマンドをログに書き出す PreToolUse の例と、拒否された呼び出しもログ hook が先に書き込む点) ※2026-12-08に実際にfetch成功
+  > "The log entry is still written because the logging hook already ran." (セクション "Combine results from multiple hooks")
+- [Claude Code の hooks でコマンドをログに取ると、No で止めたキーも残る（Claude Code 2.1.337で確認）](https://qiita.com/supportapp3/items/e89f189a6026937a1e28) (Qiita supportapp3、公式ガイドのログ hook で No を選んだコマンドのキーも残る・`-rw-r--r--`・`claude purge` で消えない、hooks の書き出し先を洗い出す jq コマンド。1 記事の検証) ※2026-12-08に実際にfetch成功
+  > "PreToolUse のログ（bash.log）は、許可ダイアログで「No」を選んで実行しなかったコマンドも残した"
+  > (セクション "先に結論")
 - [Commands](https://code.claude.com/docs/en/commands) (Claude Code 公式 docs、`/export [filename]` の説明) ※2026-12-06 fetch
   > "With a filename, writes directly to that file, and on v2.1.327 or later refuses one that already exists. Without, opens a dialog to copy to clipboard or save to a file"
 
 **バージョン**: Claude Code（`claude purge` は v2.1.288+。それ以前は `claude project purge`）
 **確信度**: 高
-**最終更新**: 2026-12-06
+**最終更新**: 2026-12-08
 
 ---

@@ -805,3 +805,67 @@ export function TemplateCard({ href, children }: { href: string; children: React
 **最終更新**: 2026-10-25
 
 ---
+
+### 14. `generateMetadata` が待つ動的ページは Streaming metadata でメタデータが `<body>` 側に出ることを前提にし、`htmlLimitedBots` は既定一覧を残したまま追加する
+
+App Router は `generateMetadata` の完了を待たずに初期 UI を送り、解決後のメタデータタグを `<body>` に追記する（Streaming metadata）。`<head>` 内で返すのは、User-Agent が既定の HTML-limited bot 一覧に一致したリクエストだけ。
+DB や API を待つ `generateMetadata` を持つ動的ページでは、主要クローラーの User-Agent で `<title>` / `rel="canonical"` が `</head>` より前に出ているかを curl で確かめる。
+`htmlLimitedBots` を指定すると既定一覧が**置き換わる**ので、ボットを足したい場合は既定一覧を残して追加し、追加したボットへの応答が遅くなる（TTFB）ことを受け入れたうえで設定する。
+
+**根拠**:
+- 公式は、Streaming metadata が初期 UI を `generateMetadata` の完了を待たずに送り、解決後のタグを `<body>` に追記すると説明している。JavaScript を実行して DOM 全体を見るボット（例: Googlebot）はメタデータを正しく解釈できることを検証済み、ともしている
+- `htmlLimitedBots` の指定は既定一覧の上書きになる（公式）。`/MyBot/` だけを書くと、既定で `<head>` 内に出ていた Twitterbot などまで `<body>` 側に移る
+- 1 記事は Next.js 16.4.6 / 16.5.0 の既定一覧に一致したのは Google-InspectionTool と Twitterbot だけで、Googlebot（スマホ・PC）と GoogleOther は一致せず `</head>` の後ろに出たと報告している。Search Console の URL 検査（Google-InspectionTool）では `<head>` 内に見えるため、ライブテストだけでは差に気づきにくいとも述べている（`userCanonical` が空だった原因かどうかは未確認）
+- 公式は `htmlLimitedBots` の上書きで応答時間が長くなりうると注意している。`/.*/` は Streaming metadata を全リクエストで無効にする設定なので、通常のブラウザの表示開始も遅くなる
+- 待たない（静的な）メタデータのページは、どの User-Agent でも `<head>` 内に出る。確認対象はデータを待つ `generateMetadata` を持つページに絞れる
+
+**コード例**:
+```bash
+# Good: 動的ページを主要クローラーの User-Agent で取り、</head> と title / canonical のバイト位置を比べる
+curl -s -A "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" \
+  https://example.com/posts/1 | grep -o -b -E '</head>|<title>|rel="canonical"'
+# </head> の位置が <title> / canonical より前なら、メタデータは <body> 側に出ている
+```
+
+```ts
+// next.config.ts
+// Bad: 単独指定で既定一覧（Twitterbot 等）を置き換えてしまう
+//   export default { htmlLimitedBots: /Googlebot/i };
+// Bad: 全リクエストで Streaming metadata を無効化し、ブラウザの表示開始まで遅らせる
+//   export default { htmlLimitedBots: /.*/ };
+
+// Good: 既定一覧（プロジェクトで管理する写し）に追加したいボットを足す
+// 既定一覧の正規表現は Next.js 内部ファイルにあり公開 API ではないため、
+// 写しを持つ場合は Next.js 更新時に差分を確認する
+const DEFAULT_HTML_LIMITED_BOTS = '...'; // 使用中の Next.js の既定一覧の写し
+export default {
+  htmlLimitedBots: new RegExp(`${DEFAULT_HTML_LIMITED_BOTS}|Googlebot|GoogleOther`, 'i'),
+};
+```
+
+**アンチパターン**:
+- Search Console の URL 検査（ライブテスト）で `<head>` 内に見えたことを根拠に、Googlebot でも同じだと判断する
+- `htmlLimitedBots` に追加したいボットだけを書き、既定一覧を失う
+- 内部パス（`next/dist/...`）から既定一覧を import して本番設定に使い、Next.js の更新で壊れる
+
+**出典引用**:
+> "Streaming metadata allows Next.js to render and send the initial UI to the browser, without waiting for generateMetadata to complete."
+> ([Functions: generateMetadata](https://nextjs.org/docs/app/api-reference/functions/generate-metadata), セクション "Streaming metadata") ※2026-12-08に実際にfetch成功
+
+> "Specifying a htmlLimitedBots config will override the Next.js' default list."
+> ([next.config.js: htmlLimitedBots](https://nextjs.org/docs/app/api-reference/config/next-config-js/htmlLimitedBots), セクション "Default list") ※2026-12-08に実際にfetch成功
+
+> "16.4.6 と 16.5.0 の既定一覧（html-bots.js）で一致したのは Google-InspectionTool と Twitterbot だけでした。"
+> ([Next.js の動的ページで、Googlebot 向けの title と canonical が </head> の後ろに出ていた](https://zenn.dev/nishi0001/articles/nextjs-streaming-metadata-canonical-googlebot), セクション "Streaming metadata の既定一覧に Googlebot は入っていない") ※2026-12-08に実際にfetch成功
+
+**出典**:
+- [Functions: generateMetadata](https://nextjs.org/docs/app/api-reference/functions/generate-metadata) (Next.js 公式、Streaming metadata の仕組み・`<body>` への追記・`htmlLimitedBots` 上書きによる応答時間の注意) ※2026-12-08に実際にfetch成功
+  > "Overriding htmlLimitedBots could lead to longer response times."
+- [next.config.js: htmlLimitedBots](https://nextjs.org/docs/app/api-reference/config/next-config-js/htmlLimitedBots) (Next.js 公式、既定一覧の上書き・`/.*/` で完全無効化・v15.2.0 で導入) ※2026-12-08に実際にfetch成功
+- [Next.js の動的ページで、Googlebot 向けの title と canonical が </head> の後ろに出ていた](https://zenn.dev/nishi0001/articles/nextjs-streaming-metadata-canonical-googlebot) (Zenn、16.4.6 / 16.5.0 で 6 種の User-Agent を検証、curl でのバイト位置確認、既定一覧 + 追加の設定と TTFB の増加。1 記事の検証) ※2026-12-08に実際にfetch成功
+
+**バージョン**: Next.js 15.2+（`htmlLimitedBots` 導入）。既定一覧の一致結果は 16.4.6 / 16.5.0 での報告
+**確信度**: 中（Streaming metadata の仕組み・上書き・応答時間の注意は公式。Googlebot が既定一覧に一致しない点は 1 記事の検証）
+**最終更新**: 2026-12-08
+
+---
