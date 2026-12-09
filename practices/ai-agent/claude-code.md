@@ -3913,6 +3913,8 @@ AI エージェント（Autofix 等）が自動生成する修正 PR は人間�
 - Linux の sandbox では、`sandbox.filesystem.denyRead` の glob（例: `**/.env`）の展開中に `EACCES` のディレクトリ（Docker Compose の bind mount が作る `0700` の DB データディレクトリ等）が 1 つでもあると、通知なしにそのパターン全体の展開を放棄して fail-open になっていた（Claude Code v2.1.283 での報告）。sandbox の実装である sandbox-runtime は v0.0.77（2026-09-18、PR #503）で glob の探索を作り直し、読めないディレクトリがあってもほかの部分の展開を続け、一覧できなかったディレクトリは丸ごと deny する（fail-closed）形になった。報告記事は Claude Code v2.1.284 でこの修正が取り込まれたとしている。それより古い版を使う環境では、(1) glob の探索範囲を `./webapp/**/.env` のように絞る、(2) `./.env` `./webapp/.env` と固定パスを列挙する、(3) bind mount を Named Volume に移す、のいずれか（または併用）で回避する。修正後も、広すぎる glob は無関係なディレクトリまで隠すため、探索範囲を絞る (1) は続ける価値がある
 - 作業フォルダの外を守る `deny` を `Edit(../shared/**)` のように `../` で書くと、公式のパス記法（`//path` / `~/path` / `/path` / `path`）に該当せず、警告も出ないまま書き込みが止まらない場合がある（Windows / Claude Code 2.1.296 の実測）。公式も「ルールはアンカー配下のファイルにしか一致しない」とし、`Read(.env)` は親ディレクトリの `.env` を止めないと明記しているため、作業ディレクトリ基準の相対パスで外側を指すことはできない。ファイルシステムのルートからの絶対パスを `//` で書く（Windows は `//c/work/...`、macOS / Linux は `//Users/...` や `//home/...`）。書いた規則が効くかはダミーファイルへの書き込みで試し、AI の返答ではなくファイルのハッシュが変わったかで判定する。なお `deny` は組み込みツール向けのため、Bash を自動許可していると `node` スクリプト経由の書き込みは止まらない（OS 権限やサンドボックスと併用する）
 - 書き込み側でも同じことが起きる。`Edit(profile/**)` の deny があっても、`sed -i` とリダイレクト（`>`）は拒否される一方、`python3 -c "open(...).write(...)"` や python の heredoc による書き換えは通ったと Claude Code 2.1.309（macOS）で実測報告されている。`sandbox.enabled: true` + `failIfUnavailable: true` + `allowUnsandboxedCommands: false` を加えると 3 経路とも OS が `Operation not permitted` で止めた（`allowUnsandboxedCommands: false` がないと、失敗したコマンドをサンドボックス外で再試行する確認に回る）
+- ネイティブ Windows では sandbox が動かない（公式: macOS・Linux・WSL2 のみ。ネイティブ Windows ではコマンドを sandbox なしで実行する）。`Read(.env)` の deny は Read・`cat`・PowerShell の `Get-Content` を止めても `python -c "print(open('.env').read())"` は止めず、名前で止める PreToolUse hook も名前を書かずに開く経路（`grep -r`・スクリプト内のパス）は止められないため、deny も hook も読み取りの境界にならない（Windows 11 / Claude Code 2.1.339・2.1.340 の検証記事）。同記事は、Windows が名前の末尾の点を落として開くため `.env.` でも、8.3 形式の短い名前（`ENV~1` 等）でも同じファイルが読めたと報告しており、名前で止める hook はこれらも照合する。秘密はそもそも作業フォルダに置かず、Windows では WSL2 内で動かして sandbox を使う
+- Linux / macOS では、`Read(**/.env)` の deny だけだと承認なしで動いた `grep -r` と許可済みの `python3 -c` が `.env` の中身を返したが、`sandbox.enabled: true` + `allowUnsandboxedCommands: false` + `failIfUnavailable: true` を加えると両方とも `Permission denied` になった（Claude Code 2.1.337 の検証記事）。読み取り側でも sandbox が子プロセスまで効く層になる
 
 **コード例**:
 ```json
@@ -3987,10 +3989,18 @@ AI エージェント（Autofix 等）が自動生成する修正 PR は人間�
 - [AIに編集を禁止したディレクトリを、AIが python で書き換えていた](https://zenn.dev/sutokei/articles/edit-deny-python-bypass) (Zenn すぅ、`Edit(...)` deny を python の書き込みがすり抜け、サンドボックス併用で止まった実測。2.1.309 / macOS) ※2026-11-22 fetch
   > "同じファイルに対して、Edit ツールは止められ、python は通っていました。"
   > (セクション "何が起きたか")
+- [Windows の Claude Code で .env を deny しても、python -c で中身が読めた](https://zenn.dev/kamijo_aoto/articles/claude-code-deny-env-python-bypass) (Zenn kamijo_aoto、ネイティブ Windows で deny と PreToolUse hook の効く範囲・末尾の点と 8.3 短縮名による回避) ※2026-12-09 fetch
+  > "ふつうの Windows の Claude Code では sandbox が動かないので、deny もフックも「ここから先は絶対に読めない」境界にはなりません。"
+  > (セクション "フックでも止められないもの")
+- [Claude Code でキーを残さない settings.json テンプレート（コピペ用）：deny だけでは grep -r で .env が読め、値1つの型ミスで deny ごと無効になった（Claude Code 2.1.337で確認）](https://qiita.com/supportapp3/items/e69ee3567d8e3d5afc8b) (Qiita supportapp3、deny 単体と sandbox 併用での `grep -r` / `python3` の読み取り比較) ※2026-12-09 fetch
+  > "sandbox を有効にすると、同じ grep -r と python3 は Permission denied になった"
+  > (セクション "先に結論")
+- [Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing) (Claude Code 公式 docs、sandbox の対応 OS) ※2026-12-09に実際にfetch成功
+  > "The sandbox runs on macOS, Linux, and WSL2. On native Windows, Claude Code runs commands unsandboxed."
 
 **バージョン**: Claude Code 2.1.224 未満では末尾スラッシュ付きパス（`"~/"`）がすり抜ける場合があるとの言及あり
 **確信度**: 中
-**最終更新**: 2026-11-22
+**最終更新**: 2026-12-09
 
 ---
 
@@ -4593,6 +4603,7 @@ Codex では `/status` ・ `/statusline` に加え、設定ファイルの `mode
 - `idleCompaction` は既定で有効で、離席中の長い会話をプロンプトキャッシュが切れる前に要約する。止めたい場合は `false` にし、対象とする最小サイズは `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` で調整する
 - statusLine の使用率は全コンテキストウィンドウ基準のため、表示が半分でもコンパクトされうる。使用率だけでタイミングを予測しない
 - `500k` のような表記が使えるのはコマンド／フラグだけで、環境変数・frontmatter には整数で書く
+- 2026-12-01（v2.1.334）以降、ネイティブ 1M コンテキストの現行モデル（Fable 系・Sonnet 5 以降・Haiku 5.5・Opus 4.7 以降）は既定の `auto` が 400K で、約 367K トークンで自動圧縮が走る（公式）。早めに圧縮すると以後のリクエストが小さくなり長いセッションの消費が減るため。1M をフルに使う場合は `/autocompact 1M`（約 967K で発動）、組織で固定する場合は managed settings の `modelSettings` に書く。システムプロンプト等が毎回約 180K を超える場合・400K 超の会話を `--resume` した場合・Desktop / cloud のスケジュール実行やセルフホスト環境では窓が 400K より大きくなるため、現在値は `/autocompact`（引数なし）で確認する
 
 **コード例**:
 ```bash
@@ -4604,6 +4615,10 @@ Codex では `/status` ・ `/statusline` に加え、設定ファイルの `mode
 
 # 自動圧縮のトークン閾値を変更（環境変数でも指定可能）
 /autocompact 500000
+
+# 現在のモデルの自動圧縮窓を確認（1M モデルの既定 auto は 400K）／1M をフルに使う
+/autocompact
+/autocompact 1M
 export CLAUDE_CODE_AUTO_COMPACT_WINDOW=500000
 ```
 ```toml
@@ -4632,9 +4647,16 @@ model_auto_compact_token_limit = 500000
 > "For that model, the value takes precedence over a top-level `autoCompactWindow` in the same settings file. Requires Claude Code v2.1.288 or later"
 > ([Settings reference](https://code.claude.com/docs/en/settings-reference), Claude Code 公式 docs, `modelSettings` の項) ※2026-10-25 確認（routine-followup マージ時の追加）
 
-**バージョン**: Claude Code / Codex CLI（記事内で参照された公式ドキュメント時点）
+> "On `auto` at 400K, compaction runs at about 367K tokens."
+> ([Model configuration](https://code.claude.com/docs/en/model-config), セクション "Compaction near 400K on a 1M model") ※2026-12-09に実際にfetch成功
+
+**出典**:
+- [Model configuration](https://code.claude.com/docs/en/model-config) (Claude Code 公式 docs、1M モデルの既定 400K・発動点・1M への戻し方・400K を超えるケース) ※2026-12-09 fetch
+- [Claude Code の自動コンパクト、1Mモデルでも約40万トークンで発動する既定に変わった](https://zenn.dev/mochiai/articles/e2122cb44c2da1) (Zenn mochiai、v2.1.334 の既定変更と Haiku 5.5 / Sonnet 5.5 での発動点の実測) ※2026-12-09 fetch
+
+**バージョン**: Claude Code / Codex CLI（記事内で参照された公式ドキュメント時点。1M モデルの既定 400K は Claude Code v2.1.334+）
 **確信度**: 中
-**最終更新**: 2026-10-15
+**最終更新**: 2026-12-09
 
 ---
 
@@ -4929,6 +4951,7 @@ console.log('{"hookSpecificOutput": {"permissionDecision": "deny"');
 - 記事の検証は 2.1.293 で、公式 docs は 2.1.302 時点。他の版・OS・対話モードでの挙動は確認されていない。`ask` の閉じ忘れも効かなかったが 1 ケースのみ
 - 2.1.326 で `--allowedTools` / `--disallowedTools` / `--tools` の値に完全なルールの形でないエントリがあると起動時に警告が出るようになった（公式 CHANGELOG）。ただし 2.1.328 の `claude -p --allowedTools` の実測では、閉じ括弧なし・括弧前の空白・括弧後の余計な文字には警告が出た一方、小文字の `bash(git *)` は警告が出ないまま何も許可されず（3 回とも実行不可）、警告も標準エラーに 1 行出るだけで実行は止まらなかったと報告されている。無人実行のログに stderr を残し、ツール名は大文字始まりで書く
 - `claude -p` ではダイアログが出ず、壊れた user / project / local の設定ファイルや値をスキップして続行する。既定の `text` 出力形式なら、読み込まれなかったものとスキップされたものが stderr に列挙される。ファイル全体が読み込まれなかった場合は、そのファイルの hooks・permission rules・sandbox 設定はどれも効かない（すでに設定された環境変数は残りうる）と公式 docs は明記している。CI の `-p` 実行では stderr を保存し、実行後に `claude doctor` で落ちた設定を確認する
+- ファイル全体が読み込まれない典型は、権限と無関係なキーの型・値の誤りである。公式の `-p` 実行時の例は `cleanupPeriodDays` に文字列を入れたケースで、「hooks・permission rules・sandbox 設定を含め、そのファイルの何も効かない」と表示する（`cleanupPeriodDays: 0` も検証エラー）。Claude Code 2.1.337 の検証記事は、`cleanupPeriodDays` を `0` / `"7"` にしたり末尾にカンマを足したりしただけで、同じファイルの `deny` が効かず `claude -p` が終了コード 0 のまま `.env` を読んだと報告している。安全設定を置くファイルは `jq empty` で JSON として壊れていないかを確かめ、`$schema` を書いてエディタで型を検査する
 
 **コード例**:
 ```jsonc
@@ -4979,10 +5002,15 @@ claude doctor | sed -n '/Invalid settings/,/^$/p'
 - [Settings](https://code.claude.com/docs/en/settings) (Claude Code 公式 docs、"Broken settings in a `-p` run": `-p` での stderr への列挙と、読み込まれなかったファイルの hooks・権限ルール・sandbox が無効になること) ※2026-11-25 fetch
   > "These settings did not load, so nothing in them is in effect, including hooks, permission rules and sandbox settings"
   > (セクション "Broken settings in a `-p` run")
+- [Claude Code settings](https://code.claude.com/docs/en/settings) (Claude Code 公式 docs、"Broken settings in a `-p` run": 読み込まれなかったファイルとスキップされたエントリの stderr 表示例) ※2026-12-09に実際にfetch成功
+  > "These settings did not load, so nothing in them is in effect, including hooks, permission rules and sandbox settings"
+- [Claude Code でキーを残さない settings.json テンプレート（コピペ用）：deny だけでは grep -r で .env が読め、値1つの型ミスで deny ごと無効になった（Claude Code 2.1.337で確認）](https://qiita.com/supportapp3/items/e69ee3567d8e3d5afc8b) (Qiita supportapp3、`cleanupPeriodDays` の型・値の誤りで同じファイルの deny がまるごと無効になる検証) ※2026-12-09 fetch
+  > "cleanupPeriodDays を 0 や "7"（文字列）にしただけで、同じファイルの deny がまるごと無効になった。"
+  > (セクション "先に結論")
 
 **バージョン**: Claude Code 2.1.x（2.1.293 / Windows 11 で実測。公式 docs は 2.1.302 時点。CLI 値の起動時警告は 2.1.326+、小文字ツール名の実測は 2.1.328）
 **確信度**: 高（公式 docs がスキップ挙動を明記。パターン1、検証記事は補足出典）
-**最終更新**: 2026-11-25
+**最終更新**: 2026-12-09
 
 ---
 
@@ -6100,5 +6128,72 @@ rm -f ~/Desktop/*.heapsnapshot ~/*.heapsnapshot
 **バージョン**: Claude Code（`claude purge` は v2.1.288+。それ以前は `claude project purge`）
 **確信度**: 高
 **最終更新**: 2026-12-08
+
+---
+
+### 73. 子プロセスから認証情報を落とす手段は範囲で選ぶ — `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` は Bash・hooks・stdio MCP の全子プロセス、`sandbox.credentials` は sandbox 内の Bash だけで、列挙した名前しか消さない
+
+Claude Code が起動する子プロセスには、既定では Claude Code の環境変数（秘密を含む）がそのまま引き継がれる。`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` は Bash コマンド・hooks・stdio MCP サーバーなど全子プロセスの環境から、変数名か値で認識した認証情報を取り除く（GitHub トークンとプロキシ設定は残す）。一方 `sandbox.credentials` は sandbox 内で動く Bash コマンドだけが対象で、組み込みの拒否リストは無く、`envVars` / `files` に列挙した名前・パスだけを消す・隠す。ENV_SCRUB を外して `sandbox.credentials` に置き換える場合は、stdio MCP・hooks・`excludedCommands` で sandbox 外に出るコマンドが保護対象から外れることを前提に、それぞれの経路を別の手段で塞ぐ。
+
+**根拠**:
+- 公式 sandboxing は、sandbox 内コマンドの環境変数は「Claude Code から継承され、その環境の秘密も含む」とし、守る手段として `credentials` と `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` を挙げている。`sandbox.credentials` は「sandbox 内の Bash コマンドだけ」に効き、全子プロセスから落とすには ENV_SCRUB を使うと明記している
+- `credentials` には組み込みの拒否リストが無く、列挙したファイルと変数だけが制限される（公式）。また、project / local 設定を除外したセッションでは、それらの `credentials` エントリは一切適用されない（v2.1.246+）
+- ENV_SCRUB を設定した Linux のセッションでは、シェルモードのコマンドも含めてすべてのコマンドが sandbox 内で動く（公式）。WSL2 / Claude Code 2.1.340 での検証記事は、ENV_SCRUB を外すと `sandbox.excludedCommands` が効くようになり、信頼したリポジトリの `.claude/settings.json` にある `excludedCommands` が sandbox の外で動き得ると報告している。公式は、ユーザー設定の `allowUnsandboxedCommands: false` だけでは sandbox は admin-required にならず、managed settings か `--settings` で無効化したときに、リポジトリ側の sandbox を緩める設定（`excludedCommands` を含む）を無視するとしている
+- 同記事は、ENV_SCRUB を外したセッションで sandbox 内の Bash から `ANTHROPIC_API_KEY` 等の認証らしい名前が見え、`credentials.envVars` で deny した名前だけが消えたこと、stdio MCP の子プロセスには `credentials` が効かず全部渡ったことを、値を表示せず名前と有無だけで測って報告している
+- 同記事は、`credentials.envVars` の `name` に `TRIAL_*_TOKEN` のようなパターンを書くと起動時に検証エラーになり、その設定ファイル全体が読み込まれなかったと報告している（名前を 1 つずつ列挙する必要がある。ファイル全体の無効化は Rule #55 を参照）
+- ENV_SCRUB を有効にすると `permissions.defaultMode: "auto"` でも新しいセッションが手動の確認モードで始まる挙動が GitHub issue で報告されており、同記事はこれを理由に ENV_SCRUB を外した。auto mode と併用したいときは、外す前に失う保護を経路ごとに洗い出す
+
+**コード例**:
+```jsonc
+// Good: ENV_SCRUB を使わない場合は、sandbox 内 Bash から消す変数を 1 つずつ列挙し、
+// sandbox の緩め（excludedCommands 等）をリポジトリから効かせないよう managed settings で admin-required にする
+// ~/.claude/settings.json（ユーザー設定）
+{
+  "sandbox": {
+    "enabled": true,
+    "credentials": {
+      "envVars": [
+        { "name": "ANTHROPIC_API_KEY", "mode": "deny" },
+        { "name": "NPM_TOKEN", "mode": "deny" }
+      ],
+      "files": [{ "path": "~/.aws/credentials", "mode": "deny" }]
+    }
+  }
+}
+// managed-settings.json
+{ "sandbox": { "allowUnsandboxedCommands": false } }
+```
+
+```bash
+# Good: 信頼しない入力を扱うセッション（CI・無人実行）は全子プロセスから落とす
+export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
+claude -p "..."
+
+# Bad: パターンで書く → 起動時の検証エラーで設定ファイルごと読み込まれない
+# "envVars": [{ "name": "*_TOKEN", "mode": "deny" }]
+# Bad: sandbox.credentials だけで stdio MCP サーバーや hooks に渡る秘密も消えたと考える
+```
+
+**アンチパターン**:
+- 検証のために `env` / `printenv` / `echo $TOKEN` で値を画面に出す（会話記録に平文で残る。名前と有無だけを記録する）
+- ENV_SCRUB を外したあと、stdio MCP サーバーの起動コマンドを `env -i` 等で包まずに追加する
+- ユーザー設定の `allowUnsandboxedCommands: false` だけで、リポジトリの `excludedCommands` も止まると考える
+
+**出典引用**:
+> "`sandbox.credentials` affects sandboxed Bash commands only. To strip credentials from all subprocesses regardless of sandboxing, set [`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`]"
+> ([Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing), セクション "Protect credentials") ※2026-12-09に実際にfetch成功
+
+> "ENV_SCRUB を外すと、これが Bash・MCP・hook に渡ります。"
+> ([WSLのClaude CodeでENV_SCRUBを有効にすると「手動」で始まるのでsandbox.credentialsへ置き換えた](https://zenn.dev/yakborg/articles/claude-code-env-scrub-auto-mode), セクション "1. ANTHROPIC_API_KEY は Claude Code 自身が付けていた") ※2026-12-09に実際にfetch成功
+
+**出典**:
+- [Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing) (Claude Code 公式、`sandbox.credentials` の対象範囲・組み込み拒否リストが無いこと・ENV_SCRUB 時に全コマンドが sandbox 内で動くこと・admin-required) ※2026-12-09 fetch
+  > "There is no built-in credential deny list, so only the files and variables you list are restricted."
+- [Environment variables](https://code.claude.com/docs/en/env-vars) (Claude Code 公式、`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` の対象プロセスと GitHub トークン・プロキシ設定を残す挙動) ※2026-12-09 fetch
+- [WSLのClaude CodeでENV_SCRUBを有効にすると「手動」で始まるのでsandbox.credentialsへ置き換えた](https://zenn.dev/yakborg/articles/claude-code-env-scrub-auto-mode) (Zenn yakborg、WSL2 / v2.1.340 での ENV_SCRUB 有無の比較: 子プロセスに見える名前・MCP への伝播・パターン不可・`excludedCommands` の穴) ※2026-12-09 fetch
+
+**バージョン**: Claude Code（`sandbox.credentials` の project / local 除外時の挙動は v2.1.246+、記事の検証は v2.1.340）
+**確信度**: 高
+**最終更新**: 2026-12-09
 
 ---

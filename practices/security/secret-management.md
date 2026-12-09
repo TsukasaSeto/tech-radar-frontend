@@ -342,6 +342,7 @@ location ~* \.js\.map$ {
 
 **根拠**:
 - `.env` の commit は frontend 業界で最頻発の事故。一度 git 履歴に入ったシークレットは rotate するまで永遠に有効
+- コミット前の検査をすり抜けた分は GitHub の push protection が対応する secret 種別の push を取り込み前に止め、secret scanning は履歴も走査する。公開リポジトリでは GitHub Security Lab の `gh secure`（`gh extension install GitHubSecurityLab/gh-secure`）で、push protection 付き secret scanning・Dependabot・CodeQL・private vulnerability reporting・branch protection の 5 設定をまとめて有効化でき、`gh secure --yes --dry-run` で変更を事前確認できる（ソースコードは変更せず、`SECURITY.md` の追加は対象外）。GitHub は、漏れた認証情報は最新コミットから消すだけでは不十分で、失効かローテーションが必要としている
 - `.env.example` を整備すると「どの環境変数が必要か」がドキュメント化され、オンボーディングが速くなる
 - pre-commit フックで `.env*.local` の commit を機械的に防ぐ
 - Vercel / Cloudflare Pages はダッシュボード経由で環境変数を設定し、リポジトリには入れない
@@ -514,9 +515,13 @@ project/secrets/credentials.json
 > "`.gitignore` の照合は上から順で、最後にマッチした行が勝ちます。`.env` は4行目でいったん ignore になり、9行目の `!.claude/skills/logs/**` がそれを上書きして include に戻す。"
 > ([`.gitignore` に否定行を1行足したら、`.env` と秘密鍵まで追跡対象になっていた](https://zenn.dev/rkpg/articles/gitignore-negation-unignores-secrets), セクション "事故") ※2026-08-12に実際にfetch成功
 
+- [Secure your repository in two minutes with gh secure](https://github.blog/security/secure-your-repository-in-two-minutes-gh-secure/) (GitHub Blog、`gh secure` が有効化する 5 設定・push protection・漏えい時のローテーション) ※2026-12-09に実際にfetch成功（AllOrigins raw 経由）
+  > "If a credential has already leaked, revoke or rotate it; deleting it from the latest commit isn’t enough."
+  > (セクション "Secret scanning and push protection: What they block")
+
 **バージョン**: 一般原則
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-09
 
 ---
 

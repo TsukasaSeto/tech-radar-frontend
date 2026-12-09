@@ -486,6 +486,96 @@ catch (e) {
 
 ---
 
+### 6. Vite 製 SPA のデプロイ後に起きるチャンク読み込み失敗は `vite:preloadError` で識別し、新バージョンを確かめてからバージョンごとに 1 回だけリロードする
+
+SPA を開いたまま新しいバージョンがデプロイされると、古い JS が削除済みの古いチャンクを `import()` して失敗する。Vite はこの失敗時に `window` へ `vite:preloadError` を出すので、アプリの描画より前にリスナーを登録し、エラーを文言ではなくイベントで識別する。エラー境界では「チャンク読み込み失敗」だけを専用の回復 UI に切り替え、ビルドごとに変わるバージョン（例: `version.txt`）を `cache: 'no-store'` で取得して、新しいバージョンが出ていればリロード、出ていなければ通信失敗として「再読み込み」ボタンを出す。リロードは目当てのバージョンを `sessionStorage` に記録して同じバージョンでは繰り返さず、HTML には `Cache-Control: no-cache` を付ける。
+
+**根拠**:
+- Vite 公式は、動的 import の読み込みに失敗したときに `vite:preloadError` を出し、`event.payload` に元のエラーが入ること、デプロイで旧アセットが消えると以前から開いていた利用者が import エラーになるケースにこのイベントが使えることを説明している。あわせて HTML に `Cache-Control: no-cache` を付けないと古いアセットが参照され続けるとしている
+- エラー文言はブラウザごとに異なり（Chrome: `Failed to fetch dynamically imported module` / Safari: `Importing a module script failed.`、リライトで `index.html` が返ると MIME type エラー）、Safari の文言にはチャンク URL が入らない。文言をキーにした自動リロード（TanStack Router の `lazyRouteComponent`）が Safari で効かなかったと GENDA の記事は報告している。同記事は、`vite:preloadError` で受け取ったエラーとエラー境界に届くエラーが同じオブジェクトであることを Vite 8.3 のコードで確かめ、`includes` で識別している
+- 公式は、リトライ可能なモジュール読み込みに対応していない古いブラウザでは失敗がモジュールマップにキャッシュされるため、ページのリロードが必要だとしている。回復 UI の「再読み込み」はルーターの再試行ではなく `location.reload()` にする
+- `event.preventDefault()` を呼ぶとエラーは投げられない（公式）。GENDA の記事は、止めると画面のコンポーネントが取り出せずに別のエラーになるため止めなかったと報告している
+- 既に読み込んだチャンクだけで済む画面を行き来していると失敗が起きず、古いバージョンのまま動き続ける。同記事は、ルーターの遷移前イベント（`onBeforeNavigate`）で、前の遷移までに確かめたバージョンが新しければリロードし、`version.txt` の取得は待たずに裏で行う構成を採っている
+- CDN やブラウザのキャッシュで古い `index.html` が返るとリロードが無限に続くため、リロード済みのバージョンを `sessionStorage`（タブごと）に記録して 2 回目を止める。観測層では、リロード後も古いバージョンのままのときだけ Sentry に送る（`beforeSend` で間引く。`observability/error-tracking.md` のフィルタ方針と併用）
+
+**コード例**:
+```tsx
+// Good: アプリの描画より前に登録し、エラーオブジェクトそのもので識別する
+const chunkLoadErrors: unknown[] = [];
+window.addEventListener('vite:preloadError', (event) => {
+  chunkLoadErrors.push(event.payload); // preventDefault() は呼ばない
+});
+export const isChunkLoadError = (error: unknown) => chunkLoadErrors.includes(error);
+
+let latestVersion = import.meta.env.VITE_APP_VERSION; // ビルド時に define で埋め込む
+export async function checkLatestVersion() {
+  try {
+    const res = await fetch('/version.txt', { cache: 'no-store' });
+    if (res.ok) latestVersion = (await res.text()).trim();
+  } catch {
+    // 通信失敗時は前に確かめた値のまま
+  }
+}
+export const shouldReload = () =>
+  latestVersion !== import.meta.env.VITE_APP_VERSION &&
+  latestVersion !== sessionStorage.getItem('reloadedVersion');
+export function reload() {
+  sessionStorage.setItem('reloadedVersion', latestVersion); // 同じバージョンで繰り返さない
+  window.location.reload();
+}
+
+// エラー境界のフォールバック（isChunkLoadError のときだけ表示する）
+function ChunkLoadErrorFallback() {
+  const [checking, setChecking] = useState(true);
+  useEffect(() => {
+    void (async () => {
+      await checkLatestVersion();
+      if (shouldReload()) reload();
+      else setChecking(false);
+    })();
+  }, []);
+  if (checking) return <Pending />;
+  return (
+    <>
+      <p>通信に失敗しました。通信状態を確認して、再度お試しください。</p>
+      <button onClick={() => window.location.reload()}>再読み込み</button>
+    </>
+  );
+}
+
+// Bad: エラー文言で判定し、無条件にリロードする
+window.addEventListener('error', (e) => {
+  if (/dynamically imported module/.test(e.message)) location.reload();
+  // Safari の文言に一致しない / 古い index.html が返ると無限リロードになる
+});
+```
+
+**アンチパターン**:
+- `vite:preloadError` で `event.preventDefault()` して握りつぶす（`import()` の結果が使えず別のエラーになる）
+- チャンク読み込み失敗を汎用の「予期せぬエラー」画面に流し、リロード以外の脱出手段を用意しない
+- `index.html` を長期キャッシュさせる（リロードしても古いチャンクを参照し続ける）
+- デプロイのたびに必ず起きるチャンク読み込み失敗をすべて Sentry に送り、調べるべきエラーを埋もれさせる
+
+**出典引用**:
+> "Vite emits `vite:preloadError` event when it fails to load dynamic imports."
+> ([Building for Production](https://vite.dev/guide/build), セクション "Load Error Handling") ※2026-12-09に実際にfetch成功（raw.githubusercontent.com の vitejs/vite `docs/guide/build.md` 経由）
+
+> "同じバージョンでは 2 回目のリロードをしません。"
+> ([SPA のデプロイ後に起きるチャンクの読み込み失敗と、新しいバージョンへの切り替え](https://zenn.dev/genda_jp/articles/cfb099b2267541), セクション "リロードをくり返さない") ※2026-12-09に実際にfetch成功
+
+**出典**:
+- [Building for Production](https://vite.dev/guide/build) (Vite 公式 docs、`vite:preloadError`・`event.payload`・`preventDefault()`・HTML の `Cache-Control: no-cache`・古いブラウザでのリロード必要性) ※2026-12-09 fetch
+  > "make sure to set `Cache-Control: no-cache` on the HTML file, otherwise the old assets will be still referenced."
+- [SPA のデプロイ後に起きるチャンクの読み込み失敗と、新しいバージョンへの切り替え](https://zenn.dev/genda_jp/articles/cfb099b2267541) (Zenn GENDA、React / Vite / TanStack Router での実装: エラーオブジェクトでの識別・`version.txt`・遷移時の切り替え・`sessionStorage` での再リロード防止・Sentry の間引き) ※2026-12-09 fetch
+  > "すでに読み込んだチャンクで済む画面だけを行き来していると、古いバージョンのまま動き続けます。"
+  > (セクション "画面を移るときに切り替える")
+
+**バージョン**: Vite（`vite:preloadError`。記事の検証は Vite 8.3）、React 18+
+**確信度**: 高
+**最終更新**: 2026-12-09
+
+---
+
 ## 関連プラクティス
 
 - [`api-client/error-handling.md`](../api-client/error-handling.md) - HTTP/API エラーの分類・リトライ・ネットワークエラー処理

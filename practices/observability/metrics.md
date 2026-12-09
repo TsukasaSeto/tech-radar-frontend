@@ -192,6 +192,7 @@ function reportMetric(name: string, value: number, tags: Record<string, string>)
 - ダッシュボードをながめるだけでは問題の検知が遅れる
 - SLO（サービスレベル目標）に基づくアラートで誤アラートを減らせる
 - エラー率・レイテンシ・ビジネス指標それぞれにアラートを設定する。しきい値の決め方は #5（SLO ベースの Burn Rate）に従う
+- フロントエンドの RUM 指標（LCP p75 等）も計測だけで終わらせずアラート対象にする。Vercel では Speed Insights / Web Analytics の指標で custom monitor を作れ、しきい値超えか異常な変動で通知する（2026-12-09 以降 Pro / Enterprise は Observability Plus 不要。Speed Insights の monitor は Speed Insights Plus、Web Analytics の monitor は Web Analytics の有効化が必要）。monitor は JSON で定義し `vercel monitors add` で登録できるため、IaC と同様にリポジトリで管理する
 
 **コード例**:
 ```yaml
@@ -212,12 +213,21 @@ monitors:
       warning: 15
 ```
 
+```bash
+# Vercel: LCP p75 が 2.5 秒を超えたら通知する custom monitor を CLI で登録
+# monitor.json の evaluation.query.metrics に "vercel.speed_insights.lcp_ms"（aggregation: "p75"）、
+# trigger に { "type": "threshold", "output": "lcp", "operator": "gt", "threshold": 2500 } を書く
+vercel monitors add --project my-app --body ./monitor.json
+```
+
 **出典**:
 - [Datadog Docs: Monitors](https://docs.datadoghq.com/monitors/create/types/metric/) (Datadog公式)
+- [Create custom monitors for Speed Insights and Web Analytics](https://vercel.com/changelog/create-custom-monitors-for-speed-insights-and-web-analytics) (Vercel Changelog、Speed Insights / Web Analytics 指標の custom monitor・CLI 登録・必要なプラン) ※2026-12-09に実際にfetch成功
+  > "A custom monitor evaluates a metric and notifies you when it crosses a threshold or moves anomalously"
 
-**バージョン**: Datadog 最新版
+**バージョン**: Datadog 最新版 / Vercel（Speed Insights・Web Analytics の custom monitor）
 **確信度**: 中
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-09
 
 ---
 
