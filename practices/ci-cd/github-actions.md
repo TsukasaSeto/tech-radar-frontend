@@ -1529,6 +1529,7 @@ jobs:
 - 2026-12 の HashiCorp の CI 侵害では、侵害されたボット 2 件が一時ブランチに `on: push` のワークフローやテストコードを push し、デフォルトブランチを変更しないまま複数リポジトリからシークレットを持ち出したと報告されている。ブランチ保護は保護対象ブランチへの変更を制御するもので、他のブランチ上のワークフロー実行は止めない
 - プラン制約がある（公式）: GitHub Free では private リポジトリで Environment secrets を使えない。Required reviewers と管理者バイパスの禁止は、Free / Pro / Team では public リポジトリのみ。private リポジトリで承認を強制するには Enterprise が必要
 - self-hosted runner は environment を使っても隔離されないため、Environment secrets も Repository secrets と同じ扱いで守る（公式）
+- LLM の API キーを使う PR 判定ワークフローでも同じ。判定用ワークフローだけを `pull_request_target` で既定ブランチのコードに固定しても、キーが Repository secrets に残っていれば同じリポジトリの PR が追加した別のワークフローから使える場合があると報告されている。Deployment branches は `Protected branches only` ではなく `Selected branches and tags` で `main` を名前指定する（保護規則が増えれば許可対象も増え、保護規則が無ければ全ブランチが許可されるため）
 
 **コード例**:
 ```yaml
@@ -1581,9 +1582,12 @@ jobs:
 - [Branch Protectionだけでは防げない？Write権限侵害に備えるGitHub Actions多層防御](https://zenn.dev/nrkr/articles/d5daafce235b0c) (Zenn、write 権限侵害時に可能な操作の整理と、Environment secrets・起動条件・トークン権限・OIDC 信頼ポリシー・Rulesets の多層防御) ※2026-12-08に実際にfetch成功
 - [【2026年12月】HashiCorp CI/CD環境への不正アクセスとリリース署名鍵の流出懸念](https://zenn.dev/tetsurou/articles/hashicorp-ci-supply-chain-attack-2026) (Zenn、侵害ボットによる一時ブランチ上の `on: push` ワークフロー・テストコード経由の持ち出しと、ブランチ保護で防げなかった理由。ベンダー分析の紹介) ※2026-12-08に実際にfetch成功
   > "ブランチ保護ルールは main 等の保護対象ブランチに対する変更を制御するものであり"
+- [PRを判定するCIを、そのPRに書き換えさせない](https://zenn.dev/miyakona/articles/pr-ci-trust-boundary) (Zenn、LLM 判定用キーを Environment secrets へ移し `main` だけを名前指定で許可した移行手順と、`Protected branches only` との違い) ※2026-12-10 fetch
+  > "コードを固定しても、APIキーがリポジトリのシークレットに残っていれば、同じリポジトリのPRで追加した別のワークフローから利用できる場合があります。"
+  > (セクション "キーの置き場所も、PRの外へ移す")
 
 **バージョン**: GitHub Actions（Environment secrets・保護ルールの可否はプランと public / private で異なる）
 **確信度**: 高（シークレットの可視範囲・Environment secrets・保護ルールの挙動とプラン制約は GitHub 公式。侵害事例は第三者の報告）
-**最終更新**: 2026-12-08
+**最終更新**: 2026-12-10
 
 ---

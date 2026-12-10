@@ -962,3 +962,67 @@ export async function getProductBad(id: string, key: string) {
 **最終更新**: 2026-12-02
 
 ---
+
+### 14. リクエスト時に計算される `'use cache'` の結果は配信基盤によっては保持されない — `x-vercel-cache: HIT` ではなく関数の実行回数で確かめ、キーが繰り返し遅い処理だけ `'use cache: remote'` にする
+
+`'use cache'` の結果のうち、プリレンダリング時に計算されたもの（静的シェルに入るもの）は後続のリクエストで再利用されるが、Cookie などを読んで `<Suspense>` 内でリクエスト時に計算されるものは、既定のハンドラーを差し替えた配信基盤では保持されないことがある。CDN のキャッシュヘッダーはページのシェルについての情報で、個々のキャッシュ関数が再利用されたかは示さない。デプロイ後は関数内のログ行やトレースのスパンで実行回数を数え、毎回ミスしていて、キーが繰り返し、処理が遅い（目安 50 ms 以上）関数だけを `'use cache: remote'` に切り替える。
+
+**根拠**:
+- 公式 docs は、ホスティング事業者が既定のキャッシュハンドラーを差し替えることがあり、実行時の `use cache` の出力を保存しない基盤では、プリレンダリング時の値は再利用されるがリクエスト時の値は再利用されないと明記している。サーバーレスでは既定のインメモリハンドラーのエントリがリクエスト間でほぼ残らない
+- Sentry の検証（Next.js 16.4）では、`next start` では 2 回目のリクエストで DB に触れなかった関数が、Vercel 上ではウォームなインスタンスでも毎リクエスト実行され、`x-vercel-cache: HIT` が返っていてもキャッシュヒットは 0 だったと報告されている。同じ関数を `'use cache: remote'` にすると、リージョン内のインスタンスで共有される Runtime Cache に保存されてヒットした
+- `'use cache: remote'` はヒットのたびにネットワーク呼び出しになる（Sentry の例で約 10 ms）。公式 docs は、すでに速い（< 50 ms）処理、キーがリクエストごとにほぼ一意な処理（検索条件・ユーザー別の値）、数秒〜数分で変わるデータには remote キャッシュを避けるよう挙げている
+- 確認方法: キャッシュ関数内にログを 1 行入れてデプロイし、同じ引数で 2 回リクエストしてログ行を数える（2 行なら再利用されていない、0 行ならシェルに含まれた）。`@sentry/nextjs` 11.9.0+ でトレースを有効にすると、キャッシュ関数の読み取りごとに `cache.get`、書き込みごとに `cache.put` スパンが記録される（Sentry 公式ブログ）
+
+**コード例**:
+```tsx
+// Good: リクエスト時の値（Cookie）は外で読んで引数で渡す。キーが通貨ごとに繰り返し、クエリが遅い関数だけ remote にする
+import { cookies } from 'next/headers';
+
+async function getProduct(id: string) {
+  'use cache'; // id だけで決まる → プリレンダリング時に計算され、静的シェルに入る
+  return db.product.findUnique({ where: { id } });
+}
+
+async function getPrice(id: string, currency: string) {
+  'use cache: remote'; // リクエスト時に計算される。基盤の既定ハンドラーが保持しなくても共有キャッシュに残る
+  console.log('getPrice ran', id, currency); // デプロイ後に実行回数を数えるための一時ログ
+  return db.price.findUnique({ where: { id_currency: { id, currency } } });
+}
+
+// <Suspense> の内側で描画する
+async function Price({ id }: { id: string }) {
+  const currency = (await cookies()).get('currency')?.value ?? 'USD';
+  const price = await getPrice(id, currency);
+  return <span>{price.formatted}</span>;
+}
+
+// Bad: リクエスト時に計算される関数に 'use cache' を付け、`x-vercel-cache: HIT` を見て「キャッシュされている」と判断する
+// Bad: 20 ms で返るクエリや、ユーザーごとに一意なキーの関数まで 'use cache: remote' にする（読み取りの往復と課金だけ増える）
+```
+
+**アンチパターン**:
+- `next start` の単一プロセスでヒットを確認しただけで、サーバーレス / 配信基盤でも同じように再利用されると考える
+- CDN のキャッシュヘッダー（`x-vercel-cache` 等）を、シェル以外のキャッシュ関数の効果の指標にする
+- デプロイ直後や新しいリージョンでのミス（キャッシュが空から始まる）を見て remote キャッシュが効いていないと判断する
+
+**出典引用**:
+> "Hosting providers can replace the default cache handler, and some do not store use cache output at runtime."
+> ([Next.js Docs: use cache](https://nextjs.org/docs/app/api-reference/directives/use-cache), セクション "Runtime caching considerations") ※2026-12-10に実際にfetch成功
+
+> "x-vercel-cache: HIT only means that the CDN served the page shell."
+> ([Does your Next.js app really 'use cache'?](https://blog.sentry.io/nextjs-use-cache/), セクション "A page can come from the CDN and still run your function") ※2026-12-10に実際にfetch成功
+
+**出典**:
+- [Next.js Docs: use cache](https://nextjs.org/docs/app/api-reference/directives/use-cache) (Next.js 公式、配信基盤が既定ハンドラーを差し替えてリクエスト時の出力を保存しない場合がある点・サーバーレスでの挙動) ※2026-12-10 fetch
+- [Next.js Docs: use cache: remote](https://nextjs.org/docs/app/api-reference/directives/use-cache-remote) (Next.js 公式、remote キャッシュを避けるべき条件) ※2026-12-10 fetch
+  > "If operations are already fast (< 50ms) due to proximity or local access, the remote cache lookup might not improve performance"
+  > (セクション "When to avoid remote caching")
+- [Does your Next.js app really 'use cache'?](https://blog.sentry.io/nextjs-use-cache/) (Sentry Blog、Vercel 上の実測・ログ行 / `cache.get` スパンでの確認方法) ※2026-12-10 fetch
+  > "@sentry/nextjs 11.9.0 or later records a cache.get span for every read of a cached function and a cache.put span for every write."
+  > (セクション "Check your own app: count the runs, or read the trace")
+
+**バージョン**: Next.js 16+（Cache Components。Sentry の検証は 16.4、`cache.get` / `cache.put` スパンは `@sentry/nextjs` 11.9.0+）
+**確信度**: 高（配信基盤による差し替えと remote を避ける条件は公式 docs。Vercel 上の実測値は Sentry の検証）
+**最終更新**: 2026-12-10
+
+---
