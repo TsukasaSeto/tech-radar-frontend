@@ -7,11 +7,13 @@
 データ取得は Server Components、ライブラリ（TanStack Query、SWR）、
 またはフレームワークの仕組み（Next.js の Server Components / Server Actions）に委ねる。
 useEffect でのfetchはレース条件、メモリリーク、ウォーターフォールを招く。
+エージェントにコードを書かせるプロジェクトでは、`useEffect` の直接 import を `no-restricted-imports` で禁止し、用途を絞った共通フックのファイルだけで許可する運用も報告されている。
 
 **根拠**:
 - React公式はデータ取得をフレームワークやライブラリに任せるよう勧めており、Effect で取得する場合はレース条件を避ける cleanup が必要だと説明している
 - レース条件の発生（古いリクエストの結果が新しい状態を上書き）
 - StrictModeで二重実行される副作用への対処が複雑化
+- microCMS の事例では、入力のたびに `useEffect` でプレビューを再取得する自前実装が「古い結果のまま保存できる」「同じ条件で二重リクエスト」「エラー時に無反応」を起こし、`useSuspenseQuery` + `useDeferredValue` へ移して解消したと報告されている。同記事は、プロンプトやルールファイルの自然言語の禁止は守られるとは限らないため、`useEffect` の import 自体を Lint で禁止し、エラーメッセージに代替フック名を書いてエージェントを誘導したとしている
 
 **コード例**:
 ```tsx
@@ -44,10 +46,13 @@ async function Profile({ userId }: { userId: string }) {
 
 **出典**:
 - [You Might Not Need an Effect](https://react.dev/learn/you-might-not-need-an-effect) (React公式 / 2024)
+- [人類とAIにuseEffectは早すぎたのでLintで禁止した](https://zenn.dev/microcms/articles/b46c5028f73452) (Zenn microCMS、useEffect 取得の不具合と `useSuspenseQuery` への移行、`no-restricted-imports` による import 禁止) ※2026-12-10 fetch
+  > "そこで、データ取得をuseSuspenseQueryへ移行し、useEffectを削除しました。"
+  > (セクション "データ取得")
 
 **バージョン**: React 18+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-10
 
 ---
 

@@ -6137,7 +6137,8 @@ Claude Code が起動する子プロセスには、既定では Claude Code の�
 
 **根拠**:
 - 公式 sandboxing は、sandbox 内コマンドの環境変数は「Claude Code から継承され、その環境の秘密も含む」とし、守る手段として `credentials` と `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` を挙げている。`sandbox.credentials` は「sandbox 内の Bash コマンドだけ」に効き、全子プロセスから落とすには ENV_SCRUB を使うと明記している
-- `credentials` には組み込みの拒否リストが無く、列挙したファイルと変数だけが制限される（公式）。また、project / local 設定を除外したセッションでは、それらの `credentials` エントリは一切適用されない（v2.1.246+）
+<!-- 2026-12-10 修正: v2.1.341 で既定で隠す資格情報の一覧が導入されたため、旧記述「`credentials` には組み込みの拒否リストが無く、列挙したファイルと変数だけが制限される（公式）」を置き換え -->
+- v2.1.341+ では SSH・AWS・Google Cloud などの資格情報の場所が既定で隠され、それ以外は列挙したファイルと変数だけが制限される（公式。既定の一覧の範囲と限界は Rule #74）。また、project / local 設定を除外したセッションでは、それらの `credentials` エントリは一切適用されない（v2.1.246+）
 - ENV_SCRUB を設定した Linux のセッションでは、シェルモードのコマンドも含めてすべてのコマンドが sandbox 内で動く（公式）。WSL2 / Claude Code 2.1.340 での検証記事は、ENV_SCRUB を外すと `sandbox.excludedCommands` が効くようになり、信頼したリポジトリの `.claude/settings.json` にある `excludedCommands` が sandbox の外で動き得ると報告している。公式は、ユーザー設定の `allowUnsandboxedCommands: false` だけでは sandbox は admin-required にならず、managed settings か `--settings` で無効化したときに、リポジトリ側の sandbox を緩める設定（`excludedCommands` を含む）を無視するとしている
 - 同記事は、ENV_SCRUB を外したセッションで sandbox 内の Bash から `ANTHROPIC_API_KEY` 等の認証らしい名前が見え、`credentials.envVars` で deny した名前だけが消えたこと、stdio MCP の子プロセスには `credentials` が効かず全部渡ったことを、値を表示せず名前と有無だけで測って報告している
 - 同記事は、`credentials.envVars` の `name` に `TRIAL_*_TOKEN` のようなパターンを書くと起動時に検証エラーになり、その設定ファイル全体が読み込まれなかったと報告している（名前を 1 つずつ列挙する必要がある。ファイル全体の無効化は Rule #55 を参照）
@@ -6187,13 +6188,77 @@ claude -p "..."
 > ([WSLのClaude CodeでENV_SCRUBを有効にすると「手動」で始まるのでsandbox.credentialsへ置き換えた](https://zenn.dev/yakborg/articles/claude-code-env-scrub-auto-mode), セクション "1. ANTHROPIC_API_KEY は Claude Code 自身が付けていた") ※2026-12-09に実際にfetch成功
 
 **出典**:
-- [Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing) (Claude Code 公式、`sandbox.credentials` の対象範囲・組み込み拒否リストが無いこと・ENV_SCRUB 時に全コマンドが sandbox 内で動くこと・admin-required) ※2026-12-09 fetch
-  > "There is no built-in credential deny list, so only the files and variables you list are restricted."
+- [Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing) (Claude Code 公式、`sandbox.credentials` の対象範囲・既定で隠す一覧以外は列挙分だけが対象であること・ENV_SCRUB 時に全コマンドが sandbox 内で動くこと・admin-required) ※2026-12-09 fetch
+  <!-- 2026-12-10 修正: 旧引用 "There is no built-in credential deny list, so only the files and variables you list are restricted." は公式 docs から削除済み -->
+  > "Beyond the locations hidden by default, only the files and variables you list are restricted." ※2026-12-10 再 fetch
 - [Environment variables](https://code.claude.com/docs/en/env-vars) (Claude Code 公式、`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` の対象プロセスと GitHub トークン・プロキシ設定を残す挙動) ※2026-12-09 fetch
 - [WSLのClaude CodeでENV_SCRUBを有効にすると「手動」で始まるのでsandbox.credentialsへ置き換えた](https://zenn.dev/yakborg/articles/claude-code-env-scrub-auto-mode) (Zenn yakborg、WSL2 / v2.1.340 での ENV_SCRUB 有無の比較: 子プロセスに見える名前・MCP への伝播・パターン不可・`excludedCommands` の穴) ※2026-12-09 fetch
 
 **バージョン**: Claude Code（`sandbox.credentials` の project / local 除外時の挙動は v2.1.246+、記事の検証は v2.1.340）
 **確信度**: 高
-**最終更新**: 2026-12-09
+**最終更新**: 2026-12-10
+
+---
+
+### 74. サンドボックスが既定で隠す資格情報（v2.1.341+）は SSH・クラウド系だけ — npm・GitHub CLI・Git over HTTPS・Docker・Kubernetes の認証情報は `sandbox.credentials.files` で追加 deny し、Read ツールは `permissions.deny` で別に止める
+
+Claude Code v2.1.341 から、サンドボックス内のコマンドは `~/.ssh`（`known_hosts`・`*.pub` などを除く）・`~/.aws`・`~/.config/gcloud`・`~/.azure`・`~/.vault-token`・`~/.gnupg` などを既定で読めなくなった。ただし日常のコマンドが使う npm・GitHub CLI・Git over HTTPS・Docker・Kubernetes の認証情報は読めるままで、環境変数も対象外。守りたい場所は自分で `sandbox.credentials.files` に deny を足す。この一覧はサンドボックス内のコマンドだけに効き、Claude の Read ツールには効かないので、`Read(~/.aws/**)` などの deny ルールも併用する。Linux / WSL2 では `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` を設定すると一覧自体が適用されなくなる。
+
+**根拠**:
+- 公式 docs は、既定で隠す場所の一覧・npm / GitHub CLI / Git over HTTPS / Docker / Kubernetes の認証情報が読めるままであること・環境変数や macOS キーチェーン、`~/.claude.json` の API キーが対象外であることを明記している
+- 同じ節は、一覧はサンドボックス内のコマンドにだけ適用され、Read ツール・サンドボックス外での再実行からは読めること、ファイルシステム分離を無効にした場合・その場所の中で起動した場合・`allowWrite` / `--add-dir` で書き込みを許した場合は読めること、Linux / WSL2 では `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` を設定すると一覧が適用されないことを挙げている
+- `sandbox.credentials.preset: "none"` と、一覧の場所への `allowRead` は、ユーザー設定・managed settings・`--settings` フラグからだけ有効で、リポジトリの `.claude/settings.json` からは開け直せない（公式）
+- Debian / v2.1.341 の検証記事では、`~/.git-credentials`・`~/.kube/config`・`~/.netrc`・`~/.npmrc`・`~/.config/gh/hosts.yml`・`~/.docker/config.json`・`~/.pgpass` がサンドボックス内でも読め、`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` を入れると `~/.ssh` の秘密鍵と `~/.aws/credentials` も読めるようになったと報告されている。`~/.aws/credentials` のハードリンクや別フォルダの鍵のコピーも読めたとしている
+- サンドボックス内の外向き通信はプロキシ経由になり、素の `ssh` はプロキシ変数を読まないため許可したホストにもつながらない（公式）。別の記事は、サンドボックスを ON にしたあと SSH リモートの Git 操作が通らなくなり、HTTPS リモートに切り替えて解消した手順を報告している。HTTPS の Git 認証情報は既定では隠されないため、切り替えたら上記の追加 deny を検討する
+
+**コード例**:
+```jsonc
+// Good: ~/.claude/settings.json（ユーザー設定）— 既定の一覧に入らない認証情報を追加で隠す
+{
+  "sandbox": {
+    "enabled": true,
+    "credentials": {
+      "files": [
+        { "path": "~/.npmrc", "mode": "deny" },
+        { "path": "~/.kube", "mode": "deny" },
+        { "path": "~/.git-credentials", "mode": "deny" },
+        { "path": "~/.config/gh", "mode": "deny" },
+        { "path": "~/.docker", "mode": "deny" }
+      ]
+    }
+  },
+  "permissions": {
+    // サンドボックスの一覧は Read ツールに効かないので、Read は権限ルールで止める
+    "deny": ["Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.npmrc)", "Read(~/.kube/**)"]
+  }
+}
+
+// Bad: v2.1.341 に上げたので資格情報はすべて隠れたと考え、追加の deny も Read の deny も書かない
+// Bad: 他の目的で CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 を入れたまま、既定の一覧が効いていると考える（Linux / WSL2）
+```
+
+**アンチパターン**:
+- `gh` / `docker` / `kubectl` をサンドボックス内で使うのに、それらの認証情報も既定で隠れていると考える（隠すとこれらのコマンドはログイン情報を使えなくなるので、必要なものだけ deny する）
+- リポジトリの `.claude/settings.json` に `allowRead: ["~/.aws"]` を書いて開け直そうとする（効かない）
+- 秘密鍵のコピーやハードリンクを作業フォルダの外の別の場所に置き、一覧で守られていると考える
+
+**出典引用**:
+> "Credentials for npm, the GitHub CLI, Git over HTTPS, Docker, and Kubernetes stay readable, because everyday commands use them."
+> ([Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing), セクション "Protect credentials" > "Credentials hidden by default") ※2026-12-10に実際にfetch成功
+
+> "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 を入れると、~/.ssh/id_ed25519 も ~/.aws/credentials も読めるようになった"
+> ([Claude Code のサンドボックスが ~/.ssh と ~/.aws を隠すようになったが、~/.git-credentials や ~/.kube/config は読め、ENV_SCRUB を入れると ~/.ssh も読めた（Claude Code 2.1.341で確認）](https://qiita.com/supportapp3/items/a50177ba721d47fe837a), セクション "先に結論") ※2026-12-10に実際にfetch成功
+
+**出典**:
+- [Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing) (Claude Code 公式、既定で隠す一覧・対象外の認証情報・Read ツールに効かない点・ENV_SCRUB 時の不適用・`credentials.files` の書式) ※2026-12-10 fetch
+  > "The list applies only to sandboxed commands. Claude’s Read tool, unsandboxed retries, and other things that run outside the sandbox can still read these locations."
+- [Claude Code のサンドボックスが ~/.ssh と ~/.aws を隠すようになったが、~/.git-credentials や ~/.kube/config は読め、ENV_SCRUB を入れると ~/.ssh も読めた（Claude Code 2.1.341で確認）](https://qiita.com/supportapp3/items/a50177ba721d47fe837a) (Qiita supportapp3、2.1.337 / 2.1.341 の読み取り可否の比較) ※2026-12-10 fetch
+- [Claude Code のサンドボックスを ON にしたら、GitHub に SSH でつながらなくなった](https://zenn.dev/oha_note/articles/cd68e8a1fcdde5) (Zenn oha_note、プロキシを使わない ssh が通らない理由と HTTPS への切り替え) ※2026-12-10 fetch
+  > "一方、ssh はプロキシを使わないので、許可した相手であってもつなげません。"
+  > (セクション "なぜ SSH だけ通らないのか")
+
+**バージョン**: Claude Code v2.1.341+（macOS / Linux / WSL2。一部の Claude Desktop セッションでは既定の一覧が効かない）
+**確信度**: 高（一覧・対象外・Read ツールとの関係・ENV_SCRUB 時の不適用は公式 docs。読み取り可否の網羅的な結果は検証記事）
+**最終更新**: 2026-12-10
 
 ---
