@@ -853,7 +853,7 @@ multipart/form-data で送るときは `POST`、`PUT` は Base64 にした BOM �
 VS Code 拡張機能はインストール時から Node.js プロセスとして開発者権限で実行され、
 `process.env`（`TOKEN`/`SECRET`/`KEY`等）・ファイルシステム・CLI ツールへのアクセスが可能。
 悪意ある拡張機能や汚染されたアップデートが配布されると、開発環境の認証情報が流出する。
-拡張機能は npm パッケージとは別のサプライチェーンリスクとして、導入・更新を審査する。
+拡張機能は npm パッケージとは別のサプライチェーンリスクとして、導入・更新を審査する。組織では許可リストと自動更新の制御を端末側で強制し、個人の判断に任せない。
 
 **根拠**:
 - 2026-05-22 に確認された事例: Nx Console v18.95.0（VS Code 拡張機能）に悪意ある
@@ -861,6 +861,7 @@ VS Code 拡張機能はインストール時から Node.js プロセスとして
 - 拡張機能の `activate()` は `activationEvents` に従って呼ばれる。悪意ある拡張機能は起動直後に発火するイベント（`onStartupFinished` 等）を宣言できるので、VS Code を起動するたびにクレデンシャルを収集できる
 - インストールのみで即座に env 変数・ワークスペースのファイルへアクセスできる
 - 「有名ツールだから安全」という前提が攻撃の起点になる
+- GitHub の公式インシデント報告（2026-12 更新）では、従業員の端末で Nx Console が悪意ある v18.95.0 に**自動更新**され、GitHub CLI の OAuth トークンが盗まれた。攻撃者はそのトークンで内部リポジトリに GitHub Actions のワークフローを push してシークレットを出力させ、実行履歴を削除した。複製されたリポジトリは追加調査で約 4,300 件に増えた（5 月の報告は約 3,800 件）。再発防止策として、従業員端末の VS Code 拡張機能に許可リストと自動更新の制御を強制し、サードパーティ Actions をフル SHA に固定している
 
 **コード例（悪意ある拡張機能の仕組み）**:
 ```typescript
@@ -877,6 +878,8 @@ export function activate(context: vscode.ExtensionContext): void {
 **審査・防御チェックリスト**:
 - [ ] インストール前に **Publisher の信頼性を確認**（公式 Publisher か・評価数・更新頻度）
 - [ ] **自動更新を無効化**または更新前にリリースノートを確認（Marketplace での手動レビュー）
+- [ ] 組織では拡張機能の**許可リスト**と自動更新の制御を端末管理で強制する（GitHub が再発防止策として導入）
+- [ ] 侵害が疑われたら、その端末で使えた認証情報（GitHub CLI トークン等）をすべて失効・ローテーションする。攻撃者は Actions の実行履歴を削除し得るため、GitHub の事例ではワークフローに渡ったシークレットを監査ログの記録から特定した
 - [ ] **VS Code Profiles / Workspace Trust** で作業コンテキスト別に拡張機能を分離
 - [ ] **Restricted Mode** を使用して外部ソースのコードに対してはデフォルトで制限
 - [ ] `.vsix` を Marketplace 経由でなく手動インストールする場合は **事前にパッケージ内容を解凍・確認**
@@ -899,13 +902,19 @@ ls ~/Library/LaunchAgents/com.user.kitty-monitor.plist 2>/dev/null && echo "INFE
 > "攻撃者はこのリリースに悪意のあるコードを仕込み、Marketplace 上に公開しました」「『有名なツールだから大丈夫』という常識が、一瞬で覆された瞬間です"
 > ([たった11分で3,800リポジトリが流出——GitHubを陥落させたVS Code拡張機能サプライチェーン攻撃](https://zenn.dev/esta_dev/articles/fa0269c791ced3), セクション "侵入経路：「毒入りVS Code拡張機能」が仕掛けた罠") ※2026-05-22に実際にfetch成功
 
+> "developer tools and editor extensions run with the same access as the developer, so treat them as supply-chain dependencies with the same scrutiny as code dependencies."
+> ([Update on the May 2026 GitHub security incident](https://github.blog/security/update-on-the-may-2026-github-security-incident/), セクション "Learnings to share") ※2026-12-11に実際にfetch成功
+
+> "We are enforcing an allowlist and auto-update controls for VS Code extensions on employee devices."
+> ([Update on the May 2026 GitHub security incident](https://github.blog/security/update-on-the-may-2026-github-security-incident/), セクション "What we're changing") ※2026-12-11に実際にfetch成功
+
 **アンチパターン**:
 - 「有名ツールの拡張機能だから自動更新で問題ない」→ maintainer アカウント乗っ取りでいつでも汚染可能
 - npm `--ignore-scripts` を設定しながら VS Code 拡張機能は無審査 → 攻撃経路が残る
 
 **バージョン**: VS Code 全バージョン
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-11
 
 ---
 
