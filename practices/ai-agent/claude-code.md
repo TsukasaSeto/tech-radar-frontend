@@ -4853,6 +4853,7 @@ Claude Code の hook は既定では「壊れても操作が通る」fail-open �
 - `onFailure` は `command` / `http` / `mcp_tool` hook で有効（`mcp_tool` hook は v2.1.328+）。`Stop` / `SubagentStop` / `TaskCompleted` / `TeammateIdle` と `async` / `asyncRewake` hook には効かない
 - hook 定義の `if`（例: `Bash(git push *)`）による起動の絞り込みは best-effort で、Bash 入力をサブコマンドに分割できないときはパターンに関係なく hook が起動する（公式 docs）。スクリプト側は「`if` に一致したときだけ呼ばれる」前提を置かず、入力のコマンドを自分で判定する。必ず止める allow / deny は hook ではなく permissions で定義する（公式 docs）
 - **`--bare` では守りの hook がそもそも動かない**: 公式 headless docs によると、`claude --bare -p` は `~/.claude/settings.json` の hook を実行せず、`--settings` で渡した hook、フラグで読み込んだプラグインの `hooks/hooks.json`、Agent SDK の hook コールバックも動かない（"Don't use bare mode for a run that needs these hooks."）。`--bare` は将来 `-p` の既定になると予告されているため、hook に依存する無人実行は `--bare` を付けない前提を明記し、既定変更後も hook が発火しているかを確認する
+- **MCP ツール呼び出しの実行時ポリシー検査も同じ PreToolUse で fail closed にする**: OWASP MCP Security Cheat Sheet は、ホストが MCP ツール呼び出しと引数をサーバーに届く前に受け取る pre-execution hook を持つなら、実行時のポリシー検査をモデルの外のそこで行い、検査の失敗・タイムアウト時は呼び出しを止めるよう設定することを求めている。ただしこの hook はそのホスト経由の呼び出ししか覆わず、MCP サーバー側の認可の代わりにはならない（matcher は `mcp__<server>__<tool>` 形式）
 - **Agent SDK の hook コールバックのタイムアウトはイベントごとに倒れ方が違う**: 公式 Agent SDK hooks docs によると、タイムアウトしたコールバックはキャンセルされ出力は捨てられる。`PreToolUse` はツール呼び出しを止める（fail-closed）が、`PostToolUse` は結果を残して続行、`Stop` / `SubagentStop` は「判定なし」として停止を許し、`Notification` / `PreCompact` / `PostModelSwitch` はログだけ残して続行する。`PreCompact` のタイムアウトでコンパクションを止めたいときは `onFailure: "block"` を指定する
 
 **コード例**:
@@ -4933,10 +4934,13 @@ console.log('{"hookSpecificOutput": {"permissionDecision": "deny"');
 - [11/29 の公式ドキュメント更新：フックの失敗時挙動とスキル同期の条件](https://qiita.com/akihidem/items/e261ad7982ccb86623dd) (Qiita akihidem、Agent SDK hooks のタイムアウト挙動と bare モードでフックが動かない旨の追記を紹介) ※2026-11-29 fetch
   > "タイムアウトしやすい重い処理をフックに載せている場合、安全側（止める）と可用性側（続ける）のどちらに倒れるかを、イベントごとに確認しておく必要があります。"
   > (セクション "フックのコールバックがタイムアウトしたとき、そしてフックが走らないモード")
+- [MCP Security: run execution-time policy checks at the host's pre-execution hook, fail closed (#3186)](https://github.com/OWASP/CheatSheetSeries/commit/df90e8a5352ea105bc5004eb78ab1b2efb1449e5) (OWASP Cheat Sheet Series、MCP ツール呼び出しの実行時検査を pre-execution hook で fail closed にし、サーバー側認可は別に残す) ※2026-12-11に実際にfetch成功
+  > "configure the hook to block the call when the check fails or times out. The hook covers only calls made through that host and does not replace authorization on the MCP server."
+  > (`cheatsheets/MCP_Security_Cheat_Sheet.md`、セクション "4. Human-in-the-Loop for Sensitive Actions")
 
 **バージョン**: Claude Code v2.1.295+（検証は 2.1.303・2.1.316 / Windows 11 / Git Bash）
 **確信度**: 中（パターン1c採用。検証環境は Windows のみ。2 つの独立した検証で exit 1 の素通りを確認。`if`・bare モード・Agent SDK のタイムアウト挙動は公式 docs）
-**最終更新**: 2026-11-29
+**最終更新**: 2026-12-11
 
 ---
 
@@ -6144,6 +6148,8 @@ Claude Code が起動する子プロセスには、既定では Claude Code の�
 - 同記事は、`credentials.envVars` の `name` に `TRIAL_*_TOKEN` のようなパターンを書くと起動時に検証エラーになり、その設定ファイル全体が読み込まれなかったと報告している（名前を 1 つずつ列挙する必要がある。ファイル全体の無効化は Rule #55 を参照）
 - ENV_SCRUB を有効にすると `permissions.defaultMode: "auto"` でも新しいセッションが手動の確認モードで始まる挙動が GitHub issue で報告されており、同記事はこれを理由に ENV_SCRUB を外した。auto mode と併用したいときは、外す前に失う保護を経路ごとに洗い出す
 
+- ENV_SCRUB の判定は変数名か値の形による（公式）。公式は「唯一の対策ではなく、狭い permission rules と併用する 1 層として使う」としている。v2.1.341 での検証記事は、`MY_CONF` のような普通の名前の変数に入れた `sk-ant-api03-` / `sk-proj-` / `ghp_` / `AKIA` / `xoxb-` 形の値は ENV_SCRUB=1 でも Bash・フック・stdio MCP に残り、消えたのは JWT 形・パスワード入り URL・Slack Webhook URL 形の値だけだったと報告している。`.bashrc` などで独自の名前に入れたキーは、ENV_SCRUB を入れても子プロセスに見える前提で、`sandbox.credentials.envVars` の deny（Bash だけに効く）や、そもそもシェルに export しない運用で塞ぐ
+
 **コード例**:
 ```jsonc
 // Good: ENV_SCRUB を使わない場合は、sandbox 内 Bash から消す変数を 1 つずつ列挙し、
@@ -6193,10 +6199,15 @@ claude -p "..."
   > "Beyond the locations hidden by default, only the files and variables you list are restricted." ※2026-12-10 再 fetch
 - [Environment variables](https://code.claude.com/docs/en/env-vars) (Claude Code 公式、`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` の対象プロセスと GitHub トークン・プロキシ設定を残す挙動) ※2026-12-09 fetch
 - [WSLのClaude CodeでENV_SCRUBを有効にすると「手動」で始まるのでsandbox.credentialsへ置き換えた](https://zenn.dev/yakborg/articles/claude-code-env-scrub-auto-mode) (Zenn yakborg、WSL2 / v2.1.340 での ENV_SCRUB 有無の比較: 子プロセスに見える名前・MCP への伝播・パターン不可・`excludedCommands` の穴) ※2026-12-09 fetch
+- [Claude Code の SUBPROCESS_ENV_SCRUB で ANTHROPIC_API_KEY は Bash から消えたが、GITHUB_TOKEN・プロキシのパスワード・普通の名前の変数に入れた sk-ant- 形のキーは残った（Claude Code 2.1.341で確認）](https://qiita.com/supportapp3/items/63b73856976a9cb92cef) (Qiita、ダミー値で ENV_SCRUB が値の形で消す範囲を Bash・フック・stdio MCP の 3 か所で比較) ※2026-12-11 fetch
+  > "キーの前置き（sk-ant-・ghp_ など）だけでは消えませんでした"
+  > (セクション "値の形だけで消えるか（Bash ツールで確認）")
+- [Environment variables — What the subprocess environment scrub removes](https://code.claude.com/docs/en/env-vars) (Claude Code 公式、判定は名前か値の形で、1 層として使う) ※2026-12-11に実際にfetch成功
+  > "The scrub recognizes a credential by its variable name or by the shape of its value, so use it as one layer alongside narrow permission rules rather than as the only control."
 
-**バージョン**: Claude Code（`sandbox.credentials` の project / local 除外時の挙動は v2.1.246+、記事の検証は v2.1.340）
+**バージョン**: Claude Code（`sandbox.credentials` の project / local 除外時の挙動は v2.1.246+、記事の検証は v2.1.340 / v2.1.341）
 **確信度**: 高
-**最終更新**: 2026-12-10
+**最終更新**: 2026-12-11
 
 ---
 

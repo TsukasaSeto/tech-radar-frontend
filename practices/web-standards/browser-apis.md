@@ -203,7 +203,7 @@ localStorage.setItem('authToken', token);  // XSS で盗まれる可能性があ
 ### 4. View Transitions API でページ・状態遷移にアニメーションを付ける
 
 SPA でのルーティング遷移やUI状態の切り替えには `document.startViewTransition()` を使い、
-宣言的なCSSアニメーションで滑らかな遷移を実装する。
+宣言的なCSSアニメーションで滑らかな遷移を実装する。React 19.3+ で React が描画する UI は、`startViewTransition()` を自分で呼ばず `<ViewTransition>` と `startTransition` で動かす。
 MPA のページ間遷移（Cross-Document）は `@view-transition { navigation: auto; }` を遷移元と遷移先の**両方**の CSS に書き、`prefers-reduced-motion` で囲む。Firefox 162 で対応したため、以前から opt-in していたサイトは Firefox でもコード変更なしでアニメーションするようになる。
 
 **根拠**:
@@ -212,10 +212,12 @@ MPA のページ間遷移（Cross-Document）は `@view-transition { navigation:
 - Same-Document は Chrome 111+、Safari 18+、Firefox 144+ でサポート済み（Baseline Newly available: 2025-10）。Cross-Document は Chrome 126+、Safari 18.2+、Firefox 162+（2026-12-08 リリースで `@view-transition`・`types` 記述子・`pageswap` / `pagereveal` に対応。MDN の Firefox 162 リリースノート）
 - Cross-Document の遷移は、遷移元と遷移先の両方が `@view-transition` で opt-in したときだけ動く（MDN）。同一オリジンで、クロスオリジンのリダイレクトを含まない traverse / push / replace のナビゲーションが対象で、push / replace はページ内のユーザー操作で始まった場合に限る。Firefox 対応で既存の opt-in が新たに動き出すため、テンプレートごとの opt-in の有無、無条件の opt-in に `prefers-reduced-motion` の分岐が無いこと、遷移中に同じ `view-transition-name` が重複していないこと（重複すると遷移がスキップされる）を見直すよう 1 記事が勧めている
 - React の状態更新で DOM を変える場合は、コールバックの中で `flushSync` を使う。`startViewTransition` は新しい状態のスナップショットをコールバック完了直後に取るが、`setState` だけでは React がその時点までに DOM を更新する保証がない
+- React 19.3+ で React が管理する DOM を動かすなら、`document.startViewTransition()` を自分で呼ばず `<ViewTransition>` + `startTransition` に寄せる。公式リファレンスは、React が内部で `startViewTransition` を呼ぶので自分では呼ばないこと、ページ上で別の View Transition が走っていると React がそれを中断することを明記し、既存の独自トリガーは組み込みの方法へ移行するよう勧めている。また Transition として扱われない更新（`startTransition` / `<Suspense>` の表示 / `useDeferredValue` 以外）ではアニメーションしない（React 公式ブログ）。下の `flushSync` の例は React 19.2 以前か、React の外で DOM を変える場合に限る
 
 **コード例**:
 ```tsx
-// Good: document.startViewTransition() を直接使う状態遷移の例
+// Good（React 19.2 以前 / React 管理外の DOM 向け）: document.startViewTransition() を直接使う状態遷移の例
+// React 19.3+ では下の「React での利用」の <ViewTransition> を使い、この形と混在させない
 // （Next.js の experimental.viewTransition は React の <ViewTransition> を App Router の遷移と連携させる設定で、
 //   ネイティブ API を直接呼ぶだけなら不要）
 'use client';
@@ -286,7 +288,7 @@ function TabPanel({ tabs }: { tabs: Tab[] }) {
 ```
 
 **React での利用（React 19.3+ で stable）**:
-React は `<ViewTransition>` コンポーネントで `document.startViewTransition()` をラップし、`Suspense` の `fallback`（スケルトン画面）から実コンテンツへの切り替わりにもアニメーションを付けられる。React 19.3.0（2026-09-09リリース）で `<ViewTransition />` と `addTransitionType` が正式機能として安定版に入り、canary 限定ではなくなった。ただしアニメーション自体が数百ミリ秒の遅延を追加するため、体感待ち時間を減らすはずのスケルトン画面の目的と部分的に矛盾しうる点は変わらず注意が必要。
+React は `<ViewTransition>` コンポーネントで `document.startViewTransition()` をラップし、`Suspense` の `fallback`（スケルトン画面）から実コンテンツへの切り替わりにもアニメーションを付けられる。React 19.3.0（2026-09-09リリース）で `<ViewTransition />` と `addTransitionType` が正式機能として安定版に入り、canary 限定ではなくなった。`<ViewTransition>` を使う画面では `document.startViewTransition()` の直接呼び出しと混在させない（React が実行中の遷移を中断するため）。アニメーションは `startTransition` 内の更新で発火し、通常の `setState` では動かない。ただしアニメーション自体が数百ミリ秒の遅延を追加するため、体感待ち時間を減らすはずのスケルトン画面の目的と部分的に矛盾しうる点は変わらず注意が必要。
 
 ```tsx
 // React 19.3+ (stable): Suspense + ViewTransition でスケルトン→実コンテンツを滑らかに切り替え
@@ -314,6 +316,13 @@ React は `<ViewTransition>` コンポーネントで `document.startViewTransit
   > "A cross-document transition only runs when the old page and the new page both opt in." (セクション "What to check this week")
 - [スケルトンスクリーンからコンテンツへの切り替わりをアニメーションする（ViewTransition & Suspense）](https://zenn.dev/dentyu/articles/animate-skeleton-with-view-transition) (Zenn、React `<ViewTransition>` + `Suspense` の実装例、canary版の制約とレイテンシのトレードオフ) ※2026-08-06に実際にfetch成功
 - [CHANGELOG.md (React 19.3.0)](https://github.com/facebook/react/blob/main/CHANGELOG.md) (React 公式リポジトリ、`<ViewTransition />` が "New React Features" として stable リリースに掲載されていることを確認、canary限定の記述を修正する根拠) ※2026-09-25に実際にfetch成功
+- [<ViewTransition> – React](https://react.dev/reference/react/ViewTransition) (React 公式リファレンス、React が `startViewTransition` を内部で呼ぶので自分では呼ばない・別の View Transition を中断する) ※2026-12-11に実際にfetch成功
+  > "React automatically calls startViewTransition itself behind the scenes so you should never do that yourself."
+  > (セクション "How does <ViewTransition> work?")
+- [React 19.3](https://react.dev/blog/2026/09/09/react-19-3) (React 公式ブログ、Transition として扱われない更新はアニメーションしない) ※2026-12-11に実際にfetch成功
+  > "Note that updates not marked as Transitions don’t trigger animations"
+  > (セクション "View Transitions")
+- [React 19.3 の <ViewTransition> を調べてみる](https://qiita.com/miuram/items/438c82b4fa4205957c1e) (Qiita、`enter` / `exit` / `update` / `share` の使い分けと `name` の重複エラー、React 19.3.1 での実装例) ※2026-12-11 fetch
 
 > "Reactの`<ViewTransition>`は、ReactによるUIの更新とブラウザのView Transition APIを連携させるコンポーネントです。"
 > ([スケルトンスクリーンからコンテンツへの切り替わりをアニメーションする（ViewTransition & Suspense）](https://zenn.dev/dentyu/articles/animate-skeleton-with-view-transition), セクション "ViewTransition") ※2026-08-06に実際にfetch成功
@@ -323,7 +332,7 @@ React は `<ViewTransition>` コンポーネントで `document.startViewTransit
 
 **バージョン**: Same-Document は Chrome 111+, Safari 18+, Firefox 144+ / Cross-Document は Chrome 126+, Safari 18.2+, Firefox 162+；React `<ViewTransition>` は React 19.3+ で stable（2026-09-09リリース、canary限定ではない）
 **確信度**: 高
-**最終更新**: 2026-12-08
+**最終更新**: 2026-12-11
 
 ---
 

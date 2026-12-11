@@ -1390,3 +1390,59 @@ comment.addEventListener('input', () => {
 **最終更新**: 2026-12-05
 
 ---
+
+### 23. 画面の高さに合わせる要素は `100vh` ではなく `svh` / `lvh` / `dvh` を用途で選び、ファーストビューは `min-height: 100svh` で書く
+
+モバイルブラウザの `vh` はアドレスバーが引っ込んだ「最大の」ビューポート（`lvh`）と同じなので、ページを開いた直後は `100vh` の要素の下端がツールバーに隠れる。ページと一緒にスクロールするファーストビューは、値が固定で揺れない `svh`（ツールバー表示時の最小ビューポート）で `min-height` を指定する。常に画面にぴったり合わせる必要がある全画面メニュー・モーダルだけ `dvh` を使い、スクロールする要素には `dvh` を使わない。
+
+**根拠**:
+- MDN は、現状すべての既定のビューポート単位（`vh`・`vw` など）が large viewport の単位（`lvh`・`lvw` など）と同じだとしている。ツールバーが表示されている間は、`100vh` の要素の一部が隠れる
+- `sv*` / `lv*` はビューポート自体がリサイズされない限り固定で安定する一方、`dv*` はスクロール中にツールバーが出入りするたびに値が変わり、コンテンツのリサイズによる UI の劣化と性能低下を招きうる（MDN）
+- 中身が 1 画面より高くなる（小さい端末・横向き）ことはよくあるため、`height` で固定すると中身がはみ出す・切れる。`min-height` なら最低 1 画面ぶんを確保しつつ下へ伸びる（Qiita 記事）
+- 幅にも `svw` / `lvw` / `dvw`、`vmin` / `vmax` にも `svmin` / `dvmax` などの対応単位がある（MDN）
+
+**コード例**:
+```css
+/* Good: ページと一緒にスクロールするファーストビュー — 開いた直後に下端が隠れず、スクロールで揺れない */
+.firstview {
+  min-height: 100vh;   /* 小さなビューポート単位に未対応の古いブラウザ向けフォールバック */
+  min-height: 100svh;
+}
+
+/* Good: 画面に固定する全画面メニュー — ツールバーの出入りに追従させる */
+.drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  height: 100dvh;
+}
+
+/* Bad: 開いた直後はツールバーぶん下端が隠れる（vh は lvh と同じ） */
+.firstview {
+  height: 100vh;
+}
+
+/* Bad: スクロールのたびに高さが変わり、下のコンテンツが押し上げ・押し下げされる */
+.firstview {
+  min-height: 100dvh;
+}
+```
+
+**アンチパターン**:
+- ページ内でスクロールしていくセクションに `dvh` を使い、スクロール中のレイアウト揺れを生む
+- `height: 100svh` で固定し、横向きや小さい端末で中身を切ってしまう
+
+**出典引用**:
+> "Currently, all default viewport units (vh, vw, etc.) are equivalent to their large viewport counterparts (lvh, lvw, etc.)."
+> ([<length> - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/length), セクション "Relative length units based on viewport") ※2026-12-11に実際にfetch成功
+
+> "using viewport-percentage units based on the dynamic viewport size can cause the content to resize while a user is scrolling a page."
+> ([<length> - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/length), セクション "Relative length units based on viewport") ※2026-12-11に実際にfetch成功
+
+> "ファーストビューのようにページの中でスクロールしていく要素には、svh がいちばん無難です。"
+> ([スマホで 100vh がはみ出す問題と、svh・lvh・dvh の違い](https://qiita.com/hey_miii/items/4ea71ab1604a59383eb4), セクション "どれを使えばいい？") ※2026-12-11に実際にfetch成功
+
+**バージョン**: CSS Values and Units Level 4（`svh` / `lvh` / `dvh`）
+**確信度**: 高（単位の定義と挙動は MDN）
+**最終更新**: 2026-12-11
+
+---
