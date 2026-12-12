@@ -501,6 +501,7 @@ containsLocaleAware('café', 'cafe', 'fr-FR');  // → true
 - `[...str].length`（コードポイント単位）はサロゲートペアしか解決しない。結合文字や ZWJ で連結した絵文字は複数のコードポイントなので、`[..."👨‍👩‍👧‍👦"].length` は 7 のまま（記事の検証結果）
 - `Intl.Segmenter` は grapheme / word / sentence の粒度で locale-sensitive に分割できる（MDN）。`segment()` の各要素は `{ segment, index, input }` で、文字数以外に「N 文字目で安全に切る」用途にも使える（記事）
 - TypeScript では `tsconfig.json` の `lib` が `es2021` 以前だと `Intl.Segmenter` の型定義が含まれず型エラーになる、と記事が報告している。`es2022` 以降の `lib`（または `ES2022.Intl`）を指定する
+- HTML の `maxlength` / `minlength` も UTF-16 コード単位で判定される（MDN）。Zenn の記事は Chrome 158 で `<textarea maxlength="4">` に 👍 を 3 つ入力すると 2 つしか入らなかったと報告しており、「N 文字まで」と表示する入力欄は `maxlength` だけに頼らず `Intl.Segmenter` で数えてメッセージを出す。dev.to の記事も、かな・漢字だけなら `.length` で一致してしまうためバグが見つかりにくく、絵文字を貼られて初めて制限がずれると報告している
 - 注意: 書記素の分割結果は実行環境の Unicode / ICU のバージョンに依存しうるため、サーバー側の文字数上限検証と完全一致させたい場合は、同じ環境（Node.js 等）で同じ方法で数える
 
 **コード例**:
@@ -525,6 +526,7 @@ countGraphemes('🇯🇵');              // 1
 
 **アンチパターン**:
 - 文字数カウンターや `maxLength` 相当のバリデーションを `.length` だけで実装する
+- 表示上「N 文字まで」の入力欄を `maxlength="N"` だけで制限する（絵文字はコード単位で数えられ、N 文字より前で入力が止まる）
 - 「スプレッド構文で絵文字は数えられる」と判断して合成文字・ZWJ 絵文字を検証しない
 
 **出典引用**:
@@ -537,10 +539,18 @@ countGraphemes('🇯🇵');              // 1
 **出典**:
 - [Intl.Segmenter - JavaScript | MDN](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/Segmenter) (MDN、API の定義と Baseline: Widely available) ※2026-10-29に実際にfetch成功
 - [Intl.Segmenterで見た目通りの文字数を正確にカウントする](https://zenn.dev/ushi_osushi/articles/intl-segmenter-grapheme-count) (Zenn、`.length` / スプレッドとの比較検証、TypeScript の `lib` 注意点) ※2026-10-29に実際にfetch成功
+- [HTML attribute: maxlength - HTML | MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/maxlength) (MDN、`maxlength` が UTF-16 コード単位で判定されること) ※2026-12-12 fetch
+  > "The length is measured in UTF-16 code units, which is often but not always equal to the number of characters."
+- [JavaScriptで日本語の文字数を正しく数える：lengthではなくIntl.Segmenter](https://zenn.dev/kiyoponkun/articles/fc1a622fb5c960) (Zenn、`maxlength` の実測と半角カナ・空白除外の扱い) ※2026-12-12 fetch
+  > "maxlength は「最大コード単位長（maximum code-unit length）」、つまり UTF-16 のコード単位で判定されます。"
+  > (セクション "maxlength も UTF-16 で数える")
+- ["How many characters is this?" is a surprisingly hard question in Japanese](https://dev.to/myself_anon11_d15c1f310/how-many-characters-is-this-is-a-surprisingly-hard-question-in-japanese-490o) (dev.to Jacob、コードポイント単位では ZWJ 絵文字・国旗が解決しない点の追加検証) ※2026-12-12 fetch
+  > "Spreading the string into an array ([...str]) gives you code points, which fixes the apple but not the family or the flag."
+  > (セクション "1. .length counts UTF-16 code units, not characters")
 
 **バージョン**: Baseline Widely available（全モダンブラウザ）、TypeScript は `lib: es2022` 以降
 **確信度**: 高（API と対応状況は MDN。`.length` の挙動の数値・`lib` の注意は個人記事の検証）
-**最終更新**: 2026-10-29
+**最終更新**: 2026-12-12
 
 ---
 

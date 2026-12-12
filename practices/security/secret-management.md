@@ -847,6 +847,7 @@ Actions のログ redaction は、登録済み secret の値と完全一致す�
 - 同 docs は、redaction は主に secret 値の完全一致に頼るため、JSON / XML / YAML の塊を 1 つの secret にしないこと、未伏字の secret がログに出たらログを削除し secret をローテーションすることも定めている
 - 公式 docs（Workflow commands）は、`add-mask` で登録した値は secret として扱われ runner 上で伏せられること、ログに出したり他の workflow command で使ったりする前に登録することを求めている
 - GitHub の secret scanning が Actions のワークフローログの走査に対応した（public preview、GitHub Enterprise Cloud の Secret Protection / Advanced Security 向け、既定で無効）と dev.to の記事が報告している。有効化後に完了した run だけが対象で、汎用パターン・カスタムパターン・既にマスク済みの値は対象外とされるため、社内 API キーの漏えいは検知されない。事後検知であり、マスクの代わりにならない
+- このログ走査は 2026-12-08 に GA になったと Qiita・dev.to の 2 記事が報告しており、公式 docs には Enterprise オーナーが Policies → Advanced Security の "Secret scanning for Actions workflow logs" で有効化する手順（既定で無効、有効化すると secret scanning が有効な全リポジトリの新しい run が対象）が載っている。アラートはログの値を消さないので、アラートが出たらまず発行元で認証情報を失効・ローテーションし、`location:actions-logs` で絞り込んだアラートの参照先と同じ workflow の他の run を確認する、と両記事が勧めている
 
 **コード例**:
 ```yaml
@@ -881,9 +882,18 @@ Actions のログ redaction は、登録済み secret の値と完全一致す�
 - [Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use) (GitHub 公式 docs、派生値・変換値の登録、構造化データを secret にしない、漏えい時のログ削除とローテーション) ※2026-11-10に実際にfetch成功
 - [Workflow commands for GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) (GitHub 公式 docs、`add-mask` の挙動と登録タイミング) ※2026-11-10に実際にfetch成功
 - [GitHub secret scanning now reads your Actions logs, once the run is over](https://dev.to/leobaniak/github-secret-scanning-now-reads-your-actions-logs-once-the-run-is-over-11cp) (dev.to Leo、ログ走査 preview の対象範囲と除外条件、マスク→書き出しの順序) ※2026-11-10に実際にfetch成功
+- [Enforcing policies for code security and analysis for your enterprise](https://docs.github.com/en/enterprise-cloud@latest/admin/enforcing-policies/enforcing-policies-for-your-enterprise/enforcing-policies-for-code-security-and-analysis-for-your-enterprise) (GitHub 公式 docs、ログ走査ポリシーの有効化手順と既定値) ※2026-12-12 fetch
+  > "As an enterprise owner, you can choose whether GitHub scans GitHub Actions workflow logs for secrets. This policy is disabled by default."
+  > (セクション "Enforcing a policy for secret scanning in GitHub Actions workflow logs")
+- [Actions ログの Secret scanning が GA！マスキングとの違いと、アラートが出たときの初動](https://qiita.com/shahin0809/items/8a37b7d038e5a888cca7) (Qiita、GA の報告とマスキングとの違い、ローテーション優先の初動) ※2026-12-12 fetch
+  > "2026年12月8日、GitHub Actions のワークフローログを対象にした Secret scanning のアラートが GA になりました。"
+  > (セクション "Actions ログの Secret scanning が GA！マスキングとの違いと、アラートが出たときの初動" 冒頭)
+- [GitHub Actions Log Secrets: From Alert to Verified Recovery](https://dev.to/snigdh/github-actions-log-secrets-from-alert-to-verified-recovery-2cjh) (dev.to Snigdh Sharma、`location:actions-logs` での絞り込みと、失効・確認・記録の対応手順) ※2026-12-12 fetch
+  > "Use location:actions-logs to filter the repository's secret-scanning alerts."
+  > (セクション "Separate masking, detection, and containment")
 
-**バージョン**: GitHub Actions（全バージョン）。ログの secret scanning は GitHub Enterprise Cloud の public preview（2026-11 時点）
+**バージョン**: GitHub Actions（全バージョン）。ログの secret scanning は GitHub Enterprise Cloud（Secret Protection / Advanced Security）で 2026-12-08 に GA と報告されている
 **確信度**: 高
-**最終更新**: 2026-11-10
+**最終更新**: 2026-12-12
 
 ---
