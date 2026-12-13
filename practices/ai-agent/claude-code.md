@@ -1188,6 +1188,7 @@ exit 1
 - **「ファイルが存在しない」という AI の誤検知**: worktree が別ブランチをチェックアウトしている状態でサブエージェントに作業させると、目的のファイルがそのブランチに存在しない場合エージェントは（自分の視界内では正しく）「存在しない」と報告する。ここで確認を挟まず新規に重複実装してしまうケースが多い。「AIは自分に見えている作業ディレクトリの中しか探索しない」ため、ファイル欠落を報告された場合は先に `git cat-file -e <branch>:<path>` 等で対象ブランチ側の実在を確認させ、無ければブランチ指定の誤りを疑わせる運用にする
 - **放置 worktree の蓄積**: 完了した worktree は明示的に `git worktree remove` するまで残り続け、ディスクを消費し続けるだけでなく元ブランチの削除もブロックする。タスク完了時の後片付けフローに `git worktree remove` を組み込む
 - **`claude -w … -p` の worktree はロックが残る**: 公式 worktrees docs によると、`-p` の非対話実行には終了時の確認が無いため Claude は worktree を片付けず、作成時に取った `git worktree lock` も後のセッションの stale-lock sweep まで残る。ロック中は `git worktree remove` も `prune` も断られる。無人で `-w -p` を回すなら `-w <名前>` で名前を固定し、実行後に `git worktree unlock` → `git worktree remove` → `git branch -d worktree-<名前>` を続けて流す（2.1.330 / Windows 11 で終了コード 0 のままロックが残り、プロセス終了済み pid のロックだけ外すスクリプトで片付けたと報告されている）
+- **サブエージェントの worktree は「起動時の cwd のリポジトリ」の「既定ブランチ」から切られる**: 公式 worktrees docs によると、サブエージェントの worktree は `--worktree` と同じ起点ブランチを使い、`worktree.baseRef` を `"head"` にしない限りリポジトリの既定ブランチから切られる（作業中ブランチや未 push の commit は入らない。`worktree.baseRef` にブランチ名は指定できない）。また、セッション内の Bash の `cd` で cwd が別リポジトリに移ったまま `isolation: "worktree"` のサブエージェントを起動すると、worktree がそちらのリポジトリに作られたと報告されている。複数リポジトリを行き来するセッションでは起動直前に `cd` と `git rev-parse --show-toplevel` で対象リポジトリを確かめ、公式の推奨どおり `.claude/worktrees/` を `.gitignore` に入れて誤 commit を防ぐ
 
 **コード例**:
 ```bash
@@ -1306,10 +1307,16 @@ exit 0
 - [claude -w -p で回すと、終わったあとも worktree のロックが残り続ける](https://zenn.dev/kamijo_aoto/articles/claude-code-worktree-lock) (Zenn kamijo_aoto、2.1.330 / Windows 11 で `-w -p` 実行後にロックが残る再現と、終了済み pid のロックだけ外す片付けスクリプト) ※2026-11-29 fetch
   > "ところが claude -w … -p で回すと、終わったあとも worktree にロックが残ります。"
   > (セクション 冒頭)
+- [Claude Code の worktree サブエージェントが別のリポジトリに作られた — 起動時の cwd の落とし穴とモデルの使い分け](https://zenn.dev/denden_ai/articles/claude-code-worktree-subagent-cwd) (Zenn denden_ai、セッション内の `cd` で cwd が別リポジトリに移ったまま起動すると worktree がそちらに作られる) ※2026-12-13に実際にfetch成功
+  > "worktree のサブエージェントは、どのリポジトリで動くかを、起動した瞬間の cwd で決めます。"
+  > (セクション "おわりに")
+- [Run parallel sessions with Git worktrees](https://code.claude.com/docs/en/worktrees) (Claude Code 公式 docs、サブエージェントの worktree の起点ブランチと `worktree.baseRef`・`.claude/worktrees/` の `.gitignore`) ※2026-12-13に実際にfetch成功
+  > "Subagent worktrees use the same base branch as `--worktree`, so they branch from your repository's default branch unless `worktree.baseRef` is set to `"head"`."
+  > (セクション "Isolate subagents with worktrees")
 
 **バージョン**: Claude Code + Git（全バージョン共通。`-w -p` のロック残りは 2.1.330 で報告）
 **確信度**: 中
-**最終更新**: 2026-11-29
+**最終更新**: 2026-12-13
 
 ---
 
@@ -1475,6 +1482,7 @@ hooks はイベント種別ごとに「何を目的にするか」を層で分�
 | DB クエリ・Issue 参照などコンテキスト依存の操作 | MCP サーバー |
 | 強制 lint・センシティブファイル保護など必須の制約 | `PreToolUse` / `PostToolUse` フック |
 | CLAUDE.md に書いた禁止操作を実際に強制する | `PreToolUse` フック |
+- 通知・ステータス表示の更新・ログ送信のように結果で処理を止めないフックは `"async": true` にする。公式 docs のとおり既定のフックは完了まで Claude の実行をブロックするため、ツール呼び出しのたびに動くフックは 1 回 0.3 秒でも積み上がる（7.8 日分のログで、待ち時間の 9 割がステータス表示を更新するだけのフック 2 件で、合わせて 25 分だったと報告されている）。判定で止める Layer 0 のフックは同期のまま残す
 
 **コード例**:
 ```python
@@ -1662,10 +1670,14 @@ sys.exit(0)  # 問題がなければ何も返さず終了を許す
 - [11/24 の公式ドキュメント更新：フックの終了コード2とスキルの即時反映](https://qiita.com/akihidem/items/1184215a4e71537d6e57) (Qiita akihidem、2026-11-24 の hooks ページ追記の紹介) ※2026-11-24に実際にfetch成功
   > "PreToolUse 向けに書いたスクリプトを PermissionRequest にそのまま流用している場合、終了コード 2 を返しても拒否にはなりません。"
   > (セクション "PermissionRequest では終了コード 2 が判定として読まれない")
+- [Claude Codeが重いとき、どのフックが待たせているかを既にあるログから調べる](https://zenn.dev/ait/articles/claude-hook-audit-oss) (Zenn ait、ステータス表示更新だけのフックの待ち時間の積み上がりと `async: true` 化) ※2026-12-13に実際にfetch成功
+  > "知らせるだけのフックをasyncにする、が基本の処置です。"
+  > (セクション "手元で分かったこと")
+- [Hooks reference — Run hooks in the background](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background) (Claude Code 公式 docs、`async` は `type: "command"` のみ・バックグラウンドフックは判定を返せない) ※2026-12-13に実際にfetch成功
 
 **バージョン**: Claude Code（全バージョン共通。`onFailure` は v2.1.295+）
 **確信度**: 高
-**最終更新**: 2026-11-24
+**最終更新**: 2026-12-13
 
 ---
 
@@ -4847,6 +4859,7 @@ Claude Code の hook は既定では「壊れても操作が通る」fail-open �
 - stdout は `{` で始まり `}` で終わる単一 JSON のときだけ JSON として解釈される。`{"hookSpecificOutput": 1`（閉じ括弧なし）や平文は失敗ではなく plain text 扱いとなり、block 指定でも素通りする
 - 有効な allow JSON を出しても exit 1 なら失敗扱い（Node の未捕捉例外は exit 1）。exit 2 は `onFailure` に関係なく阻止され stderr が理由として表示される
 - 別環境（Claude Code 2.1.316 / Windows 11 / Git Bash）の検証でも、PreToolUse フックで操作を止めたのは exit 2 だけで、検査スクリプトが exit 1・exit 3・例外で落ちると 3 回中 3 回とも操作が実行された。`onFailure: "block"` を付けると exit 1・例外・ファイル名の打ち間違いのいずれでも 0 回（阻止）だった。「検査で見つかったら exit 1」と書いた秘密情報チェックが `git push` を止められなかった実例が報告されている
+- macOS（Claude Code 2.1.337）でも、コミット用の PreToolUse フックを制限時間 10 秒・15 秒待つテストでわざとタイムアウトさせると、`onFailure` なしではコミットが通り、`"onFailure": "block"` ありでは止まったと報告されている。同じスクリプトを複数のマッチャー（書き換え系と Bash）に登録している場合、`onFailure` はスクリプト単位ではなく登録ごとに付ける
 - **Windows（Git for Windows あり）では `command` のパスを `\` 区切りで書くと hook が起動しない**: 公式 docs によると shell form の `command` は Windows では Git Bash に渡される。Git Bash は `\` をエスケープとして扱うため `C:\Users\me\hooks\deny.cmd` は存在しないコマンド名になり、空白を含むパスを引用符で囲まない場合も途中で切られる。どちらも終了コード 127（exit 0 / 2 以外の非ブロッキングエラー）で、Claude Code 2.1.330 での検証では `onFailure` なしだと書き込みが素通りしたと報告されている。パスは `/` 区切りにして `"` で囲み、`"onFailure": "block"` を併用する（`args` を使う exec form はシェルを通さない）
 - **PowerShell で書いた守りの hook は `onFailure` 未設定のまま放置しない**: 公式 hooks docs によると、Git Bash が見つからない Windows では PreToolUse 等の shell form hook は 0 / 2 以外の終了コードで呼び出しを止めるが、Git for Windows を入れて Claude Code が Git Bash を見つけた時点で、`onFailure` 未設定の hook は失敗しても止めなくなる。`"onFailure": "block"` を付けて Git Bash の有無にかかわらず失敗・タイムアウトで止め、`"shell": "powershell"` も指定して以後も PowerShell で動かす（PowerShell 5.1 で存在しない `.ps1` を `-File` に渡すと終了コード 127 になったと報告されている）
 - 判定スクリプトが分割モジュールの import に失敗すると、main() の try/catch に届く前に Python が exit 1 で終わる。「exit 1 だけ通し、他の非ゼロは拒否」でも、異常終了と正常な答えが同じ値になりうるため、判定スクリプトは正常に動けば常に exit 0 で `found` / `none` を出力し、フックは「exit 0 かつ `none`」のときだけ通す（通す条件を 1 つに絞る）設計が報告されている
@@ -4937,10 +4950,13 @@ console.log('{"hookSpecificOutput": {"permissionDecision": "deny"');
 - [MCP Security: run execution-time policy checks at the host's pre-execution hook, fail closed (#3186)](https://github.com/OWASP/CheatSheetSeries/commit/df90e8a5352ea105bc5004eb78ab1b2efb1449e5) (OWASP Cheat Sheet Series、MCP ツール呼び出しの実行時検査を pre-execution hook で fail closed にし、サーバー側認可は別に残す) ※2026-12-11に実際にfetch成功
   > "configure the hook to block the call when the check fails or times out. The hook covers only calls made through that host and does not replace authorization on the MCP server."
   > (`cheatsheets/MCP_Security_Cheat_Sheet.md`、セクション "4. Human-in-the-Loop for Sensitive Actions")
+- [Claude Codeのセキュリティ対策6選｜hooks4点とonFailure・緊急バイパスを実測した](https://zenn.dev/atom_mota/articles/3a98b55ede21ab) (Zenn atom_mota、macOS / Claude Code 2.1.337 でコミット用フックのタイムアウト時に `onFailure` の有無で結果が変わることを検証) ※2026-12-13に実際にfetch成功
+  > "何も設定していない状態では、そのタイムアウト後にコミットが止まらず、そのまま通りました。"
+  > (セクション "対策5：フックがタイムアウトしたら、操作は通ってしまうか（onFailure）")
 
 **バージョン**: Claude Code v2.1.295+（検証は 2.1.303・2.1.316 / Windows 11 / Git Bash）
 **確信度**: 中（パターン1c採用。検証環境は Windows のみ。2 つの独立した検証で exit 1 の素通りを確認。`if`・bare モード・Agent SDK のタイムアウト挙動は公式 docs）
-**最終更新**: 2026-12-11
+**最終更新**: 2026-12-13
 
 ---
 

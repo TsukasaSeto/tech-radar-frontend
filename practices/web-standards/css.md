@@ -1446,3 +1446,67 @@ comment.addEventListener('input', () => {
 **最終更新**: 2026-12-11
 
 ---
+
+### 24. 背景色に追従する文字色は JavaScript で輝度を計算せず `contrast-color()` で決め、中間の明るさの背景には使わない
+
+ユーザーが選ぶ色・テーマ切り替え・スクロールで変わる背景など、背景色が実行時に決まる要素の文字色は、JavaScript で相対輝度を計算して切り替えず、CSS の `contrast-color()` に背景色を渡して決める。返るのは `white` か `black` のどちらかだけなので、`contrast-color()` を使う背景はデザイントークンの段階で「十分に明るい色」か「十分に暗い色」に寄せておき、中間の明るさの背景（青・赤などの中間トーン）には使わない。未対応ブラウザ向けに、先に固定の文字色を宣言しておく。
+
+**根拠**:
+- MDN によると `contrast-color()` は引数の色に対して `white` と `black` のうちコントラストが大きい方を返し、同点なら `white` を返す。コントラストの算出方法はブラウザに任されている
+- MDN は、WCAG AA（4.5:1）を満たしても読みやすいとは限らず、中間トーンの背景では白黒どちらでも十分なコントラストにならないと警告している（例: `#2277d3` では黒が返るが小さい文字では読みにくい）
+- 記事の検証でも `#317CFF` では黒 5.45:1 / 白 3.84:1 で黒が返るが、白の方が読みやすく感じると報告されている。`contrast-color()` は「どちらがより大きいか」を選ぶだけで、可読性を保証しない（コントラスト比の基準そのものは `web-standards/accessibility.md` #3）
+- MDN で Baseline 2026（Newly available）。古いブラウザは宣言ごと無視するため、直前に固定色を書いておけば代替になる
+
+**コード例**:
+```css
+/* Good: 背景色のトークンを 1 つ持ち、文字色は contrast-color() に任せる */
+:root {
+  --button-color: lightblue;
+}
+
+button {
+  background-color: var(--button-color);
+  color: #000; /* contrast-color() 未対応ブラウザ向け */
+  color: contrast-color(var(--button-color));
+}
+
+/* Good: 未対応時に代替の配色ペアへ切り替えたい場合は @supports で分岐する */
+@supports not (color: contrast-color(red)) {
+  button {
+    color: var(--button-text-fallback);
+  }
+}
+```
+
+```css
+/* Bad: 中間トーンの背景に contrast-color() を当てる（#2277d3 では黒が返り、小さい文字が読みにくい） */
+.badge {
+  background-color: #2277d3;
+  color: contrast-color(#2277d3);
+}
+```
+
+```ts
+// Bad: 背景色ごとに JavaScript で輝度を計算して文字色を切り替える
+el.style.color = luminance(bg) > 0.5 ? '#000' : '#fff';
+```
+
+**アンチパターン**:
+- `contrast-color()` が返した色を「WCAG を満たした」とみなし、コントラスト比の検査を省く
+- フォールバックの固定色を書かず、未対応ブラウザで文字色が継承色のまま背景に埋もれる
+
+**出典引用**:
+> "The contrast-color() function returns a value of white or black, depending on which value has the greatest contrast with the input color. If both white and black have the same contrast with the input color, white is returned."
+> ([contrast-color() - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/color_value/contrast-color), セクション "Description") ※2026-12-13に実際にfetch成功
+
+> "Mid-tone background colors generally don't provide enough contrast with either black or white foreground."
+> ([contrast-color() - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/color_value/contrast-color), セクション "Description") ※2026-12-13に実際にfetch成功
+
+> "`contrast-color()` は白と黒のうち、コントラストが大きいほうを選ぶだけです。"
+> ([【contrast-color()】背景色によって文字色を自動で切り替える](https://qiita.com/katoriko/items/ece2c273987bc3cc52a7), セクション "中間の明るさの色で、読みにくいほうを選ぶことがある") ※2026-12-13に実際にfetch成功
+
+**バージョン**: CSS Color Module Level 5（`contrast-color()`、Baseline 2026 Newly available）
+**確信度**: 高（関数の仕様と注意点は MDN）
+**最終更新**: 2026-12-13
+
+---
