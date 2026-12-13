@@ -138,16 +138,19 @@ const res = await client.createUser({
 
 ---
 
-### 3. ストリーミング RPC は、ブラウザから直接受けるか Route Handler で SSE に変換するかを条件で選ぶ
+### 3. ストリーミング RPC は、ブラウザから直接受けるか Route Handler で SSE に変換するかを条件で選ぶ（クライアント / 双方向ストリーミングは connect-es v2.4.0+ とサーバー側の WebSocket 有効化が前提）
 
 ブラウザで gRPC サーバーストリーミングを受けるときは、次の条件で方式を選ぶ。
 
 - サーバーが Connect プロトコルか gRPC-Web に対応していて、ブラウザから直接到達できる → `@connectrpc/connect-web` の transport でサーバーストリーミングを直接受ける
 - サーバーが素の gRPC にしか対応していない、内部ネットワークにしかない、または認証情報をブラウザに渡したくない → Next.js の Route Handler（Node.js ランタイム）で gRPC を受け、SSE に変換して提供する
+- ブラウザからクライアントストリーミング / 双方向ストリーミングを呼ぶ → サーバーとクライアントを connect-es v2.4.0 / connect-go v2.2.0 等の対応版に上げ、サーバー側で WebSocket を明示的に有効化し、受け付ける RPC ヘッダー（`authorization` 等）を許可リストに入れる。ブラウザ側の transport 設定は変えなくてよい
 
 **根拠**:
 - 素の gRPC サーバーにはブラウザから直接つなげず、gRPC-Web への変換層（Envoy など）かサーバー側での中継が要る
-- Connect プロトコルはすべての種類のストリーミング RPC をサポートするが、ブラウザではクライアントストリーミングに制約がある。ブラウザから直接使うのはサーバーストリーミングまでにとどめる
+<!-- 2026-12-13 修正前: - Connect プロトコルはすべての種類のストリーミング RPC をサポートするが、ブラウザではクライアントストリーミングに制約がある。ブラウザから直接使うのはサーバーストリーミングまでにとどめる -->
+- 2026-12-10 の Buf 公式発表で、ConnectRPC はブラウザでもクライアントストリーミングと双方向ストリーミングを扱えるようになった。`createConnectTransport` は RPC の種類で経路を選び、unary とサーバーストリーミングは従来どおり `fetch`、クライアント / 双方向ストリーミングは WebSocket を使う。旧版（connect-es v2.4.0 未満）や WebSocket を有効化していないサーバーでは、引き続きブラウザから直接使うのはサーバーストリーミングまでにとどめる
+- WebSocket 対応は opt-in で、サーバーは許可した RPC リクエストヘッダーしか受け付けない（既定では何も許可しない）。許可していないヘッダーを送ると無視されず RPC ごと `Internal` で失敗し、ブラウザの WebSocket はハンドシェイクにヘッダーを付けられないため RPC ヘッダーは最初の WebSocket メッセージで送られ、HTTP ミドルウェアからは `authorization` が空に見えると報告されている（Qiita orange-na の検証）。認証は HTTP ミドルウェアではなく interceptor で行う
 - Next.js Route Handler で ReadableStream を返すことで SSE として提供できる
 - SSE に変換する場合は、ブラウザが切断したら上流の RPC も止める。`request.signal` と `ReadableStream` の `cancel()` の両方から AbortController を abort し、その `signal` を RPC の呼び出しオプションに渡す（キャンセルの方針は `practices/api-client/rest.md` #1）。止めないと、上流のストリームが残り続ける
 
@@ -246,13 +249,20 @@ export function NotificationBell() {
 **出典**:
 - [Connect for Web: Using clients](https://connectrpc.com/docs/web/using-clients) (connectrpc.com公式、サーバーストリーミングを `for await` で受ける) ※2026-10-25 確認
 - [Connect for Web: Cancellation & Timeouts](https://connectrpc.com/docs/web/cancellation-and-timeouts/) (connectrpc.com公式、`{ signal }` で中断すると `Code.Canceled` の `ConnectError`) ※2026-10-25 確認
-- [Connect FAQ](https://connectrpc.com/docs/faq/) (connectrpc.com公式、ブラウザのクライアントストリーミングの制約) ※2026-10-25 確認
+- [Connect FAQ](https://connectrpc.com/docs/faq/) (connectrpc.com公式、ブラウザのクライアントストリーミングの制約。2026-12-10 の WebSocket 対応で connect-es v2.4.0+ では解消) ※2026-10-25 確認
+- [Bidirectional streaming Protobuf RPC is now in the browser](https://buf.build/blog/streaming-protobuf-in-the-browser) (Buf 公式ブログ、ブラウザでのクライアント / 双方向ストリーミング対応・WebSocket は opt-in・許可ヘッダー) ※2026-12-13に実際にfetch成功（AllOrigins get 経由）
+  > "Today, we’re adding bidirectional and client-streaming RPCs to ConnectRPC in the browser"
+  > "Because this adds a new way of talking to your servers, WebSocket support is opt-in."
+  > (1 文目は記事冒頭、2 文目はセクション "Enabling WebSockets")
+- [Connect がブラウザで双方向ストリーミングに対応したので試してみた](https://qiita.com/orange-na/items/0cf3f442920146bc0916) (Qiita orange-na、HTTP ミドルウェアからは認証ヘッダーが見えない・未許可ヘッダーで RPC が失敗する検証) ※2026-12-13に実際にfetch成功
+  > "HTTP ミドルウェアからは空で、interceptor からは見えています。**認証は interceptor で行う必要があります。**"
+  > (セクション "認証ヘッダーは HTTP ミドルウェアから見えない")
 - [Connect for Web: Choosing a protocol](https://connectrpc.com/docs/web/choosing-a-protocol) (connectrpc.com公式、素の gRPC には Envoy などの変換層が必要) ※2026-10-25 確認
 - [connect-es MIGRATING.md](https://github.com/connectrpc/connect-es/blob/main/MIGRATING.md) (Connect 公式リポジトリ、v2 の gRPC transport は HTTP/2 必須で `httpVersion` を削除) ※2026-10-25 確認
 
-**バージョン**: @connectrpc/connect 2.x, @connectrpc/connect-web 2.x, @connectrpc/connect-node 2.x, Next.js 13+
+**バージョン**: @connectrpc/connect 2.x, @connectrpc/connect-web 2.x（ブラウザのクライアント / 双方向ストリーミングは 2.4.0+）, @connectrpc/connect-node 2.x, Next.js 13+
 **確信度**: 中
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-13
 
 ---
 
