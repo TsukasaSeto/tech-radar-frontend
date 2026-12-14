@@ -5358,12 +5358,14 @@ exit 0
 ### 61. 秘密を含むコマンドには「Yes, and don't ask again」を選ばず、`.claude/settings.local.json` はプロジェクトの `.gitignore` にも入れて追跡・履歴を点検する — たまった allow は定期的に見直し、push 等は共有設定の `ask` で上書きする
 
 Bash コマンドの承認で「Yes, and don't ask again」を選ぶと、その承認は `allow` ルールとして `.claude/settings.local.json`（git リポジトリのルート）に保存される。`PGPASSWORD=... psql`・`sshpass -p ...`・`mysql -p...`・トークンを直書きした `curl` のような 1 回限りのコマンドを承認すると、パスワードや API キーがルールの文字列ごと平文で残ると報告されている。秘密は環境変数（`$DB_URL` など）経由で渡し、承認は `Bash(npm run:*)` のようなパターンで行う（パターンの書き方と範囲の切り方は #46）。
-Claude Code が自動で追加する除外は、そのマシンのグローバル git 除外ファイルへの `**/.claude/settings.local.json` であり、プロジェクトの `.gitignore` ではない。他のマシン・他の人のクローン・手で作ったファイル・既にコミット済みのファイルは守られないため、プロジェクトの `.gitignore` にも明示し、追跡と履歴を読み取り専用のコマンドで確認する。
+Claude Code が自動で追加する除外は、そのマシンのグローバル git 除外ファイルへの `**/.claude/settings.local.json` であり、プロジェクトの `.gitignore` ではない。他のマシン・他の人のクローン・手で作ったファイル・既にコミット済みのファイルは守られないため、プロジェクトの `.gitignore` にも明示し、追跡と履歴を読み取り専用のコマンドで確認する。グローバル除外はその HOME にしか効かないので、同じフォルダを別ユーザーやコンテナから見ると無視されない。また `.gitignore` は git に載せるかどうかしか決めないため、作業フォルダを丸ごとコピーする Docker イメージ（`COPY . .`）・devcontainer・zip 配布に備えて `.dockerignore` にも入れる。
 
 **根拠**:
 - 公式 docs: 「Yes, and don't ask again」で恒久保存される承認（Bash コマンドや WebFetch のドメインなど）は、git リポジトリのルートの `.claude/settings.local.json` に保存される
 - 公式 docs: Claude Code はこのファイルを初めて書き込むとき、まだ無視されていなければ `**/.claude/settings.local.json` をグローバル git 除外ファイル（`core.excludesFile`、未設定なら `$XDG_CONFIG_HOME/git/ignore` か `~/.config/git/ignore`）に足す。手で作ったファイルは Claude Code が書き込むまで自分で `.gitignore` に足す必要がある
 - 報告: 公開 GitHub リポジトリの `settings.local.json` 104,185 件のうち 1,122 件に秘密が 1 件以上含まれていたという調査（Apiiro）が紹介されている。gitleaks / TruffleHog でも全件は検出できなかったとされ、点検は「検出 0 件＝安全」とは言えない
+- 報告（Claude Code 2.1.347 で検証）: 自動で足された除外は `~/.config/git/ignore`（`core.excludesFile` 設定時はそのファイル）にだけ入り、同じフォルダを別の HOME から見ると `?? .claude/settings.local.json` と表示されて `git add -A` の対象になった。`git check-ignore -v` で、無視がプロジェクトの `.gitignore` 由来か HOME 側の除外ファイル由来かを確認できる。ファイルが既に git で追跡されているときは "Allowed for this session only" と表示され、ルールは保存されなかったとされる（公式 docs では、追跡されているファイルはリポジトリが用意したものとして扱い、フォルダを信頼するまでルールを保留する）
+- 報告: `.gitignore` は作業ツリーを守らないため、`.dockerignore` に入れていないと `COPY . .` でイメージに入る。公開 Docker Hub イメージから秘密 613 件（うち 99 件が有効）が見つかったという GitGuardian の追試が紹介されている
 - ファイルを消しても既にコミットした秘密は履歴に残るため、見つけたら先にローテーション（無効化と再発行）を行い、その後に追跡解除と削除をする
 - 「次から聞かない」の承認は秘密以外にもたまり、`git push` や `gh pr create` の allow が入っていた事例が報告されている。ルールはファイルをまたいでも deny → ask → allow の順に評価されるので、プロジェクトの `.claude/settings.json` に `"ask": ["Bash(git push *)", "Bash(git -C * push *)"]` を書けば、`settings.local.json` に残った allow より ask が優先される（公式 docs）。`/permissions` で各ルールの出どころを確認し、push・rm・reset を含む allow は消して ask に移す
 - 報告（Claude Code 2.1.337 で検証）: 先頭が変数代入のコマンドで「don't ask again」を選ぶと、`OPENAI_API_KEY=` / `GH_TOKEN=` のように名前がキーらしい場合は "The rule looks like it contains a secret" と表示されて保存されなかったが、`X_AUTH=` / `AUTH=` / `WEBHOOK_URL=` のように名前が中立な場合は値ごと `allow` に保存されたとされる。キーが先頭以外（`curl -H "Authorization: ..."` 等）にあるときは `curl *` のような前置ルールだけが保存された。`claude purge` では `settings.local.json` の値は消えなかったと報告されているため、点検は「変数代入で始まる `Bash(` ルール」も対象にし、消すのは `/permissions` かファイル編集で行う
@@ -5373,6 +5375,7 @@ Claude Code が自動で追加する除外は、そのマシンのグローバ�
 # 点検（読み取りのみ。値を画面に出さない）
 git ls-files .claude/settings.local.json                       # 出力があれば追跡されている
 git log --all --oneline -- .claude/settings.local.json         # 削除済みでも履歴に残っていないか
+git check-ignore -v .claude/settings.local.json                # ~/.config/git/ignore と出たら、その HOME でしか無視されていない
 grep -cEi "password|passwd|token|secret|api[_-]?key|bearer|sshpass" .claude/settings.local.json  # -c で件数だけ数える（-n は付けない。値が表示される）
 # 変数代入で始まる Bash の許可ルール（名前が中立だと秘密検出をすり抜ける）を件数で数える
 grep -cE '"Bash\([A-Za-z_][A-Za-z0-9_]*=' .claude/settings.local.json
@@ -5380,6 +5383,7 @@ grep -cE '"Bash\([A-Za-z_][A-Za-z0-9_]*=' .claude/settings.local.json
 # 見つけたら: 1) 秘密をローテーション → 2) 追跡を外す → 3) プロジェクトの .gitignore に追加 → 4) 該当ルールを削除
 git rm --cached .claude/settings.local.json
 echo ".claude/settings.local.json" >> .gitignore
+echo ".claude/settings.local.json" >> .dockerignore   # COPY . . でイメージに入れない
 ```
 
 ```jsonc
@@ -5399,6 +5403,7 @@ echo ".claude/settings.local.json" >> .gitignore
 
 **アンチパターン**:
 - 「Claude Code が勝手に gitignore してくれる」と考え、プロジェクトの `.gitignore` に入れない（保護はそのマシンのグローバル除外にしか付かない）
+- `.gitignore` に入れたので配布物にも入らないと考え、`.dockerignore` を書かずに `COPY . .` でイメージを作る
 - 点検で `grep -n` を使い、見つかった秘密を端末やログに表示する
 - ファイルを削除しただけで、ローテーションも履歴の確認もしない
 
@@ -5424,10 +5429,17 @@ echo ".claude/settings.local.json" >> .gitignore
 - [Claude Code の「don't ask again」で、コマンド先頭のキーが settings.local.json に残る（Claude Code 2.1.337で確認）](https://qiita.com/supportapp3/items/a84d40ec089c098fd3b3) (Qiita supportapp3、名前がキーらしい変数代入は保存されず中立な名前は保存される・`claude purge` で消えない・代入で始まるルールの点検コマンド) ※2026-12-07 fetch
   > "claude purge 後も settings.local.json の値は残った"
   > (セクション "先に結論")
+- [Claude Code の settings.local.json は git に入る？：「don't ask again」で global excludes に無視の行が足されたが、別の HOME からは git add -A に入り、追跡済みならルールを保存しなかった（Claude Code 2.1.347で確認）](https://qiita.com/supportapp3/items/9adc2720b3669964a661) (Qiita supportapp3、グローバル除外は HOME ごと・追跡済みならセッション限りの許可・`git check-ignore -v` での確認) ※2026-12-14 fetch
+  > "Allowed for this session only. Git tracks .claude/settings.local.json, so the rule isn’t saved there."
+  > (セクション "追跡済みのときの表示")
+- [「今後は聞かないで」を押したら、APIキーが配布物に紛れ込んだ ―― Claude Codeの承認保存に潜む罠](https://zenn.dev/kotakotahiro/articles/8883721b314816) (Zenn こたこた博、`.gitignore` は作業フォルダを守らず `COPY . .` でイメージに入る経路・GitGuardian の Docker Hub 追試の紹介) ※2026-12-14 fetch
+  > 「.gitignore が守るのは「gitに載せるかどうか」だけで、作業フォルダそのものには何もしていません。」
+  > (セクション "見落としがちな経路は「一式コピー」 ― .gitignore は作業フォルダを守らない")
+- [Settings files and precedence — Keep personal settings out of a repository](https://code.claude.com/docs/en/settings#keep-personal-settings-out-of-a-repository) / [Configure permissions — When your local settings file needs trust](https://code.claude.com/docs/en/permissions#when-your-local-settings-file-needs-trust) (Claude Code 公式 docs、追跡されているファイルは trust の対象になる) ※2026-12-14 確認
 
 **バージョン**: Claude Code（`.claude/settings.local.json` の `permissions.allow`）
 **確信度**: 中（保存先と除外の範囲・評価順は公式 docs、秘密が平文で残る点と調査件数は単一記事の報告）
-**最終更新**: 2026-12-07
+**最終更新**: 2026-12-14
 
 ---
 

@@ -868,6 +868,7 @@ const jwt = `${message}.${Buffer.from(signature, 'base64').toString('base64url')
 - `persist-credentials: false` を設定することでトークンが git 設定ファイルに保存されなくなる
 - `gh auth setup-git` は git の credential helper として `gh` を登録するだけで、トークン自体はファイルに書かない。git が認証を求めた時点で、そのステップの環境変数 `GH_TOKEN` からトークンを読む。そのため `GH_TOKEN` は setup のステップだけでなく、`git push` するステップにも渡す
 - `ghasec`・`zizmor`・`ghalint` 等の静的解析ツールで全 workflow の設定漏れを自動検出できる。`zizmor` は `persist-credentials` 漏れだけでなく、`${{ github.event.pull_request.title }}` のような信頼できない式を `run:` に直接展開してしまうテンプレートインジェクション、過剰な `permissions`、SHA 未固定のアクション参照もあわせて検出する
+- 信頼できない値を `env:` に移しても、`run:` 側で `${{ env.PR_TITLE }}` と式で書くと、シェルが解釈する前に値がスクリプトへ文字列として展開されるのでインジェクションは防げない。`run:` ではシェル変数 `"$PR_TITLE"` で参照する（公式 docs の中間環境変数の例もシェル変数参照）。`github.event.*` だけを探す検査はこの書き方を見逃すと報告されている
 - `claude-code-action` はジョブ内で実行中、自分専用の一時トークンに git 認証設定を書き換える。そのため `gh auth setup-git` を先に実行していても、`claude-code-action` の後段に `git push` ステップを置くと認証設定が上書きされ、push がサイレントに失敗しうる。push 直前に remote URL をトークンを含まない形に戻し、push のステップに限って credential helper（`gh auth setup-git` + `GH_TOKEN`）で認証する。`https://x-access-token:<token>@...` を `git remote set-url` で URL に埋め込むと、トークンが `.git/config` に残り、このルールの趣旨（永続化しない）に反する
 - `claude-code-action` の認証は `anthropic_api_key`（従量課金）以外に、`claude setup-token` で発行した OAuth トークンを `claude_code_oauth_token` に渡す方法もある。Claude の Pro / Max / Team / Enterprise のサブスクリプションで認証される。`anthropic_api_key` も渡すと API キーが優先されるため、OAuth トークンだけを渡す。実行ログの `total_cost_usd` は SDK が同梱の価格表から計算するクライアント側の推定値で、請求データではない（公式）。サブスクリプション経由で `0` になったという報告はあるが、API キー課金が発生していない証明にはならないので、課金の有無は Claude Console の Usage ページで確かめる
 
@@ -919,6 +920,12 @@ const jwt = `${message}.${Buffer.from(signature, 'base64').toString('base64url')
 - run: |
     echo "PR Title is: ${{ github.event.pull_request.title }}"
 
+# Bad: env: に移しても式で展開すると同じ（値がスクリプト生成前に埋め込まれる）
+- env:
+    PR_TITLE: ${{ github.event.pull_request.title }}
+  run: |
+    echo "PR Title is: ${{ env.PR_TITLE }}"
+
 # Good: 環境変数経由でシェルに渡す（式展開ではなく変数参照にする）
 # run: の値に ": " を含むときは、プレーンスカラーだと YAML の構文エラーになるので run: | で書く
 - env:
@@ -944,6 +951,10 @@ const jwt = `${message}.${Buffer.from(signature, 'base64').toString('base64url')
 > ([GitHub Actions専用セキュリティスキャナ「zizmor」でワークフローの脆弱性を自動検知する](https://qiita.com/divertissement215/items/46dc02f4ae8d65291dc6), セクション "検出される代表的なリスクと修正例") ※2026-07-25に実際にfetch成功
 
 **出典（追加）**:
+- [Why `0 0 */2 * *` and `env.TITLE` Expansion Quietly Break GitHub Actions Workflows](https://dev.to/loaitayem/why-0-0-2-and-envtitle-expansion-quietly-break-github-actions-workflows-810) (dev.to loaitayem、`env:` に移した値を `${{ env.X }}` で展開するとインジェクションが残る) ※2026-12-14 fetch
+  > "${{ ... }} is replaced with its value as text before the shell parses the script."
+  > (セクション "2. ${{ env.TITLE }} still injects code")
+- [Secure use reference — Use an intermediate environment variable](https://docs.github.com/en/actions/reference/security/secure-use) (GitHub 公式 docs、中間環境変数の値はメモリに保持されスクリプト生成に関与しない。例は `"$TITLE"` で参照) ※2026-12-14 確認
 - [GitHub Actions専用セキュリティスキャナ「zizmor」でワークフローの脆弱性を自動検知する](https://qiita.com/divertissement215/items/46dc02f4ae8d65291dc6) (Qiita、`zizmor` の具体的な導入手順とテンプレートインジェクション修正例) ※2026-07-25に実際にfetch成功
 - [GitHub ActionsのPR自動レビューを公式claude-code-actionで組む(APIキー課金なし)](https://qiita.com/itaraiguma/items/3a723688a2fe571c33ec) (Qiita itaraiguma、`claude setup-token` による `CLAUDE_CODE_OAUTH_TOKEN` 発行とサブスク課金の実行ログ検証) ※2026-08-01に実際にfetch成功
 - [Agent SDK: Track cost and usage](https://code.claude.com/docs/en/agent-sdk/cost-tracking) (Anthropic 公式、`total_cost_usd` はクライアント側の推定値で請求データではない。正確な請求は Usage and Cost API か Console の Usage ページ) ※2026-10-25 確認
@@ -951,7 +962,7 @@ const jwt = `${message}.${Buffer.from(signature, 'base64').toString('base64url')
 
 **バージョン**: actions/checkout v4+（`$RUNNER_TEMP` への保存は v6+。例は v7）/ anthropics/claude-code-action v1 / zizmor
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-14
 
 ---
 

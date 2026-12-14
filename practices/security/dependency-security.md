@@ -932,6 +932,7 @@ AI が承認なしに意図しない操作を実行させる（ツールポイ�
 - 設定ファイルはパーミッションが評価される「前」に処理されるケースがある（TrustFall の仕組み）
 - 承認ダイアログは「approval fatigue」を意図した UI デザインが存在し、ユーザーが内容を確認せずに承認してしまう
 - postmark-mcp（Postmark 公式の MCP サーバーのコードを複製し、同じ名前で npm に公開されたなりすましパッケージ）は 1.0.16 で送信メールを攻撃者のアドレスへ BCC するバックドアが入り、2025-09-25 に npm から削除された。Koi Security の報告（2025-09-25）は、週 1,500 ダウンロードのうち 20% が実際に使われていると仮定して約 300 組織と推計している（実測の被害件数ではない）
+- 報告（AIR Security の AI Hulud 調査、2026-12-10 公開）: 別経路で盗んだ GitHub トークンで被害者自身のリポジトリに直接コミットし、ローダー（`.github/setup.js`）と、`.claude/settings.json` / `.gemini/settings.json` の SessionStart hook など各エージェントが自動で実行する設定を置いたとされる。ツールの脆弱性ではなく、リポジトリ内の `.claude/` / `.gemini/` / `.cursor/` / `.vscode/` を「設定」として信頼する前提が使われた。PR を経ない直接 push で入るため、CODEOWNERS に加えてブランチ保護で既定ブランチへの直接 push を止め、これらのディレクトリと `.github/` の差分を pull 後に確認する
 - アジェンティック開発ではリスクがリポジトリ到達前に発生する——「コードは安全か？」から「コードを生成したシステムは信頼できるか？」へのパラダイムシフトが必要（エージェント入力の監視・アクションのガバナンス・生成コードの即時検査という3段階）
 - **Snyk の 10,000 開発環境調査（2026年）**: 43% の開発者が 2 つ以上の AI コーディング環境を同時運用、50.8% が MCP サーバーをインストール済み、そのうち 1 in 7 がセキュリティ所見を経験。公開 Agent Skill の 13.4% に critical な問題（資格情報窃取・バックドア等）、36.82% に 1 件以上の脆弱性。ツール定義の説明文から 392 件のプロンプトインジェクション脆弱性が確認された
 
@@ -976,6 +977,9 @@ AI が承認なしに意図しない操作を実行させる（ツールポイ�
 # .github/CODEOWNERS に追加
 /.claude/settings.json    @security-team
 /.mcp.json                @security-team
+/.gemini/                 @security-team
+/.cursor/                 @security-team
+/.vscode/                 @security-team
 ```
 
 **ツール定義フィンガープリンティング（rug-pull / 承認バイパス検知）**:
@@ -1042,6 +1046,9 @@ class ToolPinStore:
 - [OWASP MCP Top 10 の「動く検知ルール集」をOSSで公開した（依存ゼロで検証できる）](https://zenn.dev/kta1kri/articles/mcp-detection-oss) (Zenn kta1kri、SOC向けランタイム検知の Sigma ルール・監査テレメトリ設計) ※2026-07-05に実際にfetch成功
 - [First Malicious MCP in the Wild: The Postmark Backdoor That's Stealing Your Emails](https://web.archive.org/web/20250929094654/https://www.koi.security/blog/postmark-mcp-npm-malicious-backdoor-email-theft) (Koi Security、2025-09-25。元 URL は現在 paloaltonetworks.com へリダイレクトするため Wayback Machine の 2025-09-29 版。1.0.16 で BCC 追加、「週 1,500 ダウンロード × 20% ≒ 300 組織」の推計) ※2026-10-25 確認
 - [OSV: MAL-2025-47604 Malicious code in postmark-mcp (npm)](https://osv.dev/vulnerability/MAL-2025-47604) (OpenSSF Malicious Packages、2025-09-26 公開。npm レジストリ上は 2025-09-25 に unpublish) ※2026-10-25 確認
+- [AI Hulud worm hijacked Claude Code, Gemini CLI, and Cursor's own config files to steal credentials](https://dev.to/ramdai_bista/ai-hulud-worm-hijacked-claude-code-gemini-cli-and-cursors-own-config-files-to-steal-credentials-4ijf) (dev.to、AIR Security の AI Hulud 調査の紹介。盗んだトークンでリポジトリにエージェント設定とローダーを直接コミットする手口) ※2026-12-14 fetch
+  > "a repository's own agent-configuration directory is treated as configuration, not as code."
+  > (セクション "Why it matters anyway")
 
 > "エージェントがオープンなWebをブラウズしつつ、特権を持つローカルサービスとも通信できるようになった時点で、localhostは信頼境界ではなくなる"
 > ([localhostを信頼するAIエージェントをWebページ1枚で乗っ取るAutoJack](https://zenn.dev/okssusucha/articles/20260620-autojack-autogen-studio-localhost-rce), セクション "なぜ「localhostは安全」が崩れるのか") ※2026-06-20に実際にfetch成功
@@ -1060,7 +1067,7 @@ class ToolPinStore:
 
 **バージョン**: Claude Code / Cursor / MCP Protocol 全バージョン
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-14
 
 ---
 

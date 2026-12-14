@@ -385,7 +385,8 @@ monitors:
 - Sentry のエラートラッキングは「すでに壊れたもの」を捕えるが、問題の予兆（決済拒否・API 遅延・キュー滞積）は数値シグナルで現れる
 - 同一ツール（Sentry）でエラーとメトリクスを一元管理でき、メトリクス異常とエラースパイクを同一ダッシュボードで相関分析できる
 - Counter・Distribution・Gauge の3種類で主要なメトリクスパターンを網羅できる
-- 属性（`attributes`）を付与することで `reason` / `queue` 別のドリルダウン分析が可能。`userId`・生のパス・エラーメッセージ全文のように値の種類が多いものや PII は属性に入れない（カーディナリティが爆発し、個人情報も送られる）
+<!-- 2026-12-14 修正前: - 属性（`attributes`）を付与することで `reason` / `queue` 別のドリルダウン分析が可能。`userId`・生のパス・エラーメッセージ全文のように値の種類が多いものや PII は属性に入れない（カーディナリティが爆発し、個人情報も送られる） -->
+- 属性（`attributes`）を付与することで `reason` / `queue` 別のドリルダウン分析が可能。Sentry の Application Metrics は user ID や replay ID のような値の種類が多い（high-cardinality）属性を持てる設計で、公式 docs の属性例にも `user_id` / `order_id` がある。`Sentry.setUser({ id })` を呼んでいれば `user.id` が、ブラウザでは Session Replay の記録中に `sentry.replay_id` が既定属性として自動で付く。一方、メールアドレス・氏名・IP アドレスやエラーメッセージ全文のような PII を含みうる値は属性に入れない（`setUser` には `id` だけを渡す）。Prometheus 形式など時系列ごとに課金・保存されるバックエンドへ出す場合は、引き続き低カーディナリティに保つ（Rule #4）
 - 同じ仕組みは自作の Counter/Distribution だけでなく、SDK 組み込みの `bfcacheMetricsIntegration()` のように「ブラウザイベントを Application Metrics に変換する」用途にも使える。back/forward navigation の hit/miss を `browser.bfcache.navigation`（Counter）、ブロック理由別件数を `browser.bfcache.not_restored`（Counter）、ミス時のリロード所要時間を `browser.bfcache.reload.duration`（Distribution）として計測でき、初期化は1行で済む
 
 **コード例**:
@@ -394,7 +395,7 @@ import * as Sentry from '@sentry/nextjs';
 
 // Counter: イベントの発生回数を増加のみで追跡
 // 用途: 決済失敗数、ログイン失敗数、API エラー数
-// reason は決まった値（'insufficient_funds' など）に限る。userId は属性に入れない
+// reason は決まった値（'insufficient_funds' など）に限る。ユーザー単位で見たいときは属性に足さず Sentry.setUser({ id }) で user.id を付ける
 function handlePaymentDeclined(reason: string) {
   Sentry.metrics.count('payment.declined', 1, {
     attributes: { reason },
@@ -455,6 +456,10 @@ async function processOrder(order: Order) {
 - [Should you use a log or a metric?](https://blog.sentry.io/when-you-need-a-metric/) (Sentry Blog、ログとメトリクスの使い分けと同名イベントでの相関) ※2026-10-22 fetch
   > "Make it a metric when there's a number you'll track over time, even when nothing is wrong."
   > (セクション "When to use which")
+- [Using Application Metrics to understand product adoption](https://blog.sentry.io/using-application-metrics-to-understand-product-adoption/) (Sentry Blog、Application Metrics は user ID / replay ID のような high-cardinality 属性を持てる設計。旧記述「userId は属性に入れない」を修正) ※2026-12-14 fetch
+  > "But they’re also designed to hold high-cardinality attributes, so a metric can carry a value like a user ID and Session Replay ID."
+  > (セクション "Sentry’s Application Metrics")
+- [Sentry Docs: Metrics（Next.js）— Default Attributes](https://docs.sentry.io/platforms/javascript/guides/nextjs/metrics/) (Sentry公式、属性例の `user_id` / `order_id`、user 設定時の `user.id`・クライアントの `sentry.replay_id` が既定属性) ※2026-12-14 確認
 
 **出典引用**:
 > "The integration emits application metrics, so rather than hand you a pre-packaged dashboard that answers some questions and needs constant tweaking, you get to build your own."
@@ -462,7 +467,7 @@ async function processOrder(order: Order) {
 
 **バージョン**: @sentry/nextjs 10.25+（`Sentry.metrics.count` / `gauge` / `distribution` と `attributes`）/ @sentry/browser 11+（`bfcacheMetricsIntegration`）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-14
 
 ---
 
@@ -502,6 +507,79 @@ export async function GET() {
 **バージョン**: @vercel/functions 3.9.0+（`metric()`）、Pro / Enterprise の Observability Plus
 **確信度**: 高（Vercel公式changelog・公式ドキュメント）
 **最終更新**: 2026-10-25
+
+---
+
+### 8. 複数ステップのファネルは Sentry の Gauge に「完了したステップ番号」を送り、`user.id` ごとの `max()` で到達段階を測る — Counter の合計で数えない
+
+ウィザード型のフォームや購入フローのような直線的なファネルは、ステップに番号を振り、ユーザーがステップを**完了したとき**だけ `Sentry.metrics.gauge("funnel.<name>.stage", <番号>, { attributes })` を送る。Explore > Metrics で `max()` を `user.id` でグループ化すると各ユーザーの最終到達段階が、`count_unique(user.id)` を `funnel.step` でグループ化するとステップ別の到達人数が出る。`replay.id` でグループ化すると訪問単位になり、離脱した訪問の Session Replay を開いて理由を確認できる。
+
+**根拠**:
+- Counter をユーザーごとに合計すると、ダブルクリックや再訪で同じステップが複数回送られ、実際より先へ進んだように見える。Gauge の `max()` なら同じ番号を何度送っても結果は変わらない（Sentry Blog）
+- ユーザー単位の集計には `user.id` が必要。`Sentry.setUser({ id })` をクライアントとサーバーの両方で呼ぶと、以降のメトリクス・エラー・リプレイに `user.id` が付く。渡すのは `id` だけにし、メール・氏名・IP は送らない（Sentry Blog）
+- ブラウザから送ったメトリクスには、Session Replay が記録中またはバッファ中なら `sentry.replay_id` が自動で付く（Sentry Blog / 公式 docs の既定属性）。最終ステップはサーバー（Server Action など）で確定したときに送り、ブラウザでもサーバーの応答後に同じ番号を送ると、完了した訪問にも replay ID が残る
+- `max()` は選択中の時間範囲だけを見る。範囲の外で先へ進んだユーザーは、範囲内では途中離脱に見える
+- 失敗した「次へ」（バリデーション NG）では何も送らない。送るのは進捗だけにする
+
+**コード例**:
+```ts
+import * as Sentry from "@sentry/nextjs";
+
+// 3 =「your_talk まで完了し abstract は未完了」を意味する
+const SUBMIT_FUNNEL_STEPS = { speaker: 1, event: 2, your_talk: 3, abstract: 4, submitted: 5 } as const;
+type SubmitFunnelStep = keyof typeof SUBMIT_FUNNEL_STEPS;
+
+// ログイン時などに 1 回: id だけを渡す（email / username は渡さない）
+export function identify(userId: string) {
+  Sentry.setUser({ id: userId });
+}
+
+// Good: 完了したステップの番号を Gauge で送る。属性はステップ名とバリアントだけ
+export function trackSubmitFunnelStep(step: SubmitFunnelStep, variant: "ai_helper" | "standard") {
+  Sentry.metrics.gauge("funnel.submit.stage", SUBMIT_FUNNEL_STEPS[step], {
+    attributes: { "funnel.name": "submit", "funnel.step": step, "funnel.variant": variant },
+  });
+}
+
+export function onNext(step: SubmitFunnelStep, isValid: boolean, variant: "ai_helper" | "standard") {
+  if (!isValid) return false; // 失敗した「次へ」は進捗ではないので送らない
+  trackSubmitFunnelStep(step, variant);
+  return true;
+}
+
+// Bad: ステップごとに Counter を足し、ユーザー単位の合計で到達段階を推定する
+// → 再訪・二重送信で過大に数える
+export function trackStepBad(step: SubmitFunnelStep) {
+  Sentry.metrics.count("funnel.submit.step_completed", 1, { attributes: { step } });
+}
+```
+
+| 問い | 集計 | グループ化 |
+|---|---|---|
+| 各ユーザーはどこまで進んだか | `max()` | `user.id` |
+| 各訪問はどこまで進んだか | `max()` | `replay.id` |
+| 各ステップに何人到達したか | `count_unique(user.id)` | `funnel.step` |
+| バリアントで差があるか | `count_unique(user.id)` | `funnel.variant`, `funnel.step` |
+
+**アンチパターン**:
+- ステップの「表示」で送る（到達ではなく閲覧を数えてしまう）
+- `setUser` に email や username も渡す（ファネル分析には `id` だけで足りる）
+- 時間範囲を短く取り、範囲外で完了したユーザーを離脱と判断する
+
+**出典引用**:
+> "A counter could tell us how many people finished each step, but summing it per person counts every time a step is sent, so a double click or a return visit makes it look like they got further than they did."
+> ([Using Application Metrics to understand product adoption](https://blog.sentry.io/using-application-metrics-to-understand-product-adoption/), セクション "Sentry’s Application Metrics") ※2026-12-14に実際にfetch成功
+
+> "Keep in mind, the max() only looks at whatever time range you have selected."
+> ([Using Application Metrics to understand product adoption](https://blog.sentry.io/using-application-metrics-to-understand-product-adoption/), セクション "Tracking a multi-step funnel with Application Metrics") ※2026-12-14に実際にfetch成功
+
+**出典**:
+- [Using Application Metrics to understand product adoption](https://blog.sentry.io/using-application-metrics-to-understand-product-adoption/) (Sentry Blog、Gauge にステップ番号を送り `max()` / `count_unique(user.id)` で集計するファネル計測、`setUser` と `sentry.replay_id`) ※2026-12-14 fetch
+- [Sentry Docs: Metrics（Next.js）](https://docs.sentry.io/platforms/javascript/guides/nextjs/metrics/) (Sentry公式、`Sentry.metrics.gauge` と既定属性 `user.id` / `sentry.replay_id`) ※2026-12-14 確認
+
+**バージョン**: @sentry/nextjs 10.25+（`Sentry.metrics.gauge` と `attributes`）
+**確信度**: 高（提供元 Sentry の公式ブログと公式 docs）
+**最終更新**: 2026-12-14
 
 ---
 
