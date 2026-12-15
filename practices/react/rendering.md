@@ -309,6 +309,7 @@ const HeavyResultList = memo(function HeavyResultList({ query }: { query: string
 - 新規プロジェクトでは `next.config.ts` に `reactCompiler: true` のワンライン設定のみで十分。大規模レガシーコードベースでは `compilationMode: "annotation"` での段階導入が安全
 - 全ファイル一括（`compilationMode: "all"`）は TanStack Table v8・react-hook-form 等の非互換ライブラリが混在する場合に高リスク
 - eslint-plugin-react-hooks の Compiler 系ルール（`purity` / `refs` / `immutability` / `incompatible-library` など。単一の `react-compiler` ルールではなく個別ルールに分かれている）を Oxlint の JS プラグインとして読み込むと、コンパイラ非互換パターンをデプロイ前に静的検出できる
+- `panicThreshold` の既定値は `'none'` で、コンパイルできないコンポーネントはビルドを止めずに**黙ってスキップ**される（公式。本番は `'none'` 推奨、`'critical_errors'` / `'all_errors'` は開発時のデバッグ用）。ビルドが通っても全コンポーネントに適用されたとは限らないので、手動の `memo` / `useMemo` を消す前に Compiler 系 lint ルールと React DevTools の Memo ✨ バッジで対象コンポーネントへの適用を確かめる。props を `items.sort()` で破壊的に変更していたためにコンポーネントごとスキップされ、同じ PR で手動メモ化を消して性能が後退した事例が報告されている
 - `"use no memo";` ディレクティブで非互換ファイルを明示的にオプトアウトでき、互換性の問題範囲を局所化できる
 - **Interior Mutability 問題**: TanStack Table など「参照は安定しているが内部状態を変更する」ライブラリのオブジェクトを子コンポーネントに props として渡すと、Compiler が参照変化を検出できず再レンダリングをスキップする。修正はオブジェクト自体を渡すのをやめ `table.getHeaderGroups()` のような**派生値（新しい参照が生まれる）を props に渡す**こと。`"use no memo"` はこの問題の根本解決にならない
 - 導入前の実装を Compiler の ON/OFF で比較する（テストを両設定で実行し差分を見る）と非互換箇所を見つけやすい。報告された事例では、React Hook Form の `register()` の戻り値（ref コールバック）が Compiler にメモ化され、`reset()` 後に終了アニメーション中の入力欄へ編集値が残った。検証環境は React 19.2.8 / babel-plugin-react-compiler 1.0.0 / React Hook Form 7.82.0 で、他の組み合わせへ一般化しない
@@ -391,13 +392,17 @@ export function Panel({ table }) {
 - [React Compiler 1.0 Is Here — And It Changes Everything You Know About Performance](https://medium.com/@Ardhendu_init_/react-compiler-1-0-is-here-and-it-changes-everything-you-know-about-performance-59a0f5554a36) (Medium、v1.0 stable と新規プロジェクト setup) ※2026-06-17 fetch
 - [React Compiler Broke Our Tables, And "use no memo" Is Not the Fix](https://medium.com/@kshahbaghi/react-compiler-broke-our-tables-and-use-no-memo-is-not-the-fix-f8d849f6eb79) (Medium kshahbaghi、Interior Mutability 問題・派生値を渡すパターン・TanStack Table / react-hook-form 事例) ※2026-06-23 fetch
 - [React Compiler 導入で画面が更新されなくなった話](https://developers.cyberagent.co.jp/blog/archives/67298/) (CyberAgent Developers Blog、ON/OFF 比較と React Hook Form 事例、単一記事) ※2026-11-02 fetch
+- [panicThreshold](https://react.dev/reference/react-compiler/panicThreshold) (React公式、既定値 `'none'` でコンパイルできないコンポーネントをスキップしてビルドを続ける・本番は `'none'`) ※2026-12-15 fetch
+  > "'none' (default, recommended): Skip components that can’t be compiled and continue building"
+- [Your React Compiler Is Opting Out and Not Telling You](https://dev.to/johnnylemonny/your-react-compiler-is-opting-out-and-not-telling-you-3ckl) (dev.to johnnylemonny、スキップされたコンポーネントから手動メモ化を消して後退した事例・lint と DevTools バッジでの確認。記事中の既定値の記述は公式と異なるため公式を正とする) ※2026-12-15 fetch
+  > "That's the part nobody warns you about: compiler coverage is per-component, and the default failure mode is silence."
 
 > "if a library returns a mutable object with a stable reference, do not pass that object as a prop to a child component"
 > ([React Compiler Broke Our Tables, And "use no memo" Is Not the Fix](https://medium.com/@kshahbaghi/react-compiler-broke-our-tables-and-use-no-memo-is-not-the-fix-f8d849f6eb79), セクション "Key Rule") ※2026-06-23に実際にfetch成功
 
 **バージョン**: React 19+, React Compiler 1.0 (stable), Oxlint 0.x
 **確信度**: 高（annotation モードでの段階導入は公式で確認）/ 実測値と Interior Mutability の事例は 中（各 1 記事）
-**最終更新**: 2026-11-02
+**最終更新**: 2026-12-15
 
 ---
 

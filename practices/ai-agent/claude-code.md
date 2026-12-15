@@ -5910,6 +5910,7 @@ Claude Code は同じキーが複数の層にあると、それを設定して�
 - リストは合算されるので、上位のファイルで `allow` を書いても下位の `allow` は消えない。例外として `fallbackModel` は最上位ファイルの値がまるごと使われ、managed が `availableModels` を定義していると下位で足した項目は無視される（公式 docs）
 - 環境変数は層ではなくキーとの組ごとに優先が決まる: シェルで export した `ANTHROPIC_MODEL` はどのファイルの `model` よりも優先され、`--model` はそれらをそのセッションだけ上書きする（公式 docs）
 - 「そのファイルでは設定できない値」がある: `permissions.defaultMode` の `auto` / `bypassPermissions` は project / local の設定からは効かない（user か managed に書くか、`--permission-mode` を使う）。入口によって読む場所自体が違うこともある: VS Code 拡張は開始 permission mode をプロジェクトの `.claude/settings.json` / `.claude/settings.local.json` から**一切読まず**、VS Code のユーザー設定 `claudeCode.initialPermissionMode` で決める（`auto` は受け付けないので、Auto で始めたいときは未設定のまま一度モード表示から選ぶ）。ターミナルと Desktop は CLI と同じ settings ファイルを読む（公式 permission-modes docs）。壊れた JSON のファイルは丸ごとスキップされ、不正なエントリだけのときはその値だけがスキップされる
+- 書ける層がキーごとに限られる値もある: `customHeadersHelper` の Scope は公式 settings reference で "User or managed" とされ、managed settings が `ANTHROPIC_CUSTOM_HEADERS` を設定しているとそれ以外の場所の値は無視される。CI で `claude -p --settings` に書いたヘルパーは 2.1.341 では実行されたが 2.1.345 / 2.1.346 では警告も出ずに実行されず、`~/.claude/settings.json` に絶対パスで書くと届いたと報告されている（モック API での検証。使い回すランナーでは書いたユーザー設定が次のジョブに残る点にも注意）
 - `/status` はキーごとの供給元を示さないため、検証記事では公式の優先順位をスクリプトに写して層ごとの実効値と供給元を出し、Claude Code 2.1.331 の実機挙動と照合する方法が報告されている
 - 権限ルールそのものの評価順（deny → ask → allow）と書式ミスの検出は Rule #55・#61 を参照
 
@@ -5945,13 +5946,18 @@ claude doctor
 **出典**:
 - [Settings files and precedence](https://code.claude.com/docs/en/settings) (Claude Code 公式 docs、"Settings precedence"・"Lists merge instead of overriding"・"Troubleshoot a setting that doesn’t apply") ※2026-11-26 fetch
 - [Claude Code の設定、どの層の値が効いている？ 5 層の優先順位をキー単位で突き止める監査スクリプトと検証ラボ（2026-11-26 検証）](https://qiita.com/akihidem/items/21c95624d729587c0f9b) (Qiita akihidem、公式の優先順位を監査スクリプトに写し、Claude Code 2.1.331 の実機挙動と照合) ※2026-11-26 fetch
+- [Settings reference — customHeadersHelper](https://code.claude.com/docs/en/settings-reference) (Claude Code 公式 docs、Scope が User or managed・`ANTHROPIC_CUSTOM_HEADERS` との関係・v2.1.341+) ※2026-12-15 fetch
+  > "Scope: User or managed. If managed settings set ANTHROPIC_CUSTOM_HEADERS, Claude Code ignores this key outside managed settings."
+- [Claude Code の customHeadersHelper が走らない・効かない原因と直し方（--settings は 2.1.345 以降で無視）](https://qiita.com/nabeyan_dev/items/07628c0364e9d97ea871) (Qiita nabeyan_dev、2.1.340〜2.1.346 での `--settings` / ユーザー設定ごとの実行回数の比較) ※2026-12-15 fetch
+  > "2.1.345 から、--settings で渡したヘルパーは読まれへん。"
+  > (セクション "原因")
 - [Choose a permission mode](https://code.claude.com/docs/en/permission-modes) (Claude Code 公式 docs、VS Code 拡張は開始モードを project settings から読まず `claudeCode.initialPermissionMode` を使う) ※2026-11-28に実際にfetch成功
   > "The extension never reads a project’s .claude/settings.json or .claude/settings.local.json for the starting permission mode."
 - [Claude Code の開始 permission mode を CLI・VS Code・Desktop・Web で揃える：v2.1.283 以降の auto 既定に合わせた設定の置き場所](https://qiita.com/akihidem/items/c871b01cb04f2b57dcae) (Qiita akihidem、入口ごとの開始モードの読み込み元を公式 docs から整理) ※2026-11-28 fetch
 
 **バージョン**: Claude Code v2.1.331 で検証（`modelPicker` は v2.1.242+、`bypassPermissions` を project / local から無効にする挙動は v2.1.257+）
 **確信度**: 高
-**最終更新**: 2026-11-28
+**最終更新**: 2026-12-15
 
 ---
 

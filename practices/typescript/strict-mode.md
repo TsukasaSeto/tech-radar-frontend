@@ -482,7 +482,7 @@ TypeScript 7.0 系のネイティブ（Go 移植）コンパイラでは `target
 - 既定値の変更（6.0 から）のうち実害が出やすいのは `types`（`[]` になる）と `rootDir`（`tsconfig.json` のあるディレクトリになる）。前者は `@types/*` を暗黙に拾っていたプロジェクトで型が一斉に消えるため、`"types": ["node", "jest"]` のように明示列挙する
 - テンプレートリテラル型がサロゲートペアを 1 文字として扱うようになり、`HeadTail<"😀abc">` が 6.x の `["\ud83d", "\ude00abc"]` から `["😀", "abc"]` に変わる。文字列型を 1 文字ずつ分解する型ユーティリティは挙動差分を確認する
 - 7.0 系のリリース実績は 7.0.2（2026-07-08、npm の公開日時）。移行は「まず 6.0 で既定値・非推奨オプションを片付け、その後 7.0 に上げる」順が安全
-- TypeScript 7.0 は API を同梱しておらず（新しい API は 7.1 以降の予定）、`require('typescript')` エントリポイントは `version` / `versionMajorMinor` のみを公開する。`typescript-eslint` はこれを検知して起動時に明示的にエラーを投げるため、素直にバージョンを上げると ESLint が1件も走らなくなる。公式も npm エイリアスで `typescript` を `@typescript/typescript6`（6.0 の API を再エクスポートし、`tsc6` を提供する）に向け、7.0 本体は `@typescript/native` などの別名で入れる構成を案内している
+- TypeScript 7.0 は API を同梱しておらず（新しい API は 7.1 以降の予定）、`require('typescript')` エントリポイントは `version` / `versionMajorMinor` のみを公開する。`typescript-eslint` はこれを検知して起動時に明示的にエラーを投げるため、素直にバージョンを上げると ESLint が1件も走らなくなる。影響するのは lint だけではない: テストコード内で `ts.createSourceFile()` などを呼んで構文木を検査している場合も、7.0 では呼び出し先が無くなる。Dependabot などのメジャー更新 PR を受ける前に、`rg -n "['\"]typescript['\"]|\\b(createSourceFile|createProgram|transpileModule)\\b" .` でテストを含めて Compiler API の利用箇所を洗い出す（型だけの import やコメントも拾い、依存ツール内部の呼び出しは拾えない）。報告された事例では、5.9.3 → 7.0.2 の更新 PR が 3 リポジトリ中 1 つでビルドが Node の型を見つけられないエラー（TS2591）で止まり、そのリポジトリはテストで Compiler API も使っていたため更新を見送った。公式も npm エイリアスで `typescript` を `@typescript/typescript6`（6.0 の API を再エクスポートし、`tsc6` を提供する）に向け、7.0 本体は `@typescript/native` などの別名で入れる構成を案内している
 - 6.0.3 / 6.0.beta の実測検証では、非推奨オプションは「警告」ではなく error として即座にビルドを止める（`baseUrl` なら `error TS5101: Option 'baseUrl' is deprecated and will stop functioning in TypeScript 7.0.`、終了コード 2）。`ignoreDeprecations: "6.0"` を指定すれば 6.0 では抑制できるが、7.0.2 では指定しても怒られもせず単に効かない。削除されたオプションはそれぞれ `error TS5102: Option 'baseUrl' has been removed. Please remove it from your configuration.` のようにエラーになる。「7.0 が来るまでは 6.0 で猶予がある」という前提は成立しない
 - TypeScript公式チームが2026年3月に公開した初期ベンチマークでは、VS Code 10.4倍・Playwright 10.1倍・TypeORM 13.5倍・date-fns 9.5倍・tRPC 9.1倍・rxjs 11.0倍と、プロジェクトごとに8〜13倍台で実測差がある。アーキテクチャは「書き直し」ではなく既存ロジック構造を保った「移植」であるため、コミュニティの再測定値（3〜5倍）との乖離は対象プロジェクトの違いや「型チェックのみ」か「emit込みフルビルド」かという測定条件差に起因する可能性が高い
 
@@ -548,6 +548,9 @@ typescript-eslint が TS 7.0 を拒否する場合は、公式が案内する np
 - [TypeScript 6.0 は「警告」ではなく落ちる](https://zenn.dev/clopy/articles/typescript6-deprecated-tsconfig-already-error) (Zenn、5.9.3/6.0.3/7.0.2 の実機検証で `ignoreDeprecations: "6.0"` が7.0で無効になる点と、TS5101 / TS5102 の出力を確認) ※2026-08-19 fetch、2026-10-25 再確認
 - [TypeScript 7.0 【新機能まとめ】](https://qiita.com/tsubasa_k0814/items/781a2aab64b0289ca750) (Qiita、削除オプションの全量・既定値変更（`types: []` / `rootDir`）・`--builders` / `--singleThreaded`・テンプレートリテラル型の Unicode 対応という追加観点) ※2026-08-28 fetch
 - [microsoft/TypeScript Releases](https://github.com/microsoft/TypeScript/releases) (GitHub、7.0.2 がリリース済みであることを確認。公開日時は npm で 2026-07-08) ※2026-08-28に実際にfetch成功
+- [TypeScript 7.0への更新を、2つのOSSでマージして1つで見送った理由](https://zenn.dev/yusuke_shiki/articles/typescript-7-compiler-api-in-tests) (Zenn yusuke_shiki、テスト内の `ts.createSourceFile()` 利用と更新 PR 前の検索コマンド) ※2026-12-15 fetch
+  > "TypeScript 7.0には、これまでのJavaScript向けコンパイラAPIが同梱されていません。"
+  > (セクション "テストの中でTypeScriptを呼んでいた")
 - [TypeScript 7は本当に10倍速い？ 公式ベンチマークからGo移植の効果を見てみる](https://zenn.dev/pug/articles/typescript-7-native-go) (Zenn、公式初期ベンチマークのプロジェクト別内訳（VS Code 10.4倍〜TypeORM 13.5倍）と「書き直しでなく移植」という設計意図の整理) ※2026-08-30に実際にfetch成功
 
 > "コンパイラと言語サービスが Go にネイティブ移植され、フルビルドが 6.0 比でおおむね 8〜12倍高速に"
@@ -558,7 +561,7 @@ typescript-eslint が TS 7.0 を拒否する場合は、公式が案内する np
 
 **バージョン**: TypeScript 6.0+（非推奨オプションが即エラー化・既定値の変更）/ 7.0（2026-07-08 公式発表。`ignoreDeprecations` は効かない。7.0.2 が同日に npm で公開）
 **確信度**: 高（削除・非推奨オプション、既定値の変更、エイリアス構成は公式リリースノートとブログで確認）/ 高速化の数値と診断コードは 中（情報源間で 3〜4倍・4〜5倍・8〜12倍・8〜13倍・10倍と食い違い、診断コードは 1 記事の実測）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-15
 
 ---
 

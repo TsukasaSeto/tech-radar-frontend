@@ -224,9 +224,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 モーダルダイアログの実装には `<div>` + z-index の手動制御ではなく、
 HTMLネイティブの `<dialog>` 要素と `showModal()` メソッドを使う。
+外側クリックで閉じる（light dismiss）挙動も JavaScript で `click` 座標を判定せず、`closedby="any"` で宣言する（`closerequest` は Esc などのクローズ要求だけ、`none` は自前の UI だけで閉じる）。
 
 **根拠**:
 - ブラウザがフォーカストラップ・Escapeキー・`::backdrop` を自動的に提供する
+- `closedby` は light dismiss・プラットフォームのクローズ要求（Esc / 戻るジェスチャー）・開発者が用意した手段の 3 つのうち、どれで閉じられるかを指定する。無効値・未指定のときは `showModal()` で開いたら `closerequest`、それ以外は `none` として振る舞う（MDN）。Safari 27.3 が `closedby` と `CloseWatcher` を実装したと報告されているが、他ブラウザの対応状況は記事では触れられていないため、導入前に対応表で確認する
 - `aria-modal` などのARIA属性を手動管理する必要がなく、セマンティクスが保証される
 - Chrome 37+、Firefox 98+、Safari 15.4+ で完全サポート済み（top-layer に配置され z-index 不要）
 
@@ -244,6 +246,9 @@ HTMLネイティブの `<dialog>` 要素と `showModal()` メソッドを使う�
     </form>
   </div>
 </dialog>
+
+<!-- Good: 外側クリック・Esc の両方で閉じる（座標判定の JS は不要） -->
+<dialog id="filter-dialog" closedby="any">…</dialog>
 
 <!-- Bad: div でモーダルを自作（フォーカス管理・z-index・ARIA を全手動） -->
 <div class="modal-overlay" style="z-index: 9999;" role="dialog" aria-modal="true">
@@ -278,10 +283,15 @@ function ConfirmDialog({ open, onClose, ...rest }: Props) {
 **出典**:
 - [The dialog element - HTML Living Standard](https://html.spec.whatwg.org/multipage/interactive-elements.html#the-dialog-element) (WHATWG)
 - [MDN: `<dialog>`: The Dialog element](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/dialog) (MDN Web Docs)
+- [`<dialog>`: The Dialog element — closedby](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog) (MDN、`closedby` の 3 値と未指定時の既定) ※2026-12-15 fetch
+  > "The dialog can be dismissed using any of the three methods."
+- [Safari 27.3 puts logic in your CSS and light dismiss on your dialogs](https://dev.to/leobaniak/safari-273-puts-logic-in-your-css-and-light-dismiss-on-your-dialogs-5801) (dev.to Leo、Safari 27.3 での `closedby` / `CloseWatcher` 実装の報告) ※2026-12-15 fetch
+  > "closedby="any" closes on a click outside and on close requests like pressing Escape"
+  > (セクション "Dialogs and tooltips with less JavaScript")
 
-**バージョン**: Chrome 37+, Firefox 98+, Safari 15.4+
+**バージョン**: Chrome 37+, Firefox 98+, Safari 15.4+（`closedby` は Safari 27.3+ と報告。他ブラウザは要確認）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-15
 
 ---
 
