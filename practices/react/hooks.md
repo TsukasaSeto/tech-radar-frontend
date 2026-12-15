@@ -437,3 +437,78 @@ function TabPanel({ activeTab }: { activeTab: string }) {
 公式ドキュメントは「Effects are caused by rendering itself, not by a particular event」と明確に定義し、ユーザーのボタンクリック・フォーム送信などのインタラクションに伴う副作用（通知表示・APIコール）は必ずイベントハンドラーに置くべきと述べている。Effects チェーン（state 変化 → Effect → state 変化 → Effect...）は中間レンダリングが増え、デバッグが困難になるため避けるべきパターンとして明示されている。
 
 **確信度**: 既存（高）→ 高（公式文書で実証済み）
+
+### 8. `useEffect` は「独立した同期処理」1 つにつき 1 つ書く — 依存値が違う処理は分け、購読先が接続に依存する処理は 1 つにまとめる
+
+同じタイミングで動かしたいという理由だけで、別の外部システムとの同期を既存の `useEffect` に足さない。削除しても他方が壊れない処理（チャット接続と休憩通知のタイマー、接続と訪問ログ）は別々の `useEffect` にする。逆に、WebSocket の生成とその `message` 購読のように、購読対象が接続そのものに依存する処理は 1 つの `useEffect` にまとめ、`useRef` で別のエフェクトへ参照を受け渡さない。依存配列が同じかどうかではなく、「1 つの同期処理か」で境界を決める。
+
+**根拠**:
+- React 公式は各エフェクトを独立した同期処理として扱うよう求め、無関係なロジックを既存エフェクトに足すと、後で依存値を足して再同期したときに意図しない処理（例: 同じ部屋への訪問ログの再送）まで再実行されると説明している
+- 同じ公式ページは、まとまったロジックを複数のエフェクトに分けると「見た目は整うが保守が難しくなる」とし、判断基準をコードの見た目ではなく処理が同じか別かに置いている
+- Zenn の記事は、接続とタイマーを 1 つのエフェクトにまとめると通知間隔の変更だけで再接続が起き、逆に WebSocket 生成と購読を分けると `socketUrl` 変更時に新しいソケットへハンドラが登録されない、という両方向の不具合を示している
+
+**コード例**:
+```tsx
+'use client';
+import { useEffect } from 'react';
+
+// Good: 依存値が異なる独立した同期処理は分ける
+function ChatRoom({ roomId, intervalMs }: { roomId: string; intervalMs: number }) {
+  useEffect(() => {
+    const connection = createConnection(roomId);
+    connection.connect();
+    return () => connection.disconnect();
+  }, [roomId]); // roomId が変わったときだけ再接続
+
+  useEffect(() => {
+    const id = setInterval(() => showToast('そろそろ休憩しましょう'), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]); // 間隔を変えても接続は維持される
+  // ...
+}
+
+// Good: 購読対象が接続に依存するなら 1 つの同期処理としてまとめる
+function Notifications({ socketUrl }: { socketUrl: string }) {
+  useEffect(() => {
+    const socket = new WebSocket(socketUrl);
+    const handleMessage = (event: MessageEvent) => {
+      if (typeof event.data === 'string') showToast(event.data);
+    };
+    socket.addEventListener('message', handleMessage);
+    return () => {
+      socket.removeEventListener('message', handleMessage);
+      socket.close();
+    };
+  }, [socketUrl]);
+  return null;
+}
+
+// Bad: 独立した処理を 1 つにまとめる（intervalMs の変更だけで再接続が起きる）
+// useEffect(() => { connect(roomId); const id = setInterval(...); return () => { ... }; }, [roomId, intervalMs]);
+
+// Bad: 生成と購読を分け、useRef で受け渡す（socketUrl が変わっても購読側は再実行されない）
+// useEffect(() => { socketRef.current = new WebSocket(socketUrl); ... }, [socketUrl]);
+// useEffect(() => { socketRef.current?.addEventListener('message', ...); ... }, []);
+```
+
+**アンチパターン**:
+- 「同じ `roomId` に依存しているから」という理由だけで、互いに独立した外部システムとの同期を 1 つのエフェクトにまとめる
+- エフェクト間でインスタンスを受け渡すために `useRef` を使う（受け取る側が再同期のタイミングを失う）
+
+**出典引用**:
+> "Each Effect in your code should represent a separate and independent synchronization process."
+> ([Lifecycle of Reactive Effects](https://react.dev/learn/lifecycle-of-reactive-effects), セクション "Each Effect represents a separate synchronization process") ※2026-12-15に実際にfetch成功
+
+> "あくまで、一つの独立した同期処理として捉えることができるかどうか に着目して useEffect の分割境界を考えることが重要です。"
+> ([useEffect は経験則に頼らず「外部システムとのやり取りのパターン」に応じて使おう](https://zenn.dev/calloc134/articles/react-side-effect-patterns), セクション "useEffect の分割境界を判断するための指標") ※2026-12-15に実際にfetch成功
+
+**出典**:
+- [Lifecycle of Reactive Effects](https://react.dev/learn/lifecycle-of-reactive-effects) (React 公式、エフェクトごとに独立した同期処理を表す・まとまったロジックを分けない) ※2026-12-15 fetch
+  > "if you split up a cohesive piece of logic into separate Effects, the code may look “cleaner” but will be more difficult to maintain."
+- [useEffect は経験則に頼らず「外部システムとのやり取りのパターン」に応じて使おう](https://zenn.dev/calloc134/articles/react-side-effect-patterns) (Zenn calloc134、接続とタイマー / WebSocket と購読の分割・統合の具体例) ※2026-12-15 fetch
+
+**バージョン**: React 16.8+（Hooks）
+**確信度**: 高
+**最終更新**: 2026-12-15
+
+---
