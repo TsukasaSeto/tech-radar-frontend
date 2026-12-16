@@ -168,6 +168,7 @@ git diff package-lock.json
 - Dependabot は GitHub 公式、設定がシンプル。Renovate は柔軟だが設定が複雑
 - バージョン更新 PR は `groups` でエコシステムごとに1本へまとめ、`interval` を `daily` から `monthly` に落とすとレビュー負荷を大きく下げられる。ただしこれは version-update（バージョン追従）の頻度であり、セキュリティ修正 PR は脆弱性の公開と同時に独立してトリガーされるため、この間隔設定では遅延しない
 - セキュリティ修正 PR が「脆弱性の公開と同時」に出るのは GitHub Advisory Database に reviewed 状態で掲載されて以降の話で、メンテナの公表からその掲載までにはラグがある（Next.js の 2026-10-14 公表分が 10-20 時点でも未掲載、2026-08 以降の掲載中央値は 7〜14 日）ため、公表を知ったら GHSA ID で `github.com/advisories/<GHSA ID>` を自分で引き、404 なら Dependabot alert / PR は出ない前提で手動パッチ適用を検討する。同じラグは `npm audit` にも出る: リポジトリで公表済みの Vite の Critical アドバイザリ（GHSA-p4f5-76q4-ffq7）が、グローバル Advisory DB への照会で 404 だった日に、プライベート・公開どちらのレジストリに対する `npm audit --json` にも出なかったと報告されている。`npm audit` の結果は「その時点で監査サービスが把握している脆弱性」であり、出なかったことを対応不要の根拠にしない
+- このラグは設定では埋まらない。公式 docs は unreviewed の advisory（NVD から自動取り込みされたもの）について Dependabot alert を作らないと明記しており、レビュー前の advisory をアラートにする設定も webhook もないと報告されている（Vite の Critical GHSA-p4f5-76q4-ffq7 は 11/10 公表・12/1 アラート化）。重要な依存は SBOM から上流リポジトリを特定し、`GET /repos/{owner}/{repo}/security-advisories` でリポジトリ公表分を定期取得して reviewed 前の advisory を拾う
 - Dependabot は定期スキャンせず、新規 advisory 追加時と依存グラフ変更時にだけ走る。alert が出ても security updates 無効・lockfile 非管理・既存 PR・PR 上限・advisory に fixed version なし、のいずれかで PR が作られないことがある
 - 当面採用しない更新（例: `@types/node` の次期メジャー、`next` の semver-major）は `ignore` に入れて閉じた PR が再作成されるのを防ぎ、**無視理由と追跡 Issue をコメントで残して**設定の形骸化を避ける。`groups` を `dependency-type: production` / `development` の2つにするとレビュー対象を最大2本に抑えられる
 - Renovate は GitHub 以外に GitLab / Bitbucket / Azure DevOps など複数プラットフォームに対応し、90 以上のパッケージマネージャーをサポートする。マルチプラットフォーム運用や npm 以外のエコシステムを広く自動更新したい場合は Renovate が優位、GitHub 単体で追加セットアップなしに始めたい場合は Dependabot が優位という判断軸になる
@@ -291,13 +292,19 @@ updates:
   > 「11月12日に同じGHSA IDをGitHubのグローバルAdvisory DatabaseのAPIで照会したところ、応答は404でした。」
 
 - [pnpm + Renovate で役割を分けて、依存パッケージを守るモノレポ運用](https://zenn.dev/reality_tech/articles/pnpm-renovate-202612) (Zenn / REALITY Tech、Renovate と pnpm の待機期間を同じ長さにすると lockfile 更新が境目で失敗し、Renovate 側を長くした) ※2026-12-03 fetch
+- [GitHub Advisory Database](https://docs.github.com/en/code-security/concepts/vulnerability-reporting-and-management/github-advisory-database) (GitHub 公式 docs、unreviewed の advisory では Dependabot alert を作らない) ※2026-12-16に実際にfetch成功
+  > "Dependabot doesn't create Dependabot alerts for unreviewed advisories as this type of advisory isn't checked for validity or completion."
+  > (セクション "Unreviewed vulnerability advisories")
+- [ご存知ですか？Dependabotのアラートが来るまでにAdvisoryが公開されてから１ヶ月以上かかることがあることを](https://zenn.dev/nishino_hiroki/articles/c4f1635136cda5) (Zenn、Vite の Critical が公表から約 3 週間後にアラート化、レビュー前 advisory を API で集める手順) ※2026-12-16に実際にfetch成功
+  > "Dependabotのアラートになるのは、reviewedのAdvisoryだけです。"
+  > (セクション "2種類のAdvisory")
   > 「Renovate が待つのは、更新しようとしているパッケージそのものです。一方、pnpm は lockfile に入るすべてのバージョンを検査します。」
 > "Dependabot security updates are raised as soon as a vulnerability with a fix is disclosed, independent of your schedule"
 > ([Tame Dependabot: Group your updates, slow the cadence, keep security fast](https://github.blog/security/supply-chain-security/tame-dependabot-group-your-updates-slow-the-cadence-keep-security-fast/), セクション "Security Prioritization") ※2026-07-29に実際にfetch成功
 
 **バージョン**: Renovate v37+, Dependabot v2
 **確信度**: 高
-**最終更新**: 2026-12-03
+**最終更新**: 2026-12-16
 
 ---
 
@@ -1226,6 +1233,7 @@ Next.js は 2026-07-13 に、それまでの unscheduled ad-hoc パッチ運用�
 - 2026-10-27 の事前告知は、11/3（火）の月次リリースで medium 7 件を修正すると予告し、詳細アドバイザリ・影響バージョン・手順はリリースと同時に公開するとした。深刻度が medium でも、告知日から公開日までに検証環境と担当を確保し、公開後に対象バージョンを確認してから適用する
 - 2026-11-03 の月次リリース（v16.4.5 / v15.5.29）は、予告の「medium 7 件」より重い **High 1 件 + Medium 6 件**（計 7 件）だった。High は `unstable_cache` と `use cache` を併用した際のテナント間キャッシュ漏えい（GHSA-mfr8-8qww-v76h）で、残りも `use cache` のキャッシュ識別・Edge ルートの `x-middleware-set-cookie`・Image Optimization の SVG 判定など。事前告知の最大深刻度は変わりうるため、公開当日にアドバイザリを読み直して緊急度を再判定する（キャッシュ側の対策は `nextjs/caching.md` Rule #12）
 - 2026-12-01 の事前告知は、12/15（火）の月次リリースで high 8・medium 1・low 1 件（Vercel の Next.js 統合の medium 1 件も同時）を修正すると予告し、修正は 12/2 に出る 16.5.0 以降の **16.5.x 系に載る**と明記した。マイナー更新の検証に時間がかかるチーム向けに、通常 1 週間の予告を 2 週間にしている。修正が最新マイナーの系列に載るため、マイナー版の更新を後回しにしているチームはパッチ日までにマイナー更新の検証を済ませておく
+- 2026-12-15 の月次リリースは v16.5.2 / v15.5.31 で、予告に数えていた 2 件は Proxy バイパスとして脆弱性から外され（Proxy バイパスは今後バグとして通常リリースで直す方針）、High 5・Medium 3 件の修正になった。影響条件は設定依存のものが多い（`distDir` を静的配信のルートと重ねると Server Action の暗号鍵が露出する、HEAD を明示しないストリーミング GET Route Handler の DoS、攻撃者が影響を与える `<Link>` 先の prefetch による XSS など）。件数が予告から減っても、自アプリの設定と照合して当日中に更新する（Route Handler 側の対策は `nextjs/routing.md` #15、Proxy の扱いは `nextjs/middleware.md` #1）
 
 **運用への組み込み方**:
 - Next.js Blog（`https://nextjs.org/blog`）を月次で確認するプロセスを CI/リリース計画に組み込む（Renovate/Dependabot の自動 PR だけに頼らず、深刻度と告知内容を人が確認する）
@@ -1252,6 +1260,9 @@ Next.js は 2026-07-13 に、それまでの unscheduled ad-hoc パッチ運用�
 - [Next.js Security Update for a Critical Upstream Issue](https://nextjs.org/blog/nextjs-security-update-september-22-2026) (Next.js 公式ブログ、`next/og` RCE の out-of-band 緊急パッチの実例) ※2026-09-23 fetch
 - [September 2026 Security Release](https://nextjs.org/blog/september-2026-security-release) (Next.js 公式ブログ、9/30 リリースで修正された 7 件（high 1・medium 5・low 1）と `next dev` MCP エンドポイントの修正) ※2026-09-30 fetch
 - [November 2026 Security Release](https://nextjs.org/blog/november-2026-security-release) (Next.js 公式ブログ、v16.4.5 / v15.5.29 で High 1 件・Medium 6 件を修正。予告時の「medium 7 件」から最大深刻度が上がった) ※2026-11-03 fetch
+- [December 2026 Security Release](https://nextjs.org/blog/december-2026-security-release) (Next.js 公式ブログ、v16.5.2 / v15.5.31 で High 5・Medium 3 件を修正。予告に数えた Proxy バイパス 2 件は脆弱性から外した) ※2026-12-16に実際にfetch成功
+  > "Updates are now available in v16.5.2 (Active LTS) and v15.5.31 (Maintenance LTS) to address these issues."
+  > (冒頭段落)
 - [Upcoming Next.js December Security Release](https://nextjs.org/blog/upcoming-nextjs-security-release-december-2026) (Next.js 公式ブログ、12/15 に high 8 件を含む月次リリースを 2 週間前に予告。修正は 16.5.x 系) ※2026-12-02 fetch
   > "Please note: we expect to release Next.js 16.5.0 on Wednesday, December 2. This means that the security patch will be on the 16.5.x line."
   > (セクション "Upcoming December release")
@@ -1266,9 +1277,9 @@ Next.js は 2026-07-13 に、それまでの unscheduled ad-hoc パッチ運用�
   > "Releases now come out roughly once a month and are announced in advance, so you can plan your upgrades, and hosting providers can put protections in place before details go public."（セクション "Trail of Bits engagement"）
   > "Starting in Next.js 16.4, next dev and next build tell you when the version you're running is affected by a known vulnerability."（セクション "Keeping your apps secure"）
 
-**バージョン**: Next.js 16.2+ / 15.5+（2026-11-03 時点の修正版は 16.4.5 / 15.5.29（10-14 は 16.4.1 / 15.5.28）。`next/og` の Node.js `ImageResponse` RCE 対策は 16.3.6 以降で 15.x は対象外）
+**バージョン**: Next.js 16.2+ / 15.5+（2026-12-15 時点の修正版は 16.5.2 / 15.5.31（11-03 は 16.4.5 / 15.5.29、10-14 は 16.4.1 / 15.5.28）。`next/og` の Node.js `ImageResponse` RCE 対策は 16.3.6 以降で 15.x は対象外）
 **確信度**: 高
-**最終更新**: 2026-12-02
+**最終更新**: 2026-12-16
 
 ---
 

@@ -402,12 +402,14 @@ export { handler as GET, handler as POST };
 ### 7. AIエージェント向けAPI（WebMCP等）は全ツールを常時公開せず、状態遷移に応じてツールを段階的に開示する
 
 エージェントが操作するツール群（WebMCP のようなブラウザ内ツールスキーマを含む）を、アプリの現在状態に関わらず一括で公開すると、エージェントが無効な操作を選びうる余地が増え、判断コストも上がる。代わりに、その時点で実際に実行可能な操作に対応するツールだけを公開し、状態が変わればツール一覧自体を差し替える。
+WebMCP の imperative API では、ツールの取り下げは `registerTool()` に渡した `AbortSignal` の abort だけで行う（`unregisterTool()` は削除済み）。Next.js では Client Component の `useEffect` で登録し、クリーンアップで abort すれば、状態に応じた差し替えがコンポーネントのマウント / アンマウントと一致する。
 
 **根拠**:
 - Stripe は Checkout フローに WebMCP を実装する際、「ページはその時点の状態で意味のあるツールとパラメータだけを公開する」設計（progressive tool disclosure）を採用した
 - 具体的には、決済手段選択前後でフォーム入力ツールのスキーマ（表示されているフィールドのみ）が変わり、必須項目がすべて埋まるまで `submit_payment` ツール自体を公開しない
 - 6モデル・60回のテストで、素朴なブラウザ操作の自動化と比較して **トークン消費 42% 減・ツール呼び出し回数 38% 減・完了時間 39% 短縮（約60秒短縮）** を達成し、チェックアウト完了率は両条件とも100%だった
 - 「無効な選択肢を隠す」というUI設計原則を、人間向けUIだけでなくエージェント向けAPI（ツールスキーマ)の設計にもそのまま適用できることを示す実例
+- Vercel ブログによると、WebMCP は Chrome / Edge の origin trial 段階で、`navigator.modelContext` は Chrome 152 で `document.modelContext` に置き換わり、`unregisterTool()` は Chrome 148 で `AbortSignal` に置き換わった。API が変わり続けているため、`document.modelContext` の有無で分岐する progressive enhancement として登録し、未対応ブラウザでは登録を丸ごと飛ばす。`registerTool()` は名前の重複や不正なスキーマで reject するので `catch` する
 
 **コード例**:
 ```text
@@ -420,6 +422,35 @@ tools = [select_payment_method, fill_card_form, fill_address_form, submit_paymen
 // 3. 必須項目が全て埋まった後 → submit_payment を公開
 ```
 
+```tsx
+// components/submit-payment-tool.tsx — 状態に応じて登録し、アンマウントで取り下げる
+'use client';
+import { useEffect } from 'react';
+
+export function SubmitPaymentTool({ onSubmit }: { onSubmit: () => Promise<string> }) {
+  useEffect(() => {
+    if (!document.modelContext) return; // 未対応ブラウザでは登録しない
+    const controller = new AbortController();
+    document.modelContext
+      .registerTool(
+        {
+          name: 'submit-payment',
+          description: 'Submit the payment after all required fields are filled',
+          async execute() {
+            return await onSubmit();
+          },
+        },
+        { signal: controller.signal },
+      )
+      .catch((error) => console.error('Failed to register submit-payment:', error));
+    return () => controller.abort(); // abort が唯一の取り下げ手段
+  }, [onSubmit]); // onSubmit は親で useCallback し、毎レンダーの再登録を防ぐ
+  return null;
+}
+
+// 親: 必須項目が埋まったときだけ描画する → {isComplete && <SubmitPaymentTool onSubmit={submit} />}
+```
+
 **出典引用**:
 > "the page only exposes only the tools and parameters that are relevant in its current state"
 > ([How Stripe is designing Checkout for AI agents](https://stripe.dev/blog/how-stripe-is-designing-checkout-for-ai-agents), Stripe Engineering Blog, セクション "Reveal tools as they become actionable") ※2026-09-23に実際にfetch成功
@@ -429,10 +460,13 @@ tools = [select_payment_method, fill_card_form, fill_address_form, submit_paymen
 
 **出典**:
 - [How Stripe is designing Checkout for AI agents](https://stripe.dev/blog/how-stripe-is-designing-checkout-for-ai-agents) (Stripe Engineering Blog 公式、WebMCP実装とprogressive tool disclosureのベンチマーク結果) ※2026-09-23 fetch
+- [Making the web agent-native with WebMCP](https://vercel.com/blog/making-the-web-agent-native-with-webmcp) (Vercel 公式ブログ、`document.modelContext.registerTool()` と `AbortSignal` による取り下げ、Next.js の `useEffect` での登録、ブラウザ対応状況と feature detection) ※2026-12-16に実際にfetch成功
+  > "Aborting the signal is the only way to unregister a tool."
+  > (セクション "What are the two WebMCP APIs?")
 
-**バージョン**: WebMCP（Stripe Checkout、2026-09時点の実装）
+**バージョン**: WebMCP（Stripe Checkout、2026-09時点の実装。`document.modelContext` は Chrome 152+、origin trial は Chrome 149〜162）
 **確信度**: 高
-**最終更新**: 2026-09-23
+**最終更新**: 2026-12-16
 
 ---
 

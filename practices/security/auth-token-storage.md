@@ -398,6 +398,7 @@ CSRF 対策が拒否できるのは「ブラウザが本人の Cookie 付きで�
 - OWASP Cheat Sheet は新規実装に Signed Double-Submit Cookie を推奨している。サーバー側の秘密鍵で「セッションに依存する値 + ランダム値」の HMAC-SHA-256 を計算してトークンにするため、サーバー側にトークンを保存する必要がなく、ログアウト等でセッションが切れれば同時にトークンも無効化できる。署名なし・セッション非結合の naive Double-Submit Cookie は、対象ドメインに Cookie を書ける攻撃者にバイパスされる
 - トークンの Cookie には `__Host-` 接頭辞を付ける。`Secure`・`Path=/`・`Domain` なしが強制され、他のサブドメインから上書きできなくなる
 - OWASP Cheat Sheet Series 本体も 2026-08-13 の改訂で「`SameSite` は CSRF トークンの代替ではなく defense in depth の一層として扱う」と明記を強化した。`SameSite=Strict` は top-level cross-site navigation を除外し、`SameSite=Lax` は safe HTTP メソッドの top-level cross-site navigation のみ許可する、という属性ごとの挙動差を公式ドキュメントが明示的に区別している
+- 状態変更リクエストでは `Sec-Fetch-Site` も見て、`cross-site` を拒否する層を足せる（`same-origin` / `none` は許可、`same-site` はサブドメインを信頼するかで決める）。MDN は Fetch Metadata を Baseline Widely available としているが、ヘッダーはブラウザしか付けないため、ヘッダーがないリクエストは `Origin` と `Host` の比較にフォールバックする。個人ブログでは SameSite + Fetch Metadata + Origin 比較を主軸にする構成も紹介されているが、このルールでは `Lax` の場合のトークン必須を変えず、Fetch Metadata は defense in depth の一層として扱う
 
 **コード例（Signed Double-Submit Cookie: セッション結合 + `__Host-` 接頭辞）**:
 ```ts
@@ -560,6 +561,10 @@ export async function deletePost(id: string) {
 - [web.dev: Schemeful Same-Site](https://web.dev/articles/schemeful-samesite) (web.dev)
 - [OWASP Cheat Sheet に見る CSRF 対策トークンの作り方](https://zenn.dev/natsubate/articles/b2ec11005901a2) (Zenn、Signed Double-Submit Cookie の HMAC 署名によるステートレス実装の解説) ※2026-08-05に実際にfetch成功
 - [OWASP CheatSheetSeries commit: docs: qualify SameSite cookie guidance (#2362)](https://github.com/OWASP/CheatSheetSeries/commit/7deb20b3217026015921ee88293bb7384b30247d) (OWASP 公式リポジトリ、SameSite の位置づけを defense in depth として明文化した改訂) ※2026-08-13に実際にfetch成功
+- [Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site) (MDN、Baseline Widely available。別サイトからのリクエストでは `cross-site` になり、サーバーが受け入れるか拒否するかを選べる) ※2026-12-16に実際にfetch成功
+- [2026 年の CSRF 対策](https://zenn.dev/tee_talog/articles/adc6029a9841eb) (Zenn、Fetch Metadata の判定値と、ヘッダーのないリクエストを Origin 比較にフォールバックする構成。個人の見解として紹介) ※2026-12-16に実際にfetch成功
+  > "Sec-Fetch-Site が same-origin や none は問題なく、cross-site は NG"
+  > (セクション "5: Fetch metadata request header のチェック")
 
 > "この Signed Double-Submit Cookie ではサーバ側で保存する必要がない。"
 > ([OWASP Cheat Sheet に見る CSRF 対策トークンの作り方](https://zenn.dev/natsubate/articles/b2ec11005901a2), セクション "メリット") ※2026-08-05に実際にfetch成功
@@ -569,7 +574,7 @@ export async function deletePost(id: string) {
 
 **バージョン**: Next.js 16+（`unauthorized()` / `forbidden()` は `experimental.authInterrupts` が前提）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-16
 
 ---
 

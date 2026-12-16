@@ -1602,3 +1602,72 @@ jobs:
 **最終更新**: 2026-12-10
 
 ---
+
+### 18. `schedule` トリガーは遅延・欠損を前提に、毎時 00 分を避けて `timezone` を明示し、取りこぼした枠はジョブ側の判定で回収する
+
+GitHub Actions の `on.schedule` は時刻の保証ではない。負荷が高い時間帯（毎時 00 分を含む）には遅れ、負荷が十分に高いとキュー内のジョブが捨てられることがある。分を 00 以外にずらし、`timezone` に IANA 名を書いて UTC からの手計算をやめる。「N 日ごと」のような間隔は cron の日付欄（`*/3`）で表さず、毎日起動してジョブの中で基準日からの経過日数で対象かどうかを決める。起動が 1 回欠けても、次の起動で直近の未処理枠を拾えるようにしておく。
+
+**根拠**:
+- 公式: `schedule` は高負荷時に遅延し、毎時 00 分は高負荷の時間帯に含まれる。負荷が十分高ければキュー内のジョブがドロップされることもあり、遅延を減らすには毎時の別の分に設定するよう求めている
+- 公式: 既定は UTC で、`timezone` に IANA タイムゾーン文字列を指定できる。夏時間のあるタイムゾーンでは、spring-forward で飛ばされた時刻の実行は次の有効な時刻に繰り下がる。実行されるのは既定ブランチの最新コミット、最短間隔は 5 分
+- 公式: public リポジトリでは 60 日間リポジトリの活動がないと scheduled workflow が自動で無効になる。長く触らない定期実行を public リポジトリに置くなら、無効化を検知する仕組みか別の起動手段を用意する
+- cron の日付欄は「月の何日か」なので、`*/3` は月ごとに 1, 4, 7, …, 31 日を選び、月替わりで連日実行になる（Qiita Tao-pyth の検証）。毎日起動して経過日数 `// 3` で枠番号を出し、最後に成功した枠番号と比べれば、月をまたいでも基準日がずれず、欠けた起動の分も次の起動で回収できる
+- 遅延・欠損が許されない処理は、`schedule` ではなく外部の定刻スケジューラ（AWS EventBridge Scheduler / Cloud Scheduler など）から `workflow_dispatch` を起動する構成が勧められている（Qiita Ryanxxyy）。この場合も実行の記録と再実行の判断はジョブ側に持たせる
+
+**コード例**:
+```yaml
+# .github/workflows/report.yml
+on:
+  schedule:
+    # Good: 00 分を避け、日本時間で毎日起動する（間隔の判定はジョブ側）
+    - cron: '23 4 * * *'
+      timezone: 'Asia/Tokyo'
+  workflow_dispatch: # 取りこぼし時の手動起動・外部スケジューラからの起動用
+
+# Bad: 毎時 00 分に集中させ、UTC からの手計算と日付欄の */3 で「3 日ごと」を表す
+# on:
+#   schedule:
+#     - cron: '0 19 */3 * *'
+```
+
+```python
+# scripts/pending_slot.py — 基準日から 3 暦日ごとの枠のうち未処理の直近枠を返す
+from datetime import date
+
+ANCHOR = date(2027, 1, 28)
+INTERVAL_DAYS = 3
+
+def pending_slot(today: date, last_success: int | None) -> int | None:
+    age = (today - ANCHOR).days
+    if age < 0:
+        return None
+    slot = age // INTERVAL_DAYS
+    if last_success is not None and slot <= last_success:
+        return None  # 処理済み
+    return slot  # 前回の起動が欠けていても直近の枠を拾う
+```
+
+**アンチパターン**:
+- `schedule` の起動時刻を締め切りのある処理（請求・監査・定時通知）の保証として扱う
+- 未処理の枠を記録せず「今日が対象日なら処理する」だけで判定し、対象日の起動が欠けたら次の枠まで何もしない
+- 全期間分が必要な処理（請求など）で、直近 1 枠だけを回収する判定を使う（未処理の枠を別途記録して順に処理する）
+
+**出典引用**:
+> "The schedule event can be delayed during periods of high loads of GitHub Actions workflow runs. High load times include the start of every hour. If the load is sufficiently high enough, some queued jobs may be dropped."
+> ([Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), セクション "schedule") ※2026-12-16に実際にfetch成功
+
+> "毎日起動し、処理対象かどうかをプログラム側で判定すると、月をまたいでも基準日が変わりません。"
+> ([GitHub Actionsの */3 はなぜ月末にずれるのか：3暦日ごとの処理と実行漏れ対策](https://qiita.com/Tao-pyth/items/3862e32c02aed437c685), セクション "月が替わると */3 の数え直しが起きる") ※2026-12-16に実際にfetch成功
+
+**出典**:
+- [Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) (GitHub 公式 docs、`schedule` の遅延・ドロップ、`timezone`、DST の繰り下げ、60 日で無効化、最短 5 分) ※2026-12-16に実際にfetch成功
+  > "By default, scheduled workflows run in UTC. You can optionally specify a timezone using an IANA timezone string for timezone-aware scheduling."
+- [GitHub Actionsの */3 はなぜ月末にずれるのか：3暦日ごとの処理と実行漏れ対策](https://qiita.com/Tao-pyth/items/3862e32c02aed437c685) (Qiita、日付欄 `*/3` の月替わりのずれと、経過日数での枠判定・直近の未処理枠の回収。合成データでの判定検証) ※2026-12-16に実際にfetch成功
+- [GitHub Actions の cron（schedule）が遅れる・60日で止まる原因と定刻実行の対策](https://qiita.com/Ryanxxyy/items/7a6d0add55ee50cd57e7) (Qiita、00 分を避ける・`timezone: 'Asia/Tokyo'`・外部スケジューラから `workflow_dispatch` を起動する構成) ※2026-12-16に実際にfetch成功
+  > "注意点として、0 分ちょうどを避けて 7 9 * * 1-5 や 13 9 * * 1-5 のようにずらすだけでも遅延はかなり減ります。"
+
+**バージョン**: GitHub Actions（`timezone` キーは 2026-12-16 時点の公式 docs に記載）
+**確信度**: 高（遅延・ドロップ・`timezone`・60 日の無効化は GitHub 公式。日付欄のずれと枠判定は異なる著者の 2 記事 + コード例）
+**最終更新**: 2026-12-16
+
+---
