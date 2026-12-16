@@ -869,3 +869,78 @@ export default {
 **最終更新**: 2026-12-08
 
 ---
+
+### 15. ストリーミングを返す GET Route Handler には本文なしの `HEAD` を明示し、本文は `pull()` で消費に合わせて生成する（December 2026 Security Release の DoS 対策）
+
+`ReadableStream` を返す GET Route Handler で `HEAD` を定義しないと、HEAD リクエストは Next.js の自動 HEAD 処理に回る。このとき `start()` の中で消費を待たずに `enqueue` し続ける実装だと、認証なしの HEAD リクエストで際限なくメモリを確保させられる（GHSA-88fg-wmqf-r2vf、High）。修正版（v16.5.2 / v15.5.31）へ上げたうえで、ストリーミングの Route Handler には本文なしの `HEAD` を書き、本文は `pull()` で読み手が要求した分だけ作る。
+
+**根拠**:
+- 公式アドバイザリの影響条件は「明示的な本文なしの HEAD ハンドラを持たないストリーミング GET Route Handler」かつ「消費されなくても処理を続ける生成側」の 2 つ。どちらかを崩せば同じ無制限確保にはならず、公式も厳密に要求駆動の生成側は同じ挙動にならないと書いている
+- Route Handler は GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS を export でき、`HEAD` は自分で定義できる（Next.js 公式 route.js リファレンス）
+- `ReadableStream` の `pull()` は内部キューが high water mark に達していない間だけ繰り返し呼ばれる（MDN）。キューが詰まれば生成が止まるので、読まれない応答のためにデータを作り続けない
+- 読み手が切断したときは `cancel()` で上流（DB カーソル・外部 API のストリーム）も閉じる（上流 RPC を止める方針は `practices/api-client/grpc.md` #3）
+
+**コード例**:
+```ts
+// app/api/export/route.ts
+import { fetchRowsInPages } from '@/lib/export'; // async function* でページ単位に行を返す
+
+const headers = { 'Content-Type': 'application/x-ndjson' };
+
+// Good: 読み手が要求した分だけ pull() で作り、切断時は上流も閉じる
+export async function GET() {
+  const rows = fetchRowsInPages();
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { value, done } = await rows.next();
+      if (done) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`));
+    },
+    async cancel() {
+      await rows.return(undefined);
+    },
+  });
+  return new Response(stream, { headers });
+}
+
+// Good: HEAD は本文を作らずヘッダーだけ返す
+export function HEAD() {
+  return new Response(null, { headers });
+}
+
+// Bad: start() で全件を読み手と無関係に enqueue し、HEAD も定義しない
+// export async function GET() {
+//   const stream = new ReadableStream({
+//     async start(controller) {
+//       for await (const row of fetchRowsInPages()) controller.enqueue(encode(row));
+//       controller.close();
+//     },
+//   });
+//   return new Response(stream);
+// }
+```
+
+**アンチパターン**:
+- パッチ適用だけで済ませ、`start()` で全件を先読みする実装を残す（読まれない応答でもメモリと上流の処理を使い続ける）
+- `HEAD` を GET と同じ処理にして本文のストリームを作る
+
+**出典引用**:
+> "This issue requires a streaming GET Route Handler without an explicit bodyless HEAD handler and a producer that continues work without consumption. A strictly demand-driven producer does not have the same unbounded allocation behavior."
+> ([December 2026 Security Release](https://nextjs.org/blog/december-2026-security-release), セクション "Unauthenticated denial of service in Next.js automatic HEAD handling of streaming Route Handlers (High Severity)") ※2026-12-16に実際にfetch成功
+
+**出典**:
+- [December 2026 Security Release](https://nextjs.org/blog/december-2026-security-release) (Next.js 公式ブログ、2026-12-15 公開。GHSA-88fg-wmqf-r2vf の影響条件と修正版 v16.5.2 / v15.5.31) ※2026-12-16に実際にfetch成功
+- [route.js](https://nextjs.org/docs/app/api-reference/file-conventions/route) (Next.js 公式、Route Handler で export できる HTTP メソッドに `HEAD` を含む) ※2026-12-16に実際にfetch成功
+  > "The following HTTP methods are supported: GET, POST, PUT, PATCH, DELETE, HEAD, and OPTIONS."
+- [ReadableStream() constructor](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream/ReadableStream) (MDN、`pull` は内部キューが満杯でない間だけ呼ばれる) ※2026-12-16に実際にfetch成功
+  > "This method, also defined by the developer, will be called repeatedly when the stream's internal queue of chunks is not full"
+
+**バージョン**: Next.js App Router（修正版 v16.5.2 / v15.5.31。`HEAD` の明示と `pull()` での生成はバージョンを問わない）
+**確信度**: 高（影響条件は Next.js 公式アドバイザリ、`HEAD` export と `pull()` の挙動は公式リファレンス / MDN）
+**最終更新**: 2026-12-16
+
+---
