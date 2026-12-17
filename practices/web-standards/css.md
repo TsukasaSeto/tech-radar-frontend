@@ -1510,3 +1510,61 @@ el.style.color = luminance(bg) > 0.5 ? '#000' : '#fff';
 **最終更新**: 2026-12-13
 
 ---
+
+### 25. 日本語の見出しや固有名詞が語の途中で折れないよう、`lang="ja"` を付けて `word-break: auto-phrase` を指定し、未対応ブラウザ向けに `<wbr>` + `keep-all` の代替を残す
+
+ブラウザは日本語を文字単位で折り返せるため、狭い画面では見出しが「リフォ／ーム」のように語の途中で折れる。見出しなど短いテキストには `word-break: auto-phrase` を指定し、言語の解析で文節の途中では折らないようにする。言語ごとの解析なので、`<html lang="ja">`（または要素の `lang`）を必ず付ける。`auto-phrase` は MDN で experimental 扱いで、未対応ブラウザでは宣言が無視されて通常の折り返しになる。折る位置を自分で決めたい箇所は `<wbr>` で区切り、`word-break: keep-all` と `overflow-wrap: anywhere` を組み合わせて代替にする。施設名などインラインの語句だけをまとめて次の行へ送りたい場合は、`wrap-inside: avoid` を `@supports` で囲んで段階的に使う。
+
+**根拠**:
+- MDN によると `auto-phrase` は `word-break: normal` と同じ動作に加えて、言語ごとの解析で自然な句の途中に改行を置かない。`keep-all` は CJK テキストで語の途中の改行を使わない
+- Qiita の記事は、AI に作らせた日本語ページで見出しが語の途中で折れる問題に、見出しへの `word-break: auto-phrase` と `<html lang="ja">` を指定する対処を示し、Safari・Firefox などの未対応ブラウザでは `auto-phrase` が無視されると報告している
+- 別の Qiita 記事は、`wrap-inside: avoid` で施設名を囲む `span` をまとめて次の行へ送る方法を検証している。`white-space: nowrap` は語句が 1 行に収まらない幅でも改行せずはみ出し、`display: inline-block` は語句の後ろの文が 1 行増えることがあった。対応ブラウザは Safari 27.3 からで、Chrome 159 では `CSS.supports('wrap-inside', 'avoid')` が `false` だったと報告されている
+- 改行の位置はフォントと幅で変わるので、スマホ幅（375px 前後）の実機、とくに Safari で確かめる
+
+**コード例**:
+```css
+/* Good: lang="ja" のページで、見出しを文節単位で折る */
+h1, h2, h3 {
+  word-break: auto-phrase;
+}
+
+/* Good: インラインの固有名詞は、対応ブラウザでだけ行の外の改行位置を優先させる */
+@supports (wrap-inside: avoid) {
+  .phrase {
+    wrap-inside: avoid;
+  }
+}
+```
+
+```html
+<!-- Good: auto-phrase に頼れない箇所は、折ってよい位置に <wbr> を入れる -->
+<html lang="ja">
+  <h1 style="word-break: keep-all; overflow-wrap: anywhere">暮らしを<wbr>支える<wbr>リフォーム</h1>
+</html>
+```
+
+```css
+/* Bad: lang を付けずに auto-phrase だけ書く／固有名詞を nowrap で固定して狭い幅ではみ出させる */
+h1 { word-break: auto-phrase; } /* <html> に lang="ja" が無い */
+.phrase { white-space: nowrap; }
+```
+
+**アンチパターン**:
+- `auto-phrase` を書いたので全ブラウザで直ったと考え、Safari で確認しない
+- 語句を守るために `white-space: nowrap` を使い、行より長い語句で横にはみ出させる
+
+**出典引用**:
+> "Has the same effect as word-break: normal except that language-specific analysis is performed to improve word breaks by not placing them in the middle of natural phrases."
+> ([word-break - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/word-break), セクション "Values") ※2026-12-17に実際にfetch成功
+
+> "word-break: auto-phrase は対応していないブラウザ（Safari、Firefox など）では無視されます。"
+> ([AI に作らせた日本語ページの見出しが「リフォ／ーム」と折れるのを直す CSS](https://qiita.com/nihongo-ui/items/ade2f19af19b5c7911a5), セクション "直し方") ※2026-12-17に実際にfetch成功
+
+> "対応しているかどうかは、@supports (wrap-inside: avoid) や CSS.supports('wrap-inside', 'avoid') で判定できます。"
+> ([CSSのwrap-inside: avoidで、施設名の途中の改行を避ける](https://qiita.com/hiro_ghap1/items/1acb209e6617604bebcd), セクション "未対応ブラウザーでの表示") ※2026-12-17に実際にfetch成功
+
+**バージョン**: CSS Text Module（`word-break: auto-phrase` は MDN で experimental）、`wrap-inside` は Safari 27.3+（記事の報告）
+**確信度**: 高（`auto-phrase` / `keep-all` の意味は MDN。対応ブラウザと `wrap-inside` の挙動は記事の報告）
+**最終更新**: 2026-12-17
+
+---

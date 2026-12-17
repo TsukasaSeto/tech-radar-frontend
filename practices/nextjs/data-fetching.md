@@ -330,3 +330,68 @@ cat .next/server/app/page.js.nft.json   # files に data/*.json が含まれて�
 **最終更新**: 2026-11-10
 
 ---
+
+### 7. Server Component の描画中に「書く → 同じ GET で読み直す」場合は、読み直しの `fetch` に `AbortController` の `signal` を渡して Request Memoization から外す — `cache: 'no-store'` では外れない
+
+Server Component の描画 1 回の中で、同じ URL・同じオプションの GET の `fetch` は自動でメモ化され、2 回目以降は 1 回目の結果が返る。描画中に POST / PATCH で書き込んでから同じ GET で読み直すと、書く前の結果が返る。公式 docs が示すオプトアウトは `fetch` に `AbortController` の `signal` を渡すことで、`cache: 'no-store'` は Data Cache に保存しない指定であってメモ化を止める指定ではない。SDK（supabase-js など）が内部で GET の `fetch` を使う場合は、サーバー用クライアントに `signal` を付ける `fetch` を差し込む。
+
+**根拠**:
+- 公式 docs によると、メモ化は永続キャッシュとは別物で、1 回の描画のあいだだけ同じ GET を 1 回にまとめる。オプトアウトの方法として `AbortController` の `signal` を渡す形が示されている。Route Handler は React のコンポーネントツリーの外なのでメモ化されない
+- Qiita の検証記事（Next.js 16.4.3）では、描画中に「GET → POST → GET」を流すと、指定なしと `cache: 'no-store'` の 2 回目の GET が 1 回目と同じ値を返し、`signal` を渡した場合だけ書き込み後の値を読めた。`next/dist/server/lib/dedupe-fetch.js` を読むと、まとめる判定に使うキーに `cache` は含まれていないと報告されている
+- 画面では「保存したのに表示が変わらない」と見え、Data Cache（`caching.md` #1）や Router Cache を疑って遠回りしやすい
+- メモ化自体はコロケーション（#1・#3）を成り立たせる前提なので、全体で切らない。書き込み直後の読み直しという限られた経路だけで外す
+
+**コード例**:
+```tsx
+// Good: 書き込み直後の読み直しだけ signal を渡してメモ化から外す（検証記事の再現コードを簡略化したもの）
+export default async function Page() {
+  const before = await (await fetch(COUNTER_URL)).json();
+  await fetch(COUNTER_URL, { method: 'POST' });
+  const after = await (
+    await fetch(COUNTER_URL, { signal: new AbortController().signal })
+  ).json();
+  return <p>{before.n} → {after.n}</p>;
+}
+```
+
+```ts
+// Good: SDK が内部で GET の fetch を使う場合は、サーバー専用クライアントに signal 付きの fetch を渡す
+import 'server-only';
+import { createClient } from '@supabase/supabase-js';
+
+const noMemoFetch: typeof fetch = (input, init) =>
+  fetch(input, { ...init, signal: init?.signal ?? new AbortController().signal });
+
+export const adminClient = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!,
+  { auth: { persistSession: false }, global: { fetch: noMemoFetch } },
+);
+```
+
+```tsx
+// Bad: cache: 'no-store' を付ければ読み直せると考える（同じ描画の中では 1 回目の結果が返る）
+const before = await (await fetch(COUNTER_URL, { cache: 'no-store' })).json();
+await fetch(COUNTER_URL, { method: 'POST' });
+const after = await (await fetch(COUNTER_URL, { cache: 'no-store' })).json(); // before と同じ
+```
+
+**アンチパターン**:
+- 書き込み直後に古い値が表示される原因を Data Cache だと決めつけ、`revalidatePath` / `revalidateTag` を足して直そうとする
+- メモ化を避けるために、全ての `fetch` に `signal` を付けてコロケーションの重複排除まで止める
+
+**出典引用**:
+> "To opt out, pass an AbortController signal to fetch:"
+> ([Functions: fetch | Next.js](https://nextjs.org/docs/app/api-reference/functions/fetch), セクション "Memoization") ※2026-12-17に実際にfetch成功
+
+> "Memoization does not apply in Route Handlers, since they are not part of the React component tree."
+> ([Functions: fetch | Next.js](https://nextjs.org/docs/app/api-reference/functions/fetch), セクション "Memoization") ※2026-12-17に実際にfetch成功
+
+> "そのため cache: 'no-store' は「Next.js のデータキャッシュに残さない」指定にはなっても、「同じ描画の中でまとめない」指定にはなりません。"
+> ([Next.js の Server Component で「書いた直後に読むと古い」：cache: 'no-store' でも GET はまとめられる](https://qiita.com/SBGGCSAIX/items/751d71874f10fd430277), セクション "原因：描画1回の中で、同じ GET は1回にまとめられる") ※2026-12-17に実際にfetch成功
+
+**バージョン**: Next.js App Router（検証記事は Next.js 16.4.3 / React 19.3.1 / @supabase/supabase-js 2.118.0）
+**確信度**: 高（`signal` によるオプトアウトと Route Handler の扱いは公式 docs。`cache` がメモ化のキーに入らない点は 1 記事のソース読解と実測の報告）
+**最終更新**: 2026-12-17
+
+---

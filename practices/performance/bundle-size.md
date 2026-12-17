@@ -70,7 +70,7 @@ const DataChart = dynamic(
 ### 2. バンドルアナライザーで依存関係のサイズを可視化する
 
 バンドルの中身を可視化し、肥大化した依存ライブラリを特定・置き換えする。
-Next.js 16 の既定である Turbopack のビルドでは `next analyze`（16.1+）を使う。Next.js 16.4+ では、Turbopack のモジュールグラフを使う agent skill `next-bundle-optimizer` で AI エージェントにインポート関係を調査・修正させることもできる（既定は報告のみ、`fix` で適用）。`@next/bundle-analyzer` は Webpack プラグインなので、`next build --webpack` でビルドする場合（と v15 以前の Webpack ビルド）に限って使う。
+Next.js 16 の既定である Turbopack のビルドでは `next analyze`（16.1+）を使う。Next.js 16.4+ では、Turbopack のモジュールグラフを使う agent skill `next-bundle-optimizer` で AI エージェントにインポート関係を調査・修正させることもできる（既定は報告のみ、`fix` で適用）。`@next/bundle-analyzer` は Webpack プラグインなので、`next build --webpack` でビルドする場合（と v15 以前の Webpack ビルド）に限って使う。Next.js 17（2027 年初め予定）で webpack のサポートが削除されるため、`@next/bundle-analyzer` を使う経路は Next.js 16 LTS までと考え、分析は `next analyze` に移しておく（#10）。
 
 **根拠**:
 - バンドルサイズの問題は可視化しなければ発見が困難
@@ -78,6 +78,7 @@ Next.js 16 の既定である Turbopack のビルドでは `next analyze`（16.1
 - tree-shaking が効かない形でインポートしているケースを発見できる
 - `next analyze` は実行した分析のスナップショットを自動保存し、差分で最適化の効果や機能追加・依存更新後のバンドル増加を測れる。`lazy(() => import(...))` で遅延化したつもりでも、同じバンドル内の別モジュールが静的 import していれば初期ロードに残る（Next.js 16.4 公式ブログ）
 - Turbopack は Webpack プラグインに対応しないため、Turbopack のビルドに `@next/bundle-analyzer` を組み込んでもレポートは出ない
+- 公式ブログは、Next.js 17 で Turbopack を唯一のバンドラにして webpack のサポートを削除すると告知している（Next.js 16 LTS は 2028 年後半まで重大なバグ修正とセキュリティ更新が続く）
 
 **コード例**:
 ```bash
@@ -133,10 +134,12 @@ const formatted = dayjs(date).format('YYYY-MM-DD');
 
 - [Ship less JavaScript in Next.js with your AI agent](https://nextjs.org/blog/ship-less-javascript-with-ai) (Next.js 公式ブログ、16.4 の `next-bundle-optimizer` skill・スナップショット比較・遅延化が静的 import で無効になる例)
   > "However, if any other module in the same bundle statically imports ./HeavyComponent, its code still loads upfront." (セクション "Bundle analysis, now for agents") ※2026-10-28 fetch
+- [Deprecating webpack support as Next.js moves to Turbopack](https://nextjs.org/blog/deprecating-webpack-support-as-nextjs-moves-to-turbopack) (Next.js 公式ブログ、Next.js 17 での webpack サポート削除と 16 LTS の延長) ※2026-12-17 fetch
+  > "In early 2027, Next.js 17 will make Turbopack the only bundler in Next.js and remove support for webpack." (冒頭)
 
-**バージョン**: Next.js 16.1+（`next analyze`）、16.4+（`next-bundle-optimizer` skill・スナップショット比較）。Webpack ビルドの `@next/bundle-analyzer` は 13+（`next.config.ts` は 15+）
+**バージョン**: Next.js 16.1+（`next analyze`）、16.4+（`next-bundle-optimizer` skill・スナップショット比較）。Webpack ビルドの `@next/bundle-analyzer` は 13+（`next.config.ts` は 15+）〜 16 LTS（Next.js 17 で webpack サポート削除予定）
 **確信度**: 高
-**最終更新**: 2026-10-28
+**最終更新**: 2026-12-17
 
 ---
 
@@ -566,5 +569,59 @@ grep -rl "jsxDEV" dist/
 **バージョン**: Vite 8（対応表は Vite 公式 docs の現行版で確認）
 **確信度**: 高（NODE_ENV とモードの関係は公式 docs。サイズの倍率は単一記事の実測）
 **最終更新**: 2026-11-23
+
+---
+
+### 10. `next build --webpack` / `next dev --webpack` で動かしているプロジェクトは Next.js 17 より前に Turbopack へ移す — 移せない場合は Next.js 16 LTS に留まる期限を決める
+
+Next.js 17（2027 年初め予定）で webpack のサポートが削除され、Turbopack だけになる。`package.json` の scripts に `--webpack` が残っているプロジェクトは、Next.js 16.5 に上げて `--webpack` を外し、ビルドと開発サーバーが Turbopack で通るかを先に確かめる。カスタムの `webpack()` 設定（loader / plugin / alias）がある場合は、公式の Turbopack 移行ガイドで同等の設定に置き換える。置き換えられない依存が残る場合は、Next.js 16 LTS（Next.js 17 リリース後 18 か月以上、2028 年後半まで重大なバグ修正とセキュリティ更新）に留まり、その期限までの移行計画を立てる。
+
+**根拠**:
+- 公式ブログによると、直近 1 か月の Next.js 16 の本番ビルドの 90.4%、開発セッションの 91.0% がすでに Turbopack で、webpack で開発しているセッションの半分以上（全体の 4.6%）はカスタムの webpack 設定を持っていない。`--webpack` が惰性で残っているだけのプロジェクトは、フラグを外すだけで移れる
+- 公式ブログでは、同じ CPU 数で両方を走らせたプロジェクトの `next build` の中央値が、Turbopack で 4 コアのマシンで 70%、30 コアのマシンで最大 85% 短くなった。tree shaking・チャンク分割・export mangling の改善で、本番バンドルのサイズも webpack と同等になったとしている
+- 公式ブログは、デプロイをまたぐ `'use cache: remote'` のキャッシュ（`nextjs/caching.md` #13）・immutable な静的アセット・実験的な Rust 版 React Compiler などの新機能が Turbopack との深い統合に依存しているとしている。webpack に留まるほど、新機能の恩恵から外れていく
+- webpack プラグインに頼る道具（`@next/bundle-analyzer` など。#2）は Next.js 17 では使えなくなる。分析は `next analyze` 側に寄せておく
+- Next.js 16.5 では、16 LTS に留まるチームのために、Next.js と組み合わせる webpack のバージョンを自分で選べるようになった
+
+**コード例**:
+```jsonc
+// Good: Next.js 16.5 で --webpack を外し、ビルドも開発サーバーも Turbopack で動かす
+{
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "analyze": "next analyze"
+  }
+}
+```
+
+```jsonc
+// Bad: カスタムの webpack 設定が無いのに --webpack が残ったまま（Next.js 17 に上げるとこの経路が無くなる）
+{
+  "scripts": {
+    "dev": "next dev --webpack",
+    "build": "next build --webpack",
+    "analyze": "ANALYZE=true next build --webpack"
+  }
+}
+```
+
+**アンチパターン**:
+- `next.config.*` の `webpack()` 関数を確認しないまま Next.js 17 に上げ、ビルドが通らなくなってから移行を始める
+- Next.js 16 LTS に留まる判断をしたのに、サポート終了（2028 年後半）までの移行期限を決めない
+
+**出典引用**:
+> "In early 2027, Next.js 17 will make Turbopack the only bundler in Next.js and remove support for webpack."
+> ([Deprecating webpack support as Next.js moves to Turbopack](https://nextjs.org/blog/deprecating-webpack-support-as-nextjs-moves-to-turbopack), 冒頭) ※2026-12-17に実際にfetch成功
+
+> "If your project doesn't have a custom webpack configuration, upgrading to Next.js 16.5 and removing --webpack from your scripts is usually all it takes to switch over."
+> ([Deprecating webpack support as Next.js moves to Turbopack](https://nextjs.org/blog/deprecating-webpack-support-as-nextjs-moves-to-turbopack), セクション "Migrating from webpack") ※2026-12-17に実際にfetch成功
+
+> "Next.js 16 LTS will receive critical bug fixes and security updates for at least 18 months after Next.js 17 releases in early 2027, extending support through late 2028."
+> ([Deprecating webpack support as Next.js moves to Turbopack](https://nextjs.org/blog/deprecating-webpack-support-as-nextjs-moves-to-turbopack), セクション "Extended support for Next.js 16 LTS") ※2026-12-17に実際にfetch成功
+
+**バージョン**: Next.js 16.5（移行の起点）、Next.js 17（webpack サポート削除、2027 年初め予定）
+**確信度**: 高
+**最終更新**: 2026-12-17
 
 ---
