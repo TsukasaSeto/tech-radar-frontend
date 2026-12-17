@@ -344,6 +344,7 @@ location ~* \.js\.map$ {
 - `.env` の commit は frontend 業界で最頻発の事故。一度 git 履歴に入ったシークレットは rotate するまで永遠に有効
 - コミット前の検査をすり抜けた分は GitHub の push protection が対応する secret 種別の push を取り込み前に止め、secret scanning は履歴も走査する。公開リポジトリでは GitHub Security Lab の `gh secure`（`gh extension install GitHubSecurityLab/gh-secure`）で、push protection 付き secret scanning・Dependabot・CodeQL・private vulnerability reporting・branch protection の 5 設定をまとめて有効化でき、`gh secure --yes --dry-run` で変更を事前確認できる（ソースコードは変更せず、`SECURITY.md` の追加は対象外）。GitHub は、漏れた認証情報は最新コミットから消すだけでは不十分で、失効かローテーションが必要としている
 - `.env.example` を整備すると「どの環境変数が必要か」がドキュメント化され、オンボーディングが速くなる
+- `.env.local` は「開発用」ではなく「この機械だけの上書き」: Next.js は `NODE_ENV` が `test` のとき以外、本番ビルドでも `.env.local` を読み、`.env.$(NODE_ENV)` より優先する（キー単位の上書き）。本番サーバーに残った古い `.env.local` は `.env.production` の値を黙って上書きし、逆に手元で `next build` / `next start` を試すときに `.env.local` が無いと `.env.production` の本番 API・本番の OAuth client ID を向く。本番サーバーには `.env.local` を置かず、手元の `.env.local` は本番モードで動かすときの向き先を固定する用途として残す
 - pre-commit フックで `.env*.local` の commit を機械的に防ぐ
 - Vercel / Cloudflare Pages はダッシュボード経由で環境変数を設定し、リポジトリには入れない
 - AI コーディング環境では作業テンポが速く注意力が有限なため、`.env` ファイルだけでなく Markdown ドキュメントや設定ファイルへの誤混入も gitleaks で機械的に検出する
@@ -502,6 +503,11 @@ project/secrets/credentials.json
 **出典**:
 - [dotenv-safe](https://github.com/rolodato/dotenv-safe) — 必須環境変数のチェック
 - [Next.js Docs: Environment Variables](https://nextjs.org/docs/app/building-your-application/configuring/environment-variables#test-environment-variables) (Next.js 公式)
+- [Guides: Environment Variables — Environment Variable Load Order](https://nextjs.org/docs/app/guides/environment-variables) (Next.js 公式、`process.env` → `.env.$(NODE_ENV).local` → `.env.local` → `.env.$(NODE_ENV)` → `.env` の順で探す) ※2026-12-17 fetch
+  > ".env.local (Not checked when NODE_ENV is test.)"
+- [Next.js の .env.local は「開発用」ではない ― 本番では消すのが正解で、ローカルでは消すと本番 API を叩く](https://zenn.dev/testcode01/articles/832abbeccb5fe1) (Zenn tkg、本番サーバーに残った `.env.local` が `.env.production` を上書きした事例と、手元の `.env.local` が本番 API を向くのを防いでいた役割) ※2026-12-17 fetch
+  > ".env.local は、test のとき以外は、開発でも本番でも読まれます。"
+  > (セクション "なぜ起きたか：.env.local の “local” は「この機械だけ」")
 - [gitleaks: .pre-commit-hooks.yaml](https://github.com/gitleaks/gitleaks/blob/master/.pre-commit-hooks.yaml) (Gitleaks 公式、pre-commit フックの `gitleaks git --pre-commit --redact --staged --verbose`) ※2026-10-25 確認
 - [GitHub: Removing sensitive data](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository) (GitHub Docs)
 - [AI コーディングで secret を漏らさないための４層防御](https://zenn.dev/takna/articles/secret-leak-prevention-4-layer) (Zenn takna, gitleaks+lefthook+GitHub Push Protection+Claude Hooks による4層防御) ※2026-05-17 fetch
@@ -521,7 +527,7 @@ project/secrets/credentials.json
 
 **バージョン**: 一般原則
 **確信度**: 高
-**最終更新**: 2026-12-09
+**最終更新**: 2026-12-17
 
 ---
 
