@@ -1671,3 +1671,61 @@ def pending_slot(today: date, last_success: int | None) -> int | None:
 **最終更新**: 2026-12-16
 
 ---
+
+### 19. キャンセルの SIGINT はステップの入口プロセスにしか送られない前提で、止めたいプロセスは `exec` で入口に据え、Docker コンテナの後片付けは `if: always()` のステップと次回起動前の掃除の 2 か所で行う
+
+workflow run をキャンセルすると、ランナーは `run` ステップの入口プロセス（bash 等）に SIGINT を送り、7500 ms 待って SIGTERM、さらに 2500 ms 待ってプロセスツリーを kill する。`bash → make → docker run` のように入口の下に処理がぶら下がっていると、中断の合図を受け取って後片付けするのは入口の bash だけになり、`docker run --rm --init` を付けてもデーモンが動かすコンテナが残ったと報告されている。
+中断処理を持つツール（Terraform 等）は `exec` で入口プロセスと置き換えて合図を直接受け取らせ、合図が届かない構成（Docker デーモン配下のコンテナ等）は、決まった名前を付けて `if: always()` の後片付けステップで消し、ランナーごと落ちた場合に備えて次の起動前にも同じ名前で消す。
+
+**根拠**:
+- 公式 docs は、キャンセル時の SIGINT / SIGTERM の送り先を「ステップの入口プロセス」（JavaScript action は node、コンテナ action は docker、`run` はシェル）としている。孫プロセスに合図が届くかは入口プロセスの振る舞い次第になる
+- `always()` は「キャンセルされても実行される」と公式に定義されており、ジョブがキャンセルされても後片付けのステップを走らせられる。一方で後片付けステップ自体もランナー停止時は動かないため、次回起動前の掃除と組み合わせる
+- Zenn の記事では、Linux ランナーで `bash → make → docker run` の lint をインストール中にキャンセルした回だけ、末尾の `if: always()` ステップがコンテナを見つけて削除した（成功した回は `--rm` で消えていた）。成功時のログだけを見ていると残骸に気づけない
+- 同記事では `run: exec terraform plan -input=false` にすると、キャンセル時に Terraform 自身が `Interrupt received` を出して約 2.4 秒で終了したと報告されている（確認は plan の 1 回のみ。apply の中断は未検証）。SIGTERM 後 2500 ms でプロセスツリーが kill されるため、中断処理が長いツールは猶予内に終わらない場合がある
+
+**コード例**:
+```yaml
+# Good: 中断処理を持つツールは exec で入口プロセスに据える
+- name: Plan
+  run: exec terraform plan -input=false
+
+# Good: 合図が届かないコンテナは決まった名前で起動し、キャンセル・失敗後も消す
+- name: Lint
+  run: |
+    docker rm -f "lint-${RUNNER_NAME}" 2>/dev/null || true   # 前回ランナーごと落ちた残骸を先に消す
+    docker run --rm --name "lint-${RUNNER_NAME}" my-lint-image yarn lint
+- name: Remove lint container
+  if: always()
+  continue-on-error: true
+  run: docker rm -f "lint-${RUNNER_NAME}" 2>/dev/null || true
+
+# Bad: 入口の bash → make → docker CLI の先にあるコンテナへ合図が届く前提で --rm / --init に任せる
+- name: Lint
+  run: make frontend.lint.docker   # 中で docker run --rm --init ...
+```
+
+**アンチパターン**:
+- `docker run --init` を付ければ CI のキャンセルでもコンテナが止まると考える（`--init` はコンテナ内の PID 1 の問題で、ランナーから Docker CLI まで合図が届くかとは別）
+- 後片付けステップを `if: success()`（既定）のままにし、キャンセル・失敗の回に何も消さない
+- 成功した回のログだけで「後片付け不要」と判断する（キャンセルした回で残るものを確認する）
+
+**出典引用**:
+> "For steps that need to be canceled, the runner machine sends SIGINT/Ctrl-C to the step's entry process"
+> ([Workflow cancellation reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation), セクション "Workflow cancellation reference") ※2026-12-18に実際にfetch成功
+
+> "ランナーの実装を読むと、キャンセル時にはまずステップとして起動したプロセスの PID に SIGINT を送っていました。"
+> ([GitHub Actions をキャンセルしたあと、Docker のコンテナと Terraform のロックはどうなるか](https://zenn.dev/yamamotosaishu/articles/actions-cancel-docker-terraform), セクション "ランナーが合図を送る PID") ※2026-12-18に実際にfetch成功
+
+**出典**:
+- [Workflow cancellation reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation) (GitHub 公式 docs、SIGINT → 7500 ms → SIGTERM → 2500 ms → プロセスツリー kill、`if` 条件の再評価) ※2026-12-18に実際にfetch成功
+  > "If the process doesn't exit within 7500 ms, the runner will send SIGTERM/Ctrl-Break to the process, then wait for 2500 ms for the process to exit."
+- [Evaluate expressions in workflows and actions — always](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions) (GitHub 公式 docs、`always()` はキャンセル時も実行される) ※2026-12-18に実際にfetch成功
+  > "Causes the step to always execute, and returns true, even when canceled."
+- [GitHub Actions をキャンセルしたあと、Docker のコンテナと Terraform のロックはどうなるか](https://zenn.dev/yamamotosaishu/articles/actions-cancel-docker-terraform) (Zenn、`bash → make → docker run` でキャンセル時にコンテナが残る観測、決まった名前での後片付け、`exec terraform plan`) ※2026-12-18に実際にfetch成功
+  > "exec を付けると、いまのシェルが同じ PID のまま Terraform に置き換わります。"
+
+**バージョン**: GitHub Actions（GitHub-hosted / self-hosted runner 共通の公式仕様。記事の検証は Linux ランナー）
+**確信度**: 高（シグナルの送り先と猶予時間、`always()` の挙動は GitHub 公式。Docker / Terraform での観測は 1 記事）
+**最終更新**: 2026-12-18
+
+---

@@ -1701,6 +1701,7 @@ Claude Code を組織全体で安全に展開するには、個人設定で上�
   3. **テスト不省略**: deny ルールを書いても実際にサンドボックス環境でテストしないと「効いていない安全策」になる。存在しないパスへの `rm` を試して本当にブロックされるか確認する
   4. **git など別コマンド経由の読み取りはすり抜ける**: `Read(...)` deny は Read ツールだけでなく Claude Code が認識する Bash のファイル読み取り（`cat` / `head` / `tail` / `sed` 等）とリダイレクトにも効くが、`git diff HEAD -- <file>`・`git show HEAD:<file>`・`git log -p <file>` のように別のコマンドが中でファイル内容を読むものや、スクリプト経由の読み取りには効かない。保護が必要なファイルは `PreToolUse` フックで Bash コマンドの対象パスも検査し、sandbox の `denyRead` と併用する
 - **CVE-2026-33068（ワークスペース信頼）**: Claude Code 2.1.53+ では、リポジトリの `.claude/settings.json` のうち権限を広げる `permissions.allow` と `permissions.additionalDirectories` は、そのフォルダの信頼ダイアログを承認するまで適用されない（`deny` / `ask` は制限側なので常に適用される）。リポジトリ設定の全体が無視されるわけではない。公式の "What runs before you trust a folder" の表では、親フォルダだけを信頼した場合と、信頼ダイアログを出さない `claude -p` / Agent SDK の実行の両方で、settings の `hooks`・`env` ブロック・`apiKeyHelper` などのヘルパーとプロジェクト Skill の `allowed-tools` が使われる。さらに `claude -p` / SDK では `.mcp.json` のサーバーが承認なしで接続される（SDK は `settingSources` にプロジェクト設定を含む場合）。Claude Code 2.1.352 での検証記事では、`claude -p` はリポジトリの `.claude/settings.json`（未追跡の `.claude/settings.local.json` も同じ）の `apiKeyHelper` を警告なしで 1 回実行し、自分の `~/.claude/settings.json` に helper があってもリポジトリ側の helper だけが実行されて、その値が `Authorization` と `X-Api-Key` に載ったと報告されている。`--setting-sources user` と `--bare` ではリポジトリ側の helper は 0 回だった。未信頼のリポジトリで `claude -p` を動かすと、APIキーの取得経路ごとリポジトリ側に差し替えられる
+- **信頼は承認時の 1 回だけで、あとから入った設定の変更では再確認されない**: 公式 docs では、信頼は git リポジトリのルート（リポジトリ外では起動ディレクトリ）をキーに保存され、信頼後はそのフォルダのファイルが hooks や `apiKeyHelper` でコマンドを実行できる。Claude Code 2.1.352（Linux）での検証記事では、信頼時に `~/.claude.json` へ記録されるのは `projects["<パス>"].hasTrustDialogAccepted: true` だけで `.claude/settings.json` のハッシュや内容は保存されず、信頼後に `git pull` 相当の commit で `apiKeyHelper` や `hooks.SessionStart` を追加・書き換えると、対話起動でも再確認なしで起動直後に 1 回実行されたと報告されている（`--setting-sources user` では 0 回）。共有リポジトリでは `git pull` / ブランチ切り替えのたびに `git log --stat -- .claude/ .mcp.json` で差分を見てから起動し、出どころを確認していないリポジトリは `--setting-sources user` で起動する
 - 自分が書いていないリポジトリや PR に `claude -p` を当てる場合は隔離環境で動かす: CI などで未信頼のコードを `claude -p` に渡すと、リポジトリ由来の hook や MCP サーバーがそのまま手元（ランナー）で動く。使い捨てのコンテナや VM で実行し、`--setting-sources user`（プロジェクトの settings と `.mcp.json` を読まない）、`--bare`（hooks・Skill・サブエージェント・plugin・`.mcp.json` を読まない。ただし `env` ブロックは適用される）、`--settings '{"disableAllHooks": true}'` を状況に応じて使う。対話セッションで信頼ダイアログが再表示されない場合は `~/.claude.json` の `projects["<path>"].hasTrustDialogAccepted` を `true` にして解除できるが、先に保留中の allow ルールと追加ディレクトリを確認してから設定する
 - **設定ファイルは「起動ディレクトリ」の `.claude/` しか読まれない**: Claude Code はカレントディレクトリ（起動ディレクトリ）直下の `.claude/settings.json` のみを見る。サブディレクトリに `.claude/` を置いても読み込まれないため、モノレポでサブパッケージごとに個別の許可/拒否設定をしたい場合は、そのディレクトリで Claude Code を起動する運用にするか、起動ディレクトリ側の設定に集約する必要がある
 - **Deny リストは credential 系ファイルを網羅的に列挙する**: `Read(./.env)` のような単発パスだけでなく、`Read(**/*.pem)` / `Read(~/.aws/**)` / `Read(~/.config/gcloud/**)` のように credential の置き場所を列挙する。`Read(...)` deny は Claude Code が認識する `cat` 等の Bash 読み取りにも効くが、環境変数を出す `Bash(env)` / `Bash(printenv *)` や、スクリプト経由の読み取りは別途塞ぐ（Rule #36）
@@ -1811,6 +1812,7 @@ approval_workflow {
 - [ ] フラグ付きの `xargs`（`xargs -n1 rm` 等）や `find ... -delete` のように deny の照合から外れる形を、`Bash(xargs *)` / `Bash(find *)` の ask や PreToolUse hook、sandbox の `denyWrite` で塞ぐ
 - [ ] `deny` で保護したファイルパスが `git diff`/`git show`/`git log -p` 等の Bash コマンドからもアクセスできないか確認する（`Read(...)` deny は Read ツールと認識される `cat` 等には効くが、git 等が中で読むものやスクリプト経由には効かない）
 - [ ] 外部リポジトリを clone した直後は信頼ダイアログで保留中の allow ルールと追加ディレクトリを確認する（CVE-2026-33068）。ダイアログが出ない場合は `~/.claude.json` 内の対象プロジェクトの `hasTrustDialogAccepted` が `false` で固着していないか確認する。`claude -p` では信頼ダイアログが出ないため、未信頼のリポジトリには隔離環境と `--setting-sources user` / `--bare` を使う
+- [ ] 信頼済みのリポジトリでも `git pull` / ブランチ切り替えのあとは `.claude/` と `.mcp.json` の差分を確認してから起動する（信頼はパス単位で、設定の変更では再確認されない）
 - [ ] `allowedMcpServers`/`allowManagedMcpServersOnly` で MCP サーバーを許可リスト化する際は、ローカルの MCP サーバーだけでなく claude.ai 側が提供するコネクタ（Google Drive・Gmail・Google Calendar 等）の URL パターンも明示的にワイルドカードで含める。含めないとコネクタまで巻き添えでブロックされる
 
 **出典引用**:
@@ -1901,10 +1903,16 @@ approval_workflow {
 - [Claude Code はリポの .claude/settings.json に書かれた apiKeyHelper を、対話では信頼の Yes まで動かさなかったが、claude -p では確認なしに動かし、自分の helper の代わりに使った（Claude Code 2.1.352で確認）](https://qiita.com/supportapp3/items/4d3bed0954d9a7f58b70) (Qiita supportapp3、`claude -p` ではリポジトリ側の `apiKeyHelper` がユーザー側の helper より優先して実行される実測、`--setting-sources user` / `--bare` では実行されない) ※2026-12-17 fetch
   > "さらに、自分の ~/.claude/settings.json に helper があっても、リポ側の helper だけが実行され、自分の helper は0回でした（対話で Yes を選んだ場合も同じ）"
   > (セクション "要点")
+- [Claude Code で一度信頼したリポジトリの .claude/settings.json があとから変わっても再確認は出ない：apiKeyHelper と SessionStart hook を実機確認（Claude Code 2.1.352）](https://qiita.com/supportapp3/items/ac7af4515cb6de7ffc01) (Qiita supportapp3、信頼後に追加・変更した `apiKeyHelper` / `hooks.SessionStart` が対話起動でも再確認なしで実行される実測、`~/.claude.json` にはパス単位の `hasTrustDialogAccepted` しか残らない) ※2026-12-18 fetch
+  > "信頼時に記録されるのは ~/.claude.json の projects["<パス>"].hasTrustDialogAccepted: true だけで、.claude/settings.json のハッシュや内容は保存されませんでした"
+  > (セクション "結論")
+- [Configure permissions — Project allow rules and workspace trust](https://code.claude.com/docs/en/permissions) (Claude Code 公式 docs、信頼のキーは git リポジトリのルート、信頼後は hooks・`apiKeyHelper` がコマンドを実行できる) ※2026-12-18に実際にfetch成功
+  > "In a repository, Claude Code keys the trust on the git repository root"
+  > (セクション "Project allow rules and workspace trust")
 
 **バージョン**: Claude Code v2.1.53+（Workspace Trust）、v2.1.172+（ネスト型サブエージェント）、v2.1.178+（Tool(param:value) 構文）、Enterprise Managed Settings 対応環境
 **確信度**: 中
-**最終更新**: 2026-12-17
+**最終更新**: 2026-12-18
 
 ---
 
