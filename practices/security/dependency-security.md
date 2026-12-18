@@ -116,6 +116,8 @@ git diff package-lock.json
 - 「0 vulnerabilities」という出力は「安全」を意味しない。修正パッチが存在しない脆弱性は audit fix では解決できない
 - 深刻度だけで対応可否を判断せず、本番依存か dev 依存か・実際に到達可能なコードパスか・修正版が存在するかを確認してから動く
 - CI 未整備の個人開発・小規模チームでは、`cve-lite-cli` のようなローカル完結型ツールで `npm audit` 相当のスキャン＋EPSS/CVSS優先度付け＋修正コマンド提示をワンショットで得られる。CI 導入前の入口としても有効
+- CVSS・EPSS・KEV は別の問いに答える: 一次資料（FIRST・CISA）を確かめた記事によれば、FIRST の CVSS v4.0 FAQ は CVSS-B の基本値を「リスクではなく、単独でパッチの優先付けに使うべきではない」としている。EPSS は今後 30 日間に悪用活動が観測される確率（予測）、KEV は悪用が確認された記録で、KEV に載ったものは EPSS の値にかかわらず先に扱う。同記事の公開データでの試算では、2026 年 10 月公開の CVE 17,047 件のうち CVSS Critical は 1,617 件、KEV 掲載 24 件と KEV 外で EPSS 0.10 以上の 8 件を合わせた先に見る対象は 32 件だった（EPSS・KEV は日々変わる）
+- スコアで絞ったあとは自分のアプリで「その機能を使っているか → 使っていなくても外から認証なしで届くか → advisory の発火条件を満たすか」の順に確かめる。Rails の例では、Action Cable を使っていなくても `rails/all` のままだと `/cable` が production に存在し、高・重大 32 件のうち「すぐ当てる」6 件の半分がそこから届いたと報告されている。「使っていない」だけで後回しにしない
 
 **出典**:
 - [npm audit](https://docs.npmjs.com/cli/v10/commands/npm-audit) (npm Docs)
@@ -138,10 +140,16 @@ git diff package-lock.json
 - [アップデートで消えない推移的依存の脆弱性を、pnpm overrides で壊さずに潰す](https://zenn.dev/devoctane/articles/pnpm-audit-zero-transitive-overrides-nextjs) (Zenn devoctane、`pnpm why` で親の完全固定を特定し、更新 → スコープ付き overrides → メジャー更新の順で audit 0 件にした事例) ※2026-11-26 fetch
   > "直す順番は「同じメジャーで更新 → 残りは overrides → それでも無理ならメジャー更新」"
   > (セクション 冒頭)
+- [CVSS だけで優先度を決めない ― EPSS と KEV の意味を確かめ、公開データで件数を試算する](https://zenn.dev/reccedied/articles/cvss-epss-kev-prioritization) (Zenn reccedied、FIRST の CVSS v4.0 FAQ・EPSS FAQ と CISA KEV を一次資料で確認し、2026 年 10 月公開の CVE で件数を試算) ※2026-12-18 fetch
+  > "CVSS-B Base scores are not risk, and should not be used alone for patch prioritization"
+  > (セクション "1.2 「CVSS-B の点数は、リスクではない」")
+- [脆弱性 トリアージ 判断基準を3つの問いに：1年前の rails new の高・重大32件で、すぐ当てるのは6件](https://zenn.dev/parsetree/articles/rails-vuln-triage-three-questions) (Zenn Parsetree Tech Blog、使っているか・外から届くか・発火条件の 3 問でのトリアージと、未使用の `/cable` が届いていた実測) ※2026-12-18 fetch
+  > "悪用が確認された物は先に当て、残りを3つの問いで分けます。"
+  > (セクション "KEV・EPSS・SSVC とどう組み合わせるか")
 
 **バージョン**: npm 8+, pnpm 8+（CI 例は pnpm 11+ / Node.js 24）
 **確信度**: 高
-**最終更新**: 2026-11-26
+**最終更新**: 2026-12-18
 
 ---
 
