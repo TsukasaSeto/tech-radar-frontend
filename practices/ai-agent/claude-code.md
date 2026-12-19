@@ -1926,7 +1926,7 @@ Claude Code のコンテキストウィンドウを「記憶」として使う�
 **根拠**:
 - 同記事の概算では、ファイル1件を丸ごと読むと約 3,000 トークンで、100 ファイルを全部読ませると約 30 万トークンになり 200K ウィンドウを超える
 - 70% / 85% は同記事の経験則で、測定データは示されていない。70% 前後で矛盾する提案や重複提案などの症状が出始めたら外部化と `/compact` を行い、85% 超えは手遅れとみなす
-- 自動圧縮が走るタイミングは公式にはモデルと設定で決まり、固定の % ではない（既定ではモデルのコンテキスト上限付近で圧縮し、1M ウィンドウのモデルは約 967K トークン。`/autocompact` や `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` で早められる）。公式の可視化・制御は Rule #50 を参照
+- 自動圧縮が走るタイミングは公式にはモデルと設定で決まり、固定の % ではない（v2.1.334 以降、ネイティブ 1M ウィンドウの現行モデルは既定の `auto` が 400K で約 367K トークンで圧縮し、`/autocompact 1M` で窓を広げた場合に約 967K になる。`/autocompact` や `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` で早められる）。公式の可視化・制御は Rule #50 を参照
 - セッション間の引き継ぎを外部ファイルに書くと、複数セッション・並列ワークツリーが同じ決定を参照できる
 - Plan Mode（設計フェーズのみで使用）を先行させると、実装中のツール呼び出しが発生しない分トークン消費を抑えられる（同記事は 40〜60% 削減とするが、測定条件は示されていない）
 - CLAUDE.md でステートファイル保存先パスを **明示的に指定する**。「シリアライズしてください」という抽象的な指示だけだと、ネストしたプロジェクト構造でサブディレクトリに保存され、ルートの状態ファイルが古いままになる事故が起きる
@@ -2001,11 +2001,13 @@ Claude Code のコンテキストウィンドウを「記憶」として使う�
 **出典**（追加）:
 - [Claude Codeが「あなたが言っていない指示」を、あなたのタスクとして実行しかけた——長いセッションの文脈の圧縮のあとに起きる捏造](https://qiita.com/yurukusa/items/6f0b8c1d6c41f196cf2a) (Qiita yurukusa、圧縮境界・ツール失敗直後に集中する事実捏造の報告と検証手順) ※2026-07-06 fetch
 - [Claude Codeのコンテキスト枯渇に立ち向かう──大規模リファクタリングのセッション設計](https://zenn.dev/miyan/articles/claude-code-context-exhaustion-strategy) (Zenn miyan、70% / 85% の経験則・Plan Mode の 40〜60% 削減・1 ファイル約 3,000 トークンの概算。いずれも測定条件の記載なし) ※2026-10-25 確認
-- [Model configuration — Default auto-compact thresholds](https://code.claude.com/docs/en/model-config#default-auto-compact-thresholds) (Claude Code 公式 docs、自動圧縮のタイミングはモデルと設定で決まる・1M ウィンドウのモデルは約 967K トークンで圧縮) ※2026-10-25 確認
+- [Model configuration — Default auto-compact thresholds](https://code.claude.com/docs/en/model-config#default-auto-compact-thresholds) (Claude Code 公式 docs、自動圧縮のタイミングはモデルと設定で決まる。1M ウィンドウの現行モデルは既定 400K（約 367K で圧縮）、`/autocompact 1M` で約 967K) ※2026-12-19 再確認（2026-10-25 時点の「約 967K」を修正）
+  > "Current models with a native 1M window compact near 400K tokens by default or later in some cases."
+  > (セクション "Default auto-compact thresholds")
 
 **バージョン**: Claude Code（全バージョン）
 **確信度**: 低（70% / 85% と削減率は 1 記事の経験則）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-19
 
 ---
 
@@ -4108,11 +4110,13 @@ CLAUDE_CODE_EFFORT_LEVEL=low claude
 - 個人用ディレクトリに戻す際は `export` で空文字を設定するのではなく `unset` を使う必要がある（`export CLAUDE_CONFIG_DIR=""` は「空文字ディレクトリ」として解釈されうる誤りパターン）
 - 認証情報の優先順位では `ANTHROPIC_API_KEY` が `/login` のサブスクリプション OAuth より上にあり、サブスクリプションがあってもキーが環境にあれば承認後はキーが使われる（公式）。設定ディレクトリを分けても、シェルに残ったキーで別組織の API 従量課金に流れる取り違えが起き得ると報告されている
 - MCP サーバー定義は `claude mcp add-json` に `CLAUDE_CONFIG_DIR` を指定した状態で実行することで、既存設定から別の組織用ディレクトリへ個別に移送できる
+- `CLAUDE_CONFIG_DIR` で分かれるのは公式の記述では設定・セッション履歴・プラグインまでで、キャッシュは含まれていない。Claude Code 2.1.353（Linux）の検証記事では、`CLAUDE_CONFIG_DIR` だけを分けても MCP サーバーの接続ログ（`mcp-logs-<サーバー名>/*.jsonl`。sessionId と cwd を含む）は `$HOME/.cache/claude-cli-nodejs/` に書かれ、`XDG_CACHE_HOME` も別ディレクトリに向けると `$HOME` 配下への書き込みがなくなったと報告されている。組織ごとにログまで分けたい場合は `.envrc` で `XDG_CACHE_HOME` も切り替える（他の XDG 準拠ツールのキャッシュも一緒に移る点に注意）
 
 **コード例**:
 ```bash
 # ~/work/company-a/.envrc（direnv）
 export CLAUDE_CONFIG_DIR="$HOME/.claude-a"
+export XDG_CACHE_HOME="$HOME/.cache-a"   # MCP の接続ログ（~/.cache/claude-cli-nodejs/）も分ける場合
 unset ANTHROPIC_API_KEY   # 残っているとサブスクのログインより優先される
 
 # ~/work/personal/.envrc — 既定に戻す場合は unset を使う（export "" ではない）
@@ -4146,10 +4150,16 @@ env CLAUDE_CONFIG_DIR="$HOME/.claude-a" \
 - [Claude Code × 複数アカウント | CLAUDE_CONFIG_DIRで仕事用と個人用を分離し、取り違えを防ぐまで](https://zenn.dev/yunisuta/articles/claude-code-config-dir-claudecode-4uwcap) (Zenn yunisuta、`CLAUDE_CONFIG_DIR` 切り替え時に `ANTHROPIC_API_KEY` を外す) ※2026-12-01 fetch
   > "サブスクでログインしたつもりが API 従量課金で動いていた、という事故につながります。"
   > (セクション "Step 2: 関数で明示的に切り替える")
+- [Environment variables](https://code.claude.com/docs/en/env-vars) (Claude Code 公式 docs、`CLAUDE_CONFIG_DIR` の配下に置かれるもの) ※2026-12-19に実際にfetch成功
+  > "All settings, session history, and plugins are stored under this path."
+  > (表 `CLAUDE_CONFIG_DIR` の行)
+- [Claude Code の CLAUDE_CONFIG_DIR を分けても MCP ログは ~/.cache に残った](https://qiita.com/supportapp3/items/2ac2c2cde6962546c079) (Qiita supportapp3、2.1.353 / Linux で分離される範囲を 5 ケースで実測、`XDG_CACHE_HOME` での対策) ※2026-12-19に実際にfetch成功
+  > "MCP サーバーの接続ログ（mcp-logs-<サーバー名>/*.jsonl）は CLAUDE_CONFIG_DIR ではなく $HOME/.cache/claude-cli-nodejs/ に書かれました。"
+  > (セクション "結論")
 
-**バージョン**: Claude Code（`CLAUDE_CONFIG_DIR` 環境変数搭載バージョン全般、2026年8月時点）
+**バージョン**: Claude Code（`CLAUDE_CONFIG_DIR` 環境変数搭載バージョン全般、2026年8月時点。MCP ログの保存先は 2.1.353 / Linux での報告）
 **確信度**: 中
-**最終更新**: 2026-12-01
+**最終更新**: 2026-12-19
 
 ---
 

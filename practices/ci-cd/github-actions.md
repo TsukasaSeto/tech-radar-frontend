@@ -661,6 +661,7 @@ GitHub Actions の OIDC（OpenID Connect）で AWS に直接フェデレーシ�
 - **EC2 への運用アクセスにも同じ「長期クレデンシャルを持たない」原則を延長できる**: OIDC で発行した短命トークンで IAM ロールを assume し、そのロールの権限で `aws ssm send-command` を実行すれば、SSH ポート開放・EC2 固定 IP・GitHub Secrets への長期 SSH 秘密鍵保存のいずれも不要になる。SSM Agent 経由の内部通信のみで完結するため、インバウンドのネットワーク経路自体が不要になる点が OIDC 単体（AssumeRole のみ）との違い
 - **フェデレーションは「侵害されたジョブ」を信頼できるものにしない**: OWASP は、信頼ポリシー（どの外部ワークロードが資格情報を取得できるか）と権限ポリシー（その資格情報で何ができるか）を別々に設計するよう求めている。`iss` / `aud` / `sub` を厳密に絞っても、デプロイ用ロールが管理者権限なら補えない。`id-token: write` は**トークン要求を許可するだけ**で、クラウド権限そのものは付与しないため、クラウドアクセスが必要なジョブ単位で付ける。また発行されたクラウド資格情報はジョブや OIDC トークンの終了とは別の有効期限を持つ。信頼できない Pull Request のコードは、本番アクセスを取得できるジョブから切り離す
 - **Vercel CLI のデプロイも OIDC（Workload Identity Federation）に移行する（2026-12-04 公式対応）**: Vercel CLI が GitHub workflow 等の OIDC トークンを短命の Vercel CLI アクセストークンに交換できるようになり、公式は CI/CD を PAT から OIDC へ移行するよう推奨している。チームの Settings → Build and Deployment → OIDC Policies（または `vercel oidc-policies create`）で Vercel CLI policy を作り、workflow では `permissions.id-token: write` を付けて `vercel/authenticate-cli-action@v1.0.0` を Vercel CLI の前に置く（`team` には slug ではなくチーム ID `team_…` を渡す。action が `VERCEL_TOKEN` / `VERCEL_ORG_ID` を後続 step に設定する）。policy で選んだコマンドは「そのコマンドだけ」ではなく必要スコープの和集合を付与し、他のコマンドも暗黙に有効になるため、`vercel oidc-policies inspect` で実際のスコープを確認する。複数 policy が一致すると交換が `Multiple OIDC policies matched.` で失敗するので、claims を絞るか `policy` 入力で ID を指定する。一部の CLI コマンドは引き続きユーザートークンを要する
+- **GitHub App の秘密鍵も OIDC（workload federation、2026-12 時点で public preview）で置き換えられる**: 組織所有の private な GitHub App に workload federation policy（1 policy = 1 リポジトリの 1 ワークフローファイル × 1 ブランチ、許可するイベント種別）を作り、`actions/create-github-app-token` を v3.5.0 以降にして `client-id` だけを渡し `private-key` を省き、ジョブに `id-token: write` を付けると、OIDC トークンが短命のインストールアクセストークンに交換される（公式）。`app-id` 入力は OIDC に対応しない。発行されるトークンは既定でインストールの全権限を持ち、workflow の `permissions` は `GITHUB_TOKEN` にしか効かないため、`permission-contents: read` のような `permission-*` 入力で必要な権限だけに絞る。移行し終えたら Actions secrets の秘密鍵を削除する（Zenn Goblin Underground は policy が App ごとに最大 10 個と報告）
 - **OIDC 未対応のデプロイ先では「長期トークン + 保護 environment」で露出面を狭める**: 長期トークンが残る場合（上記のユーザートークン必須コマンドなど）は、トークンに有効期限を設定し、required reviewers 付きの `environment` に置き、fork 起点のジョブから隔離し、定期的にローテーションする。OIDC は「誰がシークレットを読めるか」ではなく「どの workflow がポリシーに一致して動けるか」に信頼判断を移すため、信頼ポリシーが緩いと静的シークレットと同じ露出になる
 
 **コード例**:
@@ -845,14 +846,22 @@ const jwt = `${message}.${Buffer.from(signature, 'base64').toString('base64url')
 - [docker/login-action README](https://github.com/docker/login-action#docker-hub) (Docker 公式、Docker Hub OIDC は v4.5.0 で追加。`id-token: write`、`username` に組織名、`password` は省略、`DOCKERHUB_OIDC_CONNECTIONID`) ※2026-10-25 確認
 - [Vercel CLI supports OIDC token exchange](https://vercel.com/changelog/vercel-cli-supports-oidc-token-exchange) (Vercel Changelog 公式 2026-12-04、Vercel CLI の OIDC トークン交換（WIF）対応と PAT からの移行推奨) ※2026-12-04に実際にfetch成功
   > "We recommend migrating CI/CD workflows from PATs to OIDC. Some CLI commands still require a user token."
+- [Configuring workload federation for GitHub Apps](https://docs.github.com/en/enterprise-cloud@latest/actions/how-tos/secure-your-work/security-harden-deployments/workload-federation-in-github-apps) (GitHub Docs 公式、GitHub App の秘密鍵の代わりに OIDC トークンを federated credential にする手順・対象 App の条件・`permission-*` での権限縮小) ※2026-12-19に実際にfetch成功
+  > "Each policy trusts a single workflow file running on a single branch."
+  > (セクション "Overview")
+  > "The workflow's `permissions` key doesn't restrict the installation access token, because it only applies to `GITHUB_TOKEN`."
+  > (セクション "Using the `create-github-app-token` action")
+- [GitHub Appの秘密鍵をSecretsに置くな。Actionsワークフロー自体が資格情報になる](https://zenn.dev/goblin_musical/articles/github-apps-workload-federation) (Zenn Goblin Underground、2026-12-18 の GitHub Changelog の要約と移行手順・プレビューの制約) ※2026-12-19に実際にfetch成功
+  > "ポリシーはAppごとに最大10個、1ポリシー＝1ワークフロー×1ブランチ"
+  > (セクション "制約も正直に書いておきます")
 - [Vercel Docs: Authenticate Vercel CLI from CI/CD with OIDC](https://vercel.com/docs/cli/oidc) (Vercel 公式、`vercel/authenticate-cli-action` の入力・コマンド単位スコープの和集合・複数 policy 一致時のエラー) ※2026-12-04 確認
 
 > "It exchanges the workflow's OIDC token for a short-lived Vercel access token, then uses that token to log in to vcr.vercel.com."
 > ([Push images to Vercel Container Registry from GitHub Actions](https://vercel.com/changelog/vcr-login-github-action), セクション本文) ※2026-09-26に実際にfetch成功
 
-**バージョン**: GitHub Actions, aws-actions/configure-aws-credentials v4+（例は v6）, Google Cloud KMS, GCP Workload Identity Federation, Docker Hub OIDC federation（docker/login-action v4.5.0+）, immutable subject claims（2026-07-15以降の新規リポジトリでデフォルト化）, Azure Microsoft Entra ID Federated Credentials, AWS Systems Manager (SSM) Session Manager, vercel/vcr-action/login@v1
+**バージョン**: GitHub Actions, aws-actions/configure-aws-credentials v4+（例は v6）, Google Cloud KMS, GCP Workload Identity Federation, Docker Hub OIDC federation（docker/login-action v4.5.0+）, immutable subject claims（2026-07-15以降の新規リポジトリでデフォルト化）, Azure Microsoft Entra ID Federated Credentials, AWS Systems Manager (SSM) Session Manager, vercel/vcr-action/login@v1, GitHub App workload federation（public preview、actions/create-github-app-token v3.5.0+）
 **確信度**: 高
-**最終更新**: 2026-12-04
+**最終更新**: 2026-12-19
 
 ---
 
