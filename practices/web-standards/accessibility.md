@@ -903,3 +903,60 @@ await expect(page.locator('#checkout-cta')).toMatchAriaSnapshot(`
 **最終更新**: 2026-10-25
 
 ---
+
+### 12. OS の文字サイズ設定に追従させるなら `<meta name="text-scale" content="scale">` で opt-in し、ルートの `font-size` を px で固定せず、最大・最小の文字サイズでレイアウトを検証する
+
+`rem` で組んでいても、モバイルのブラウザは既定では OS の文字サイズ設定をルートの `font-size` に反映しない。`<meta name="text-scale" content="scale">` を `<head>` に置くと、`<html>` の初期 `font-size`（`rem` の基準）が OS / ブラウザの文字サイズ設定に比例して拡縮される。opt-in する前提として、`:root` の `font-size` を `16px` のような絶対値で上書きせず、文字まわりの寸法を `rem` / `em` / キーワードで指定し、拡大時に固定高さのコンテナからはみ出さないことを確かめる。
+
+**根拠**:
+- MDN: `content="scale"` はルート要素の初期 `font-size` を OS とブラウザの文字サイズ設定に比例させ、モバイルの text auto-sizing などブラウザ独自の補正を無効にする。`legacy`（既定）は meta を書かないのと同じで、OS の設定は無視される
+- MDN: opt-in したら、対象プラットフォームの最大の文字拡大率まで表示が崩れないことを検証する必要がある（モバイルでは 200% から 300% 超）。拡大時ははみ出し・重なり・横スクロールが出やすい
+- MDN: `env(preferred-text-scale)` より meta を推奨し、両方を併用すると拡縮が二重にかかるため一緒に使わない
+- 2026-12 時点で MDN は Limited availability / Experimental と表示している。dev.to の記事（Kilian Valkhof の HTMHell Advent 記事の紹介）は、効くのはモバイルの Chromium 系だけで、Safari / Firefox は meta を無視し、デスクトップの Chromium も挙動を変えないと報告している。未対応ブラウザでは何も起きないので、効くブラウザで崩れないかが検証対象になる
+- 同記事は Appt の調査として、iOS・Android ともに約 26% の利用者が既定の文字サイズを大きくし、約 10% が小さくしていると紹介している
+
+**コード例**:
+```html
+<!-- Good: opt-in し、ルートの font-size はブラウザ既定（medium）のままにする -->
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="text-scale" content="scale" />
+</head>
+<style>
+  /* :root { font-size: 16px; } は書かない */
+  body { font-size: 1rem; }
+  h2 { font-size: 1.5rem; }
+  .card { min-height: 10rem; } /* height で固定せず、拡大時に伸びるようにする */
+</style>
+
+<!-- Bad: opt-in しながらルートを px で固定する → OS の設定が rem に届かない -->
+<meta name="text-scale" content="scale" />
+<style>
+  :root { font-size: 16px; }
+  .card { height: 160px; overflow: hidden; } /* 拡大した見出しが切れる */
+</style>
+```
+
+**アンチパターン**:
+- `<meta name="text-scale" content="scale">` と `env(preferred-text-scale)` を併用する（拡縮が二重にかかる）
+- 検証せずに opt-in する。対応していないことを明示するなら `content="legacy"` を書き、対応作業の TODO として残す（同記事の紹介する Valkhof の提案）
+
+**出典引用**:
+> "This typically ranges from 200% to over 300% on mobile platforms, with some accessibility features enabling even larger text scaling."
+> ([MDN: `<meta name="text-scale">`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/meta/name/text-scale), 冒頭の Warning) ※2026-12-19に実際にfetch成功
+
+> "Avoid using both features together, as text scaling may be applied twice"
+> ([MDN: `<meta name="text-scale">`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/meta/name/text-scale), セクション "<meta name="text-scale"> versus env(preferred-text-scale)") ※2026-12-19に実際にfetch成功
+
+> "Safari and Firefox ignore the meta tag, and desktop Chromium doesn't change its behavior based on it."
+> ([Your rems never followed the phone's text size. The text-scale meta tag is the opt-in](https://dev.to/leobaniak/your-rems-never-followed-the-phones-text-size-the-text-scale-meta-tag-is-the-opt-in-3l19), セクション "Who's listening today") ※2026-12-19に実際にfetch成功
+
+**出典**:
+- [MDN: `<meta name="text-scale">`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/meta/name/text-scale) (MDN Web Docs、`scale` / `legacy` の意味・推奨手順・`env(preferred-text-scale)` との併用禁止) ※2026-12-19 fetch
+- [Your rems never followed the phone's text size. The text-scale meta tag is the opt-in](https://dev.to/leobaniak/your-rems-never-followed-the-phones-text-size-the-text-scale-meta-tag-is-the-opt-in-3l19) (dev.to Leo、対応ブラウザの現状と Android での検証手順) ※2026-12-19 fetch
+
+**バージョン**: Chromium 系モバイルブラウザ（2026-12 時点。Safari / Firefox は未対応と報告、MDN は Experimental 表示）
+**確信度**: 高
+**最終更新**: 2026-12-19
+
+---

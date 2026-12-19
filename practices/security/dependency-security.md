@@ -1242,12 +1242,13 @@ Next.js は 2026-07-13 に、それまでの unscheduled ad-hoc パッチ運用�
 - 2026-11-03 の月次リリース（v16.4.5 / v15.5.29）は、予告の「medium 7 件」より重い **High 1 件 + Medium 6 件**（計 7 件）だった。High は `unstable_cache` と `use cache` を併用した際のテナント間キャッシュ漏えい（GHSA-mfr8-8qww-v76h）で、残りも `use cache` のキャッシュ識別・Edge ルートの `x-middleware-set-cookie`・Image Optimization の SVG 判定など。事前告知の最大深刻度は変わりうるため、公開当日にアドバイザリを読み直して緊急度を再判定する（キャッシュ側の対策は `nextjs/caching.md` Rule #12）
 - 2026-12-01 の事前告知は、12/15（火）の月次リリースで high 8・medium 1・low 1 件（Vercel の Next.js 統合の medium 1 件も同時）を修正すると予告し、修正は 12/2 に出る 16.5.0 以降の **16.5.x 系に載る**と明記した。マイナー更新の検証に時間がかかるチーム向けに、通常 1 週間の予告を 2 週間にしている。修正が最新マイナーの系列に載るため、マイナー版の更新を後回しにしているチームはパッチ日までにマイナー更新の検証を済ませておく
 - 2026-12-15 の月次リリースは v16.5.2 / v15.5.31 で、予告に数えていた 2 件は Proxy バイパスとして脆弱性から外され（Proxy バイパスは今後バグとして通常リリースで直す方針）、High 5・Medium 3 件の修正になった。影響条件は設定依存のものが多い（`distDir` を静的配信のルートと重ねると Server Action の暗号鍵が露出する、HEAD を明示しないストリーミング GET Route Handler の DoS、攻撃者が影響を与える `<Link>` 先の prefetch による XSS など）。件数が予告から減っても、自アプリの設定と照合して当日中に更新する（Route Handler 側の対策は `nextjs/routing.md` #15、Proxy の扱いは `nextjs/middleware.md` #1）
+- 16.4 以降の脆弱性通知と `next upgrade --agent` も `npm audit` と同じ脆弱性データを参照するため、データベースへの掲載ラグの間は黙る（Rule #2 の掲載ラグと同じ構造）。12-15 のリリース 3 日後の 12-18 に 16.5.1 のアプリで試した記事では、`npm audit` は 0 件、16.5.1 の CLI の `npx next upgrade --agent` は "No security update is needed for Next.js 16.5.1." と表示されたと報告されている（著者は公式ガイドの `next@canary` では未検証）。告知直後のパッチは通知を待たず、`npm ls next` で実際の版を確かめて `npm install next@16.5.2` のように系列の修正版を指定して上げる
 
 **運用への組み込み方**:
 - Next.js Blog（`https://nextjs.org/blog`）を月次で確認するプロセスを CI/リリース計画に組み込む（Renovate/Dependabot の自動 PR だけに頼らず、深刻度と告知内容を人が確認する）
 - 月次告知で「high 深刻度を含む」と分かった時点で、次回リリース日までにアップグレード検証環境を用意しておく
 - ad-hoc（緊急）パッチの告知は深刻度に関わらず最優先でトリアージする
-- 16.4 以降は `next build` の脆弱性通知を CI ログで拾えるようにし、告知を見落としても既知の脆弱な版のままリリースしない
+- 16.4 以降は `next build` の脆弱性通知を CI ログで拾えるようにし、告知を見落としても既知の脆弱な版のままリリースしない。ただし通知は脆弱性データベースへの掲載後にしか出ないため、告知当日〜数日の判断には使わない
 - 告知に「Critical を含む」と書かれていたら、公開当日にアドバイザリを読んで対象バージョンを確認し、同日中に patch を適用できるよう日程を空けておく（詳細は公開当日まで出ない前提で計画する）
 - 事前告知に「パッチは 16.5.x 系に載る」のように修正版の系列が書かれていたら、現行のマイナー版と比べ、マイナー更新が必要なら告知直後から検証を始める
 - 告知の「回避策なし」「Cache Components / Server Actions を使うアプリのみ影響」といった適用条件を確認し、自アプリが該当しなくても（告知が "upgrade immediately even if ..." と明記する場合）アップグレードを優先する
@@ -1284,10 +1285,13 @@ Next.js は 2026-07-13 に、それまでの unscheduled ad-hoc パッチ運用�
 - [How we're using AI to make Next.js more secure](https://nextjs.org/blog/how-were-using-ai-to-make-nextjs-more-secure) (Next.js 公式ブログ、advisory 増加の理由・月次リリースの事前告知・16.4 の脆弱性通知と `upgrade --agent` の版選択) ※2026-11-17に実際にfetch成功
   > "Releases now come out roughly once a month and are announced in advance, so you can plan your upgrades, and hosting providers can put protections in place before details go public."（セクション "Trail of Bits engagement"）
   > "Starting in Next.js 16.4, next dev and next build tell you when the version you're running is affected by a known vulnerability."（セクション "Keeping your apps secure"）
+- [【30分点検】Next.jsの脆弱性8件、自分のアプリは関係ある？ 12月の更新で確かめる5つの手順](https://qiita.com/bpr_prot/items/97c0a893ecdcfce2a88a) (Qiita bpr_prot、12-15 リリースの 3 日後に `npm audit`・16.4 の通知・`next upgrade --agent` が修正版を案内しなかった実測) ※2026-12-19に実際にfetch成功
+  > "12月15日の8件が、npm auditが見る脆弱性のデータベースにまだ載っていなかったためです。"
+  > (セクション "2. npm audit が0件でも、公式の発表を見る")
 
 **バージョン**: Next.js 16.2+ / 15.5+（2026-12-15 時点の修正版は 16.5.2 / 15.5.31（11-03 は 16.4.5 / 15.5.29、10-14 は 16.4.1 / 15.5.28）。`next/og` の Node.js `ImageResponse` RCE 対策は 16.3.6 以降で 15.x は対象外）
 **確信度**: 高
-**最終更新**: 2026-12-16
+**最終更新**: 2026-12-19
 
 ---
 

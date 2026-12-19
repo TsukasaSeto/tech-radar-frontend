@@ -164,6 +164,7 @@ export default {
 同じ `new URL()` による正規化は、Next.js API ルート等でサーバーサイドが外部 URL へリクエストを行う場合にも必須。
 文字列の見た目だけで IP やホストを判定すると、`http://0x7f000001/` （16進IPv4）や `http://2130706433/` （10進IPv4）、`http://expected.com@attacker.com/` （userinfo偽装）等のバイパスが成立する。
 OWASP の SSRF Prevention Cheat Sheet はさらに踏み込み、**ホストだけを抽出して allowlist と照合し、リクエスト自体はアプリケーション側のスキーム・ポート・パスで組み立て直す**ことを推奨している。加えて、`new URL()`（WHATWG パーサー）とサーバー側の別実装（RFC 3986 パーサー等）でホストの解釈が食い違うケース（例: `http://example.com\@evil.com` のようなユーザー情報偽装）では、その**パーサー間の不一致自体を拒否理由として扱う**。
+検査は受け取った URL 1 回で終わらせず、リクエストの各ホップに掛ける。HTTP クライアントの自動リダイレクトを切ってリダイレクト先ごとに同じ検査を通し、ホスト名ではなく実際に接続する解決後の IP アドレスを検査する（OWASP MCP Security Cheat Sheet）。ブラウザを操作するツールでは、ページが起こすリクエストやツールが返った後のリクエストをブラウザ内のリクエスト傍受では捕捉しきれないため、全トラフィックが通る egress プロキシ / ファイアウォールで検査する。
 
 ```typescript
 // サーバーサイド SSRF 対策: 必ず new URL() で正規化してから検査
@@ -173,6 +174,14 @@ function validateExternalUrl(userInput: string): URL {
   if (u.username || u.password) throw new Error('userinfo prohibited');
   // さらに DNS 解決・リダイレクト先検証・egress 制御と組み合わせる
   return u;
+}
+
+// fetch はリダイレクトを自動で追わせず、Location ごとに同じ検査をやり直す
+// Bad: await fetch(validateExternalUrl(input)) — 最初の URL だけ検査し、302 先の内部アドレスへ追従する
+const res = await fetch(validateExternalUrl(input), { redirect: 'manual' });
+if (res.status >= 300 && res.status < 400) {
+  const next = validateExternalUrl(new URL(res.headers.get('location') ?? '', res.url).href);
+  // next に対して同じ手順を上限回数まで繰り返す（接続先 IP の検査は egress 層で行う）
 }
 
 // OWASP 推奨: ホストを allowlist と照合し、リクエストは自前で組み立て直す
@@ -207,6 +216,9 @@ function buildAllowedUpstreamRequest(userInput: string): URL {
 - [MDN: SVG as an image](https://developer.mozilla.org/en-US/docs/Web/SVG/Guides/SVG_as_an_image) (MDN Web Docs、画像として使う SVG では JavaScript が無効になり、`<iframe>` / `<object>` / `<embed>` や直接表示ではその制限がかからない) ※2026-10-25 確認
 - [SSRF 対策では URL を `new URL()` で正規化してから検査する](https://qiita.com/mori-dev@github/items/53a9d7598bb102af69bb) (Qiita、サーバーサイド SSRF への同パターンの適用とバイパス例) ※2026-05-25に実際にfetch成功
 - [OWASP CheatSheetSeries commit: SSRF は allowlist で検証しパーサー不一致を拒否する](https://github.com/OWASP/CheatSheetSeries/commit/e2d422148bebd737e7d85e45347ae85ae5e878ba) (OWASP公式、SSRF Prevention Cheat Sheet への allowlist 照合・パーサー不一致拒否の追記) ※2026-09-14に実際にfetch成功
+- [MCP Security Cheat Sheet](https://raw.githubusercontent.com/OWASP/CheatSheetSeries/master/cheatsheets/MCP_Security_Cheat_Sheet.md) (OWASP公式、commit [46540f9](https://github.com/OWASP/CheatSheetSeries/commit/46540f9d38947b84fa60be04375cbc4b8313719f) "apply the SSRF check to redirects and to the resolved IP" で追記されたリダイレクトごとの検査と解決後 IP の検査、ブラウザ駆動ツールは egress で検査) ※2026-12-19に実際にfetch成功
+  > "Turn off automatic redirects or validate each redirect target before following it, and validate the IP address the connection is made to rather than only the hostname"
+  > (セクション "5. Input and Output Validation")
 
 > "URL を検査するときは、文字列の見た目だけで判断しない方が安全です。"
 > ([SSRF 対策では URL を `new URL()` で正規化してから検査する](https://qiita.com/mori-dev@github/items/53a9d7598bb102af69bb), セクション "なぜ文字列検査だけでは不十分か") ※2026-05-25に実際にfetch成功
@@ -216,7 +228,7 @@ function buildAllowedUpstreamRequest(userInput: string): URL {
 
 **バージョン**: React 18+（React 19 は `javascript:` URL をブロックするが検証の代替にならない）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-19
 
 ---
 
