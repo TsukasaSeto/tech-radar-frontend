@@ -1059,6 +1059,7 @@ Scroll-driven Animations（`animation-timeline` / `animation-range`）は 2026 �
 - `clip` は新しいブロック整形コンテキスト（BFC）も作らない（MDN）。`hidden` で float を内包したり子のマージン相殺を止めたりしていた要素を `clip` に置き換えるとレイアウトが変わるため、BFC が要るなら `display: flow-root` を併用する。また `clip` で切り取られた範囲にあるフォーカス可能な要素は、フォーカスしても見える位置にスクロールされない（MDN）
 - `animation-timeline: view()` / `scroll()`（既定の `nearest`）も最も近い祖先のスクロールコンテナを基準にするため、`overflow: hidden` の祖先があると同じようにページのスクロールに連動しなくなる（#17）
 - sticky が効かないときは、sticky 要素の各祖先の `getComputedStyle(el).overflow` を確認すると原因の祖先を特定できる（記事）
+- `clip` も `hidden` と同じく、境界に接した子の外側に描かれるフォーカスリング（`box-shadow` / `outline`）を切り落とす。Card と Button が単体では正しくても、余白なしの Card に Button を置くとリングが消え、computed style の確認だけでは見つからなかったと報告されている（WCAG 2.4.7）。リングの太さ以上の余白を取るか、`overflow-clip-margin` で切り取り境界を広げる（MDN では Limited availability で、全ブラウザでは効かない）
 
 **コード例**:
 ```css
@@ -1107,10 +1108,14 @@ while (el) {
 - [overflow - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/overflow) (MDN、`clip` は新しい整形コンテキストを作らない・切り取られたフォーカス可能な要素はスクロールで見える位置に出ない) ※2026-11-22 確認
 - [Block formatting context - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Display/Block_formatting_context) (MDN、`overflow` が `visible` / `clip` 以外のブロック要素と `display: flow-root` が BFC を作る) ※2026-11-22 確認
 - [view() - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/animation-timeline/view) / [scroll() - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/animation-timeline/scroll) (MDN、どちらも最も近い祖先のスクロールコンテナを基準にする) ※2026-11-22 確認
+- [AI 生成したコンポーネントの単体のテストだけではアクセシビリティ違反を見つけられなかった…。](https://qiita.com/tanimoto-hikari/items/5c89d8335790aa687161) (Qiita、`overflow: clip` の Card 内で Button のフォーカスリングが消えた事例と、余白・内側のリング・`overflow-clip-margin` の対処) ※2026-12-20に実際にfetch成功
+  > "computed style は、Button にどの CSS が適用されたかを確認するうえで有効です。しかし、そのピクセルが祖先要素にクリップされず、最終的に見えることまでは保証しません。"
+  > (セクション "computed style が正しくても表示が正しいとは限らない")
+- [overflow-clip-margin - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/overflow-clip-margin) (MDN、`overflow: clip` の要素が切り取られる前にどこまで描けるかを決める。Baseline ではない) ※2026-12-20に実際にfetch成功
 
 **バージョン**: `overflow: clip` は Chrome 90+ / Firefox 81+ / Safari 16+（MDN browser-compat-data）
 **確信度**: 高（挙動は MDN。事例と調べ方は個人記事）
-**最終更新**: 2026-11-15
+**最終更新**: 2026-12-20
 
 ---
 
@@ -1520,6 +1525,7 @@ el.style.color = luminance(bg) > 0.5 ? '#000' : '#fff';
 - Qiita の記事は、AI に作らせた日本語ページで見出しが語の途中で折れる問題に、見出しへの `word-break: auto-phrase` と `<html lang="ja">` を指定する対処を示し、Safari・Firefox などの未対応ブラウザでは `auto-phrase` が無視されると報告している
 - 別の Qiita 記事は、`wrap-inside: avoid` で施設名を囲む `span` をまとめて次の行へ送る方法を検証している。`white-space: nowrap` は語句が 1 行に収まらない幅でも改行せずはみ出し、`display: inline-block` は語句の後ろの文が 1 行増えることがあった。対応ブラウザは Safari 27.3 からで、Chrome 159 では `CSS.supports('wrap-inside', 'avoid')` が `false` だったと報告されている
 - 改行の位置はフォントと幅で変わるので、スマホ幅（375px 前後）の実機、とくに Safari で確かめる
+- `keep-all` と組み合わせる最後の手段は `overflow-wrap: break-word` ではなく `anywhere` にする。`break-word` で入る折り返し位置は min-content の計算に使われないため、flex のカードの中では文章の枠が縮まらず、英字と日本語がつながった見出しが 320px 前後の幅ではみ出したと報告されている（文章の枠に `min-width: 0` を付けても直る）。MDN も `anywhere` だけが min-content の計算で折り返し位置を考慮すると説明している。別の記事も見出しに `word-break: auto-phrase` と `overflow-wrap: anywhere` を組み合わせている
 
 **コード例**:
 ```css
@@ -1563,8 +1569,16 @@ h1 { word-break: auto-phrase; } /* <html> に lang="ja" が無い */
 > "対応しているかどうかは、@supports (wrap-inside: avoid) や CSS.supports('wrap-inside', 'avoid') で判定できます。"
 > ([CSSのwrap-inside: avoidで、施設名の途中の改行を避ける](https://qiita.com/hiro_ghap1/items/1acb209e6617604bebcd), セクション "未対応ブラウザーでの表示") ※2026-12-17に実際にfetch成功
 
+**出典**:
+- [overflow-wrap - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/overflow-wrap) (MDN、`anywhere` は min-content の計算で折り返し位置を考慮し、`break-word` は考慮しない) ※2026-12-20に実際にfetch成功
+  > "Soft wrap opportunities introduced by the word break are considered when calculating min-content intrinsic sizes."
+- [keep-allの日本語見出しが、スマホのカードからはみ出す。break-wordでは直らず、anywhereで直る](https://zenn.dev/yskms/articles/33105f8abb8689) (Zenn yskms、`keep-all` + `break-word` だけが flex のカードからはみ出す 5 通りの比較) ※2026-12-20に実際にfetch成功
+  > "overflow-wrap: break-word では、直りませんでした。break-word は、最小の幅(min-content)の計算に、効かないからです"
+  > (セクション "先に結論")
+- [日本語の文字組みを整える CSS 3 つを、自分のサイトに入れて確かめた](https://zenn.dev/annrie/articles/d60c7284769d43) (Zenn annrie、見出しに `word-break: auto-phrase` と `overflow-wrap: anywhere` を組み合わせる設定例) ※2026-12-20に実際にfetch成功
+
 **バージョン**: CSS Text Module（`word-break: auto-phrase` は MDN で experimental）、`wrap-inside` は Safari 27.3+（記事の報告）
 **確信度**: 高（`auto-phrase` / `keep-all` の意味は MDN。対応ブラウザと `wrap-inside` の挙動は記事の報告）
-**最終更新**: 2026-12-17
+**最終更新**: 2026-12-20
 
 ---

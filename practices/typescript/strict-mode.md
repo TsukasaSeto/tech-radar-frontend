@@ -483,6 +483,8 @@ TypeScript 7.0 系のネイティブ（Go 移植）コンパイラでは `target
 - テンプレートリテラル型がサロゲートペアを 1 文字として扱うようになり、`HeadTail<"😀abc">` が 6.x の `["\ud83d", "\ude00abc"]` から `["😀", "abc"]` に変わる。文字列型を 1 文字ずつ分解する型ユーティリティは挙動差分を確認する
 - 7.0 系のリリース実績は 7.0.2（2026-07-08、npm の公開日時）。移行は「まず 6.0 で既定値・非推奨オプションを片付け、その後 7.0 に上げる」順が安全
 - TypeScript 7.0 は API を同梱しておらず（新しい API は 7.1 以降の予定）、`require('typescript')` エントリポイントは `version` / `versionMajorMinor` のみを公開する。`typescript-eslint` はこれを検知して起動時に明示的にエラーを投げるため、素直にバージョンを上げると ESLint が1件も走らなくなる。影響するのは lint だけではない: テストコード内で `ts.createSourceFile()` などを呼んで構文木を検査している場合も、7.0 では呼び出し先が無くなる。Dependabot などのメジャー更新 PR を受ける前に、`rg -n "['\"]typescript['\"]|\\b(createSourceFile|createProgram|transpileModule)\\b" .` でテストを含めて Compiler API の利用箇所を洗い出す（型だけの import やコメントも拾い、依存ツール内部の呼び出しは拾えない）。報告された事例では、5.9.3 → 7.0.2 の更新 PR が 3 リポジトリ中 1 つでビルドが Node の型を見つけられないエラー（TS2591）で止まり、そのリポジトリはテストで Compiler API も使っていたため更新を見送った。公式も npm エイリアスで `typescript` を `@typescript/typescript6`（6.0 の API を再エクスポートし、`tsc6` を提供する）に向け、7.0 本体は `@typescript/native` などの別名で入れる構成を案内している
+- TypeScript 7.1 では新しいプログラマティック API が `typescript/sync`・`typescript/async`・`typescript/ast` などの役割別エントリポイントで入ったが、6 系までの `import ts from "typescript"` とは互換ではないと報告されている。typescript-eslint の実験的バックエンド（`projectService.EXPERIMENTAL_backend`）も `typescript@^6` の併存が前提で、`parserOptions.project` や `projectService` の `allowDefaultProject` などは未対応とされる（2026-12 時点の記事の調査）。7.1 が出ても、エイリアス構成を外して `typescript` を 7 系単独にしない
+- Next.js 公式 docs も「TypeScript 7 では `eslint-config-next` が typescript-eslint のために TypeScript 6 の Compiler API を必要とし、TypeScript 7 を直接 `typescript` として入れると ESLint の設定読み込みに失敗する」と明記し、同じ npm エイリアス構成を案内している
 - 6.0.3 / 6.0.beta の実測検証では、非推奨オプションは「警告」ではなく error として即座にビルドを止める（`baseUrl` なら `error TS5101: Option 'baseUrl' is deprecated and will stop functioning in TypeScript 7.0.`、終了コード 2）。`ignoreDeprecations: "6.0"` を指定すれば 6.0 では抑制できるが、7.0.2 では指定しても怒られもせず単に効かない。削除されたオプションはそれぞれ `error TS5102: Option 'baseUrl' has been removed. Please remove it from your configuration.` のようにエラーになる。「7.0 が来るまでは 6.0 で猶予がある」という前提は成立しない
 - TypeScript公式チームが2026年3月に公開した初期ベンチマークでは、VS Code 10.4倍・Playwright 10.1倍・TypeORM 13.5倍・date-fns 9.5倍・tRPC 9.1倍・rxjs 11.0倍と、プロジェクトごとに8〜13倍台で実測差がある。アーキテクチャは「書き直し」ではなく既存ロジック構造を保った「移植」であるため、コミュニティの再測定値（3〜5倍）との乖離は対象プロジェクトの違いや「型チェックのみ」か「emit込みフルビルド」かという測定条件差に起因する可能性が高い
 
@@ -544,6 +546,12 @@ typescript-eslint が TS 7.0 を拒否する場合は、公式が案内する np
 **出典**:
 - [TypeScript 6.0 Release Notes](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-6-0.html) (TypeScript公式、既定値の変更・非推奨オプションの一覧・`ignoreDeprecations: "6.0"`・`moduleResolution` の移行先（`nodenext` / `bundler`）) ※2026-10-25 確認
 - [Announcing TypeScript 7.0](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/) (TypeScript公式ブログ、2026-07-08。6.0 の非推奨はすべてハードエラー・API 非同梱・`@typescript/typescript6` を使った併用構成・`--checkers` の既定 4) ※2026-10-25 確認
+- [ESLint Plugin - Next.js Docs](https://nextjs.org/docs/app/api-reference/config/eslint) (Next.js 公式 docs、"With TypeScript 7": `eslint-config-next` は TS 6 の Compiler API が必要で、`@typescript/native` + `@typescript/typescript6` のエイリアス構成を案内) ※2026-12-20に実際にfetch成功
+  > "When using TypeScript 7, eslint-config-next still needs the TypeScript 6 compiler API for typescript-eslint."
+  > (セクション "With TypeScript 7")
+- [ESLint を使っていると TypeScript 7 に上げられない？一次情報で追った原因と2026年12月時点の現在地](https://zenn.dev/aoken/articles/6246d9b09403ab) (Zenn aoken、TS 7.1 の新 API が役割別エントリポイントで 6 系と非互換・typescript-eslint の `EXPERIMENTAL_backend` も TS 6 の併存が必須) ※2026-12-20に実際にfetch成功
+  > "TypeScript 6 の併存が引き続き必須"
+  > (セクション "ブロッカー③：実験的対応（EXPERIMENTAL_backend）に残る制約")
 - [TypeScript 7に上げたらeslintが1件も走らなくなった話と、公式のalias構成](https://zenn.dev/clopy/articles/typescript7-alias-tsc6) (Zenn、`typescript-eslint` の TS7.0拒否と package alias による回避策の実機検証) ※2026-08-18 fetch
 - [TypeScript 6.0 は「警告」ではなく落ちる](https://zenn.dev/clopy/articles/typescript6-deprecated-tsconfig-already-error) (Zenn、5.9.3/6.0.3/7.0.2 の実機検証で `ignoreDeprecations: "6.0"` が7.0で無効になる点と、TS5101 / TS5102 の出力を確認) ※2026-08-19 fetch、2026-10-25 再確認
 - [TypeScript 7.0 【新機能まとめ】](https://qiita.com/tsubasa_k0814/items/781a2aab64b0289ca750) (Qiita、削除オプションの全量・既定値変更（`types: []` / `rootDir`）・`--builders` / `--singleThreaded`・テンプレートリテラル型の Unicode 対応という追加観点) ※2026-08-28 fetch
@@ -561,7 +569,7 @@ typescript-eslint が TS 7.0 を拒否する場合は、公式が案内する np
 
 **バージョン**: TypeScript 6.0+（非推奨オプションが即エラー化・既定値の変更）/ 7.0（2026-07-08 公式発表。`ignoreDeprecations` は効かない。7.0.2 が同日に npm で公開）
 **確信度**: 高（削除・非推奨オプション、既定値の変更、エイリアス構成は公式リリースノートとブログで確認）/ 高速化の数値と診断コードは 中（情報源間で 3〜4倍・4〜5倍・8〜12倍・8〜13倍・10倍と食い違い、診断コードは 1 記事の実測）
-**最終更新**: 2026-12-15
+**最終更新**: 2026-12-20
 
 ---
 
