@@ -351,7 +351,7 @@ URL allowlist を維持し続ける運用負荷を解消できる。
 **根拠**:
 - 大規模サイトでは Google Tag Manager・Segment・Sentry 等がさらに第三者スクリプトを動的に読み込む。allowlist で全部追跡するのは現実的に不可能
 - `'strict-dynamic'` は nonce / hash の信頼を「動的に挿入されたスクリプト」に伝播させる
-- 結果として `script-src` を `'self' 'nonce-xxx' 'strict-dynamic'` の 3 つだけで管理できる
+- 結果として `script-src` を `'self' 'nonce-xxx' 'strict-dynamic'` の 3 つだけで管理できる。ただし CSP Level 3 対応ブラウザでは `'strict-dynamic'` があると `'self'` も無視される（MDN）。`'self'` は CSP2 以前向けのフォールバックとしてだけ効く
 - CSP Level 3 で標準化、Chrome / Firefox / Safari でサポート
 
 **コード例**:
@@ -376,6 +376,8 @@ Content-Security-Policy:
 
 **注意点**:
 - ホスト allowlist（`https://cdn.example.com`）は Level 3 では無視されるため、運用としては「nonce を付けて読み込む」が前提
+- 同一オリジンでも、HTML に直接書いた `<script src="/app.js">` には nonce が要る。`'self'` が効くつもりで `'strict-dynamic'` を足すと既存の外部 JS が止まったと報告されているため、テンプレート内のすべての `<script>` に nonce を付けてから enforce する
+- `onclick="..."` などのインラインイベントハンドラ属性は `<script>` の nonce では許可されず、`script-src-attr` 違反になる（MDN は `addEventListener` への置き換えを勧める）。Report-Only（#4）の段階で `script-src-elem` / `script-src-attr` の違反を洗い出してから enforce する
 - 動的に DOM 挿入されるスクリプトは `document.createElement('script')` 経由なら nonce 不要（伝播）。`document.write` は不可
 - `eval` は別途 `'unsafe-eval'` が必要（できれば避ける）
 
@@ -383,10 +385,16 @@ Content-Security-Policy:
 - [W3C CSP Level 3: strict-dynamic](https://www.w3.org/TR/CSP3/#strict-dynamic-usage) (W3C)
 - [web.dev: Strict CSP](https://web.dev/articles/strict-csp) (web.dev)
 - [csp-evaluator](https://csp-evaluator.withgoogle.com/) (Google)
+- [script-src - HTTP | MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src) (MDN、`'strict-dynamic'` 指定時は `'self'` を含む allowlist と `'unsafe-inline'` が無視される) ※2026-12-20に実際にfetch成功
+  > "At the same time, any allowlist or source expressions such as 'self' or 'unsafe-inline' will be ignored."
+- [script-src-attr - HTTP | MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src-attr) (MDN、インラインイベントハンドラは `script-src-attr` の対象で `addEventListener` へ置き換える) ※2026-12-20に実際にfetch成功
+- [厳格なCSP導入時にinline scriptの拒否エラーをnonceとReport-Onlyで切り分けたメモ](https://zenn.dev/james_wilson/articles/acca5cf3251ad9) (Zenn、`'strict-dynamic'` 追加で nonce なしの `<script src>` と `onclick` 属性が止まる実測と Report-Only での洗い出し) ※2026-12-20に実際にfetch成功
+  > "<script> に nonce を付けてもイベントハンドラ属性は別枠（script-src-attr）で拒否されます。"
+  > (セクション "strict-dynamicを入れた直後に踏んだ二つの罠")
 
 **バージョン**: CSP Level 3 / Chrome 52+, Firefox 52+, Safari 15.4+
 **確信度**: 高
-**最終更新**: 2026-05-16
+**最終更新**: 2026-12-20
 
 ---
 

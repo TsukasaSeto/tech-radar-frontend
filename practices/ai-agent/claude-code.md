@@ -1691,6 +1691,7 @@ Claude Code を組織全体で安全に展開するには、個人設定で上�
 - `permissions.disableBypassPermissionsMode: "disable"` を Managed Settings に設定しないと、個人が `bypassPermissions` モードを有効化できる（キーは `permissions` の配下に置く。トップレベルに書いても効かない）
 - `.gitignore` だけでは不十分：ローカルに実在する `.env`・`~/.ssh/**`・`~/.aws/**` への Read アクセスは Deny ルールで明示的に禁止する
 - OS サンドボックスは `failIfUnavailable: true` にしないと、未対応環境でサイレントに無効化される
+- Linux / WSL2 のサンドボックスには bubblewrap と socat の両方が必要で、使えないときは既定でサンドボックスの外でコマンドが動く（公式）。2.1.353 の実機検証では `sandbox.enabled: true` を書いても socat が無いと警告を出したままサンドボックス無しで実行が続いたと報告されている。導入チェックに `command -v bwrap socat` を入れ、`/status` の **Sandbox not running** 行（v2.1.327+）でも確かめる
 - `CLAUDE_CODE_ENABLE_TELEMETRY=1` を後付けにすると、インシデント発生前のログが存在せず追跡不可能になる
 - 最小権限は「後で追加する」前提で始める：拡張機能も半年ごとに棚卸しし、未使用を無効化する
 - 「漏れたら困るもの」だけでなく「業務上 Claude に読ませる必要がないもの」（テストフィクスチャ、ビルド成果物、大容量ログ等）も `Read(...)` deny ルールに書く。`.claudeignore` は公式には効果がない（公式 permissions ページ: `.claudeignore` は無視されるので `Read` deny ルールに移す）
@@ -1889,6 +1890,11 @@ approval_workflow {
 **出典**:
 - [Configure permissions](https://code.claude.com/docs/en/permissions) (Claude Code 公式 docs、`permissions.disableBypassPermissionsMode`・"Project allow rules and workspace trust" / "What runs before you trust a folder"・Read deny の適用範囲・`xargs` の照合・`Agent(model:opus)` は省略された `model` に一致しない・`.claudeignore` は効果なし) ※2026-10-25 確認
 - [Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing) (Claude Code 公式 docs、`sandbox.network.allowedDomains`) ※2026-10-25 確認
+- [Set up Bash sandboxing](https://code.claude.com/docs/en/sandbox-setup) (Claude Code 公式 docs、Linux / WSL2 は bubblewrap と socat が必要・使えないときは既定でサンドボックス外で実行・`sandbox.failIfUnavailable`) ※2026-12-20に実際にfetch成功
+  > "By default, Claude's commands run outside the sandbox when sandboxing is unavailable, such as when bubblewrap isn't installed."
+- [Claude Code 新リポ・新端末導入時のセキュリティ設定チェックリストと環境分離ラッパー（コピペ用・2.1.353実機確認）](https://qiita.com/supportapp3/items/f8b92ff4c2c3125b3dfa) (Qiita supportapp3、socat 欠落時にサンドボックス無効のまま続行した実測と導入チェックリスト) ※2026-12-20に実際にfetch成功
+  > "Commands will run WITHOUT sandboxing. Network and filesystem restrictions will NOT be enforced."
+  > (セクション "実機確認で分かった注意点（2.1.353）")
 - [How Claude Code uses prompt caching](https://code.claude.com/docs/en/prompt-caching) (Claude Code 公式 docs、"Denying an entire tool": allow / ask ルールは Claude に見えるツールを変えない) ※2026-10-25 確認
 - [All settings — availableModels](https://code.claude.com/docs/en/settings-reference#availablemodels) (Claude Code 公式 docs、サブエージェント・Skill にも適用されるモデル許可リスト) ※2026-10-25 確認
 - [Settings files and precedence](https://code.claude.com/docs/en/settings) (Claude Code 公式 docs、`ConfigChange` hook は managed settings の配布では発火しない) ※2026-11-13に実際にfetch成功
@@ -1912,7 +1918,7 @@ approval_workflow {
 
 **バージョン**: Claude Code v2.1.53+（Workspace Trust）、v2.1.172+（ネスト型サブエージェント）、v2.1.178+（Tool(param:value) 構文）、Enterprise Managed Settings 対応環境
 **確信度**: 中
-**最終更新**: 2026-12-18
+**最終更新**: 2026-12-20
 
 ---
 
@@ -2600,6 +2606,7 @@ auto mode は「全部手動承認」と `--dangerously-skip-permissions` の中
 **根拠**:
 - `claude agents` コマンドはすべてのアクティブセッションを1ダッシュボードに表示し、「人間の承認待ち」になっているタスクを明示する。並列数を増やすほど「どのタスクがブロックされているか」の把握コストが上がるため、統合ビューが必須
 - `/goal` は完了条件を機械的に判定できる形で記述する（「`npm test` が exit 0」「指定ファイルに関数が存在する」など）。曖昧な完了条件（「きれいにリファクタして」）は auto mode 下で無限ループの原因になる
+- 公式 docs によれば `/goal` の判定は毎ターン後に小型高速モデルが行い、コマンドの実行もファイルの読み取りもせず、会話に出た内容だけで判定する。条件は「`npm test` が終了コード 0」に加え「テストファイルを変えていないことを `git diff --name-only` の出力で示す」のように Claude の出力で証明できる形で書き、「または20ターンで停止」のようなターン数・時間の条項も入れる（条件は最大 4,000 文字）
 - auto mode（2026年3月 research preview → v2.1.283 でプラン不問の全セッションの初期権限モードに変更）はクラシファイアがルーティン承認を処理し、危険操作のみブロックする。有効化前に hard deny ルールを確定させる順序が重要
 - **導入推奨順序**: agents ビューで状況把握 → /goal で完了条件を定義 → hard deny で安全境界を確定 → auto mode を有効化 → Routines で完全自動化
 - v2.1.283 以降、auto mode は Pro/Max/Team 限定の research preview ではなく、インタラクティブなターミナル/VS Code セッションの**デフォルトの初期権限モード**になった。既存導入時に「オプトインの実験機能」という前提で hard deny 整備を先送りしていた場合、新規セッションでは整備前に auto mode が有効な状態から始まる点に注意する
@@ -2690,10 +2697,15 @@ claude auto-mode config
 
 **出典**:
 - [Configure auto mode](https://code.claude.com/docs/en/auto-mode-config) (Claude Code 公式 docs、`"$defaults"` を含めない配列はそのセクションの組み込みリストを置き換える・`claude auto-mode config` で実効設定を確認) ※2026-10-25 確認
+- [Keep Claude working toward a goal](https://code.claude.com/docs/en/goal) (Claude Code 公式 docs、評価モデルはコマンドもファイルも見ず会話だけで判定・ターン数の条項・条件は最大 4,000 文字) ※2026-12-20に実際にfetch成功
+  > "It doesn't run commands or read files independently, so write the condition as something Claude's own output can demonstrate."
+- [/goal入門：完了条件は「会話で証明できる形」で書く](https://zenn.dev/miyan/articles/claude-code-goal-completion-loop) (Zenn、`-p` での強い条件と弱い条件の比較・評価モデルの判定理由の実例) ※2026-12-20に実際にfetch成功
+  > "評価モデルはコマンドもファイルも見ない。会話に現れた内容だけで判定する。"
+  > (セクション "はじめに")
 
 **バージョン**: Claude Code（2026年3月 research preview 〜 v2.1.283でデフォルト化）
 **確信度**: 中
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-20
 
 ---
 
@@ -4100,7 +4112,7 @@ CLAUDE_CODE_EFFORT_LEVEL=low claude
 
 ---
 
-### 39. 複数組織で Claude Code を使う場合は `CLAUDE_CONFIG_DIR` を組織ごとに分離し、`direnv` で自動切り替えする
+### 39. 複数組織で Claude Code を使う場合は `CLAUDE_CONFIG_DIR` を組織ごとに分離し、`direnv` で自動切り替えする（v2.1.347+ では `~/.claude` の指示を import し直す）
 
 業務委託・複数社契約などで複数組織の Claude Code を同一マシンで使うと、MCP サーバーは一度認証すれば透過的に使えてしまうため、切り替え忘れによる接続先の取り違え（別組織の Sentry / Notion 等に誤接続）に気づきにくい。`CLAUDE_CONFIG_DIR` 環境変数でプロジェクトごとに設定ディレクトリ自体を分離し、`direnv` でディレクトリ移動と同時に自動切り替えする。サブスクリプションのログインでアカウントを分けるなら、同じ `.envrc` で `ANTHROPIC_API_KEY` も `unset` する。
 
@@ -4111,6 +4123,7 @@ CLAUDE_CODE_EFFORT_LEVEL=low claude
 - 認証情報の優先順位では `ANTHROPIC_API_KEY` が `/login` のサブスクリプション OAuth より上にあり、サブスクリプションがあってもキーが環境にあれば承認後はキーが使われる（公式）。設定ディレクトリを分けても、シェルに残ったキーで別組織の API 従量課金に流れる取り違えが起き得ると報告されている
 - MCP サーバー定義は `claude mcp add-json` に `CLAUDE_CONFIG_DIR` を指定した状態で実行することで、既存設定から別の組織用ディレクトリへ個別に移送できる
 - `CLAUDE_CONFIG_DIR` で分かれるのは公式の記述では設定・セッション履歴・プラグインまでで、キャッシュは含まれていない。Claude Code 2.1.353（Linux）の検証記事では、`CLAUDE_CONFIG_DIR` だけを分けても MCP サーバーの接続ログ（`mcp-logs-<サーバー名>/*.jsonl`。sessionId と cwd を含む）は `$HOME/.cache/claude-cli-nodejs/` に書かれ、`XDG_CACHE_HOME` も別ディレクトリに向けると `$HOME` 配下への書き込みがなくなったと報告されている。組織ごとにログまで分けたい場合は `.envrc` で `XDG_CACHE_HOME` も切り替える（他の XDG 準拠ツールのキャッシュも一緒に移る点に注意）
+- v2.1.347 で `CLAUDE_CONFIG_DIR` が破壊的変更になり、設定していると `~/.claude` の指示（`~/.claude/CLAUDE.md`・`~/.claude/rules`）が読まれなくなった（公式 changelog）。分離後も共通の個人指示を効かせるなら、`$CLAUDE_CONFIG_DIR/CLAUDE.md` に `@~/.claude/CLAUDE.md` を書き、`$CLAUDE_CONFIG_DIR/rules` を `~/.claude/rules` へのシンボリックリンクにする（公式 memory docs）
 
 **コード例**:
 ```bash
@@ -4156,10 +4169,15 @@ env CLAUDE_CONFIG_DIR="$HOME/.claude-a" \
 - [Claude Code の CLAUDE_CONFIG_DIR を分けても MCP ログは ~/.cache に残った](https://qiita.com/supportapp3/items/2ac2c2cde6962546c079) (Qiita supportapp3、2.1.353 / Linux で分離される範囲を 5 ケースで実測、`XDG_CACHE_HOME` での対策) ※2026-12-19に実際にfetch成功
   > "MCP サーバーの接続ログ（mcp-logs-<サーバー名>/*.jsonl）は CLAUDE_CONFIG_DIR ではなく $HOME/.cache/claude-cli-nodejs/ に書かれました。"
   > (セクション "結論")
+- [Changelog](https://code.claude.com/docs/en/changelog) (Claude Code 公式、2.1.347 の "Changed (breaking) `CLAUDE_CONFIG_DIR`") ※2026-12-20に実際にfetch成功
+  > "Changed (breaking) `CLAUDE_CONFIG_DIR`: when it's set, `~/.claude` instructions stop loading."
+- [How Claude remembers your project](https://code.claude.com/docs/en/memory) (Claude Code 公式 docs、`$CLAUDE_CONFIG_DIR/CLAUDE.md` に `@~/.claude/CLAUDE.md` を足して既存の指示を読み込み続ける) ※2026-12-20に実際にfetch成功
+  > "To keep your existing `CLAUDE.md` file loading, add `@~/.claude/CLAUDE.md` to `$CLAUDE_CONFIG_DIR/CLAUDE.md`."
+- [Claude Code 2.1.347 に上げる前に決めること。xargs の許可ルール・SDK・証明書](https://zenn.dev/nabeyan_dev/articles/fsfn-claude-code-2-1-347-breaking) (Zenn ナベやん、アップグレード前の確認事項として `CLAUDE_CONFIG_DIR` 利用環境の `~/.claude/CLAUDE.md` 読み込みを挙げる) ※2026-12-20に実際にfetch成功
 
-**バージョン**: Claude Code（`CLAUDE_CONFIG_DIR` 環境変数搭載バージョン全般、2026年8月時点。MCP ログの保存先は 2.1.353 / Linux での報告）
+**バージョン**: Claude Code（`CLAUDE_CONFIG_DIR` 環境変数搭載バージョン全般、2026年8月時点。v2.1.347+ で `~/.claude` の指示が読まれなくなる。MCP ログの保存先は 2.1.353 / Linux での報告）
 **確信度**: 中
-**最終更新**: 2026-12-19
+**最終更新**: 2026-12-20
 
 ---
 
@@ -4803,6 +4821,7 @@ cron / launchd / CI から回す `claude -p` は、ツール拒否が **終了�
 - 引数誤り・認証なし・存在しないモデル・`--max-turns` / `--max-budget-usd` 超過は終了コード 1 になるが、ツール拒否は終了コード 0 のまま、頼んだファイルが作られていなかった（実測、Claude Code 2.1.293）
 - 認証なしでは `is_error: true` でも `subtype` は `success` だった。`subtype` だけで成否を判断すると見逃す
 - `-p` では承認プロンプトに答える人がおらず拒否は黙ってモデルに返り、実行は続く。検証コマンドが allow に無いと、検証なしで 0 終了する
+- v2.1.347 から `Bash(rm *)` / `Bash(sed *)` のような allow ルールは `xargs` 経由の実行を含まなくなり、`claude -p` では拒否される（公式 changelog）。2.1.347 の実測では `find ... | xargs rm` が拒否されても終了コードは 0 のままで、`xargs` の拒否は `permission_denials` に入るが、同版で入った `rm` の検査による拒否は `permission_denials` に入らず、ツール結果の `Exit code 1`（`xargs` 経由は 123）でしか見えなかったと報告されている。必要なら `Bash(xargs rm *)` のように `xargs` 付きで allow を足す（`Bash(xargs *)` は `xargs sh -c` まで通すので広すぎる）
 - `--output-format text` では `permission_denials` が見えない
 - サブエージェント定義の `model:` が無効（存在しない名前）でも、メインの `claude -p` は終了コード 0・`is_error: false`・`subtype: success` で終わり、404 は Agent ツールの結果と標準エラーにしか出なかったと報告されている（Claude Code 2.1.305 / 2.1.318、Windows 11 で実測）。サブエージェントに任せた成果物も実在確認の対象に含める。サブエージェントのモデルは呼び出し時の `model` → 定義の `model` → `CLAUDE_CODE_SUBAGENT_MODEL` → メインのモデルの順に決まる（公式 docs）ため、どこに無効な名前が残っているかもこの順で探す
 - 公式 docs によれば v2.1.302 より前は、フィーチャーフラグを取得しない構成（サードパーティプロバイダーや `DISABLE_TELEMETRY` など）で `-p` 実行が auto モードで始まりうる場合があった。以後は Manual 固定のため、挙動をバージョン間で揃えたいなら `--permission-mode` を明示する
@@ -4864,10 +4883,15 @@ claude -p "..." --output-format text && echo done
   > "SIGINT を受けた claude -p は、自分から終わって 0 を返しました。SIGTERM なら 143 です。"
   > (セクション "4 つの中身")
 - [Run Claude Code programmatically](https://code.claude.com/docs/en/headless) (Claude Code 公式 docs、SIGTERM で止めると終了コード 143・進行中のターンの result は記録されない) ※2026-12-02 fetch
+- [Changelog](https://code.claude.com/docs/en/changelog) (Claude Code 公式、2.1.347 の "Changed (breaking)": allow ルールが `xargs` 経由の実行を含まなくなった) ※2026-12-20に実際にfetch成功
+  > "Changed (breaking) Bash allow rules such as `Bash(rm *)` and `Bash(sed *)` to no longer cover those commands when `xargs` runs them: they now ask, or are refused in `claude -p`"
+- [Claude Code 2.1.347 に上げる前に決めること。xargs の許可ルール・SDK・証明書](https://zenn.dev/nabeyan_dev/articles/fsfn-claude-code-2-1-347-breaking) (Zenn ナベやん、2.1.346 / 2.1.347 の `claude -p` 比較で `xargs rm` の拒否が終了コード 0・`rm` 検査の拒否は `permission_denials` に出ない) ※2026-12-20に実際にfetch成功
+  > "拒否されても claude -p の終了コードは 0 のままで、ジョブは緑になる。"
+  > (セクション "判断 2: 拒否されたことに CI で気付けるか")
 
-**バージョン**: Claude Code 2.1.x（2.1.293 で実測。権限モードの既定は 2.1.302+ で Manual）
+**バージョン**: Claude Code 2.1.x（2.1.293 で実測。権限モードの既定は 2.1.302+ で Manual。allow ルールが `xargs` を含まなくなるのは 2.1.347+）
 **確信度**: 高（異なる著者 2 記事 + コード例、パターン2）
-**最終更新**: 2026-12-02
+**最終更新**: 2026-12-20
 
 ---
 

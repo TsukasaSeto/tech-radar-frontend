@@ -825,6 +825,7 @@ function ComparisonTable() {
 - モデル判定はデフォルト無効・オプトインとし、画像URL・リンク先の署名付きトークンやセッションIDの漏洩を防ぐためクエリ文字列とフラグメントを redact してから文脈情報として渡す
 - 決定的ルールと推測的（モデル）ルールを明確に分離し、前者は「安く・予測可能・デフォルト有効」、後者は「オプトイン・提案として提示」という異なるデフォルトを与えるべき
 - ツールの限界: `aria-label` は評価不可、認証必須の画像は検査不可、SVG/`role="img"`/CSS背景/canvas は非対応、最終的な alt 文言の提案はしない、静音（フラグが立たない）ことはカバレッジの証明にはならない
+- 画像の alt とリンクのアクセシブルネームは別々にテストする。E2E で `page.getByRole('link', { name })` をページ全体で数えると、フッターに同じ名前のリンクがあればヘッダーの名前の無いアイコンリンクが残っていても通る。修正対象の領域（`page.locator('header').getByRole(...)`）に絞って検証する、と報告されている
 
 **コード例**:
 ```
@@ -863,10 +864,13 @@ alt="image of the login screen with the SSO button highlighted"
 
 **出典**:
 - [Your alt text passes automated checks. That doesn't mean it's any good.](https://github.blog/engineering/user-experience/your-alt-text-passes-automated-checks-that-doesnt-mean-its-any-good/) (GitHub Engineering Blog 公式) ※2026-08-24 fetch
+- [Your Playwright Test Passed. The Header Link Still Had No Name.](https://dev.to/brainvative/your-playwright-test-passed-the-header-link-still-had-no-name-568f) (dev.to Brainvative、ページ全体の `getByRole` が別の領域の同名リンクで偽陽性になる再現と、領域で絞ったテスト) ※2026-12-20に実際にfetch成功
+  > "A URL identifies where a link goes. It doesn't identify which copy of the link a visitor is using."
+  > (セクション "Two lists, one component")
 
 **バージョン**: 一般原則（GitHub 公式ブログの alt テキスト自動レビュー設計事例）
 **確信度**: 中（GitHub 公式ブログの 1 記事）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-20
 
 ---
 
