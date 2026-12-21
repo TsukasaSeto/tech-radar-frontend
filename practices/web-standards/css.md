@@ -1582,3 +1582,163 @@ h1 { word-break: auto-phrase; } /* <html> に lang="ja" が無い */
 **最終更新**: 2026-12-20
 
 ---
+
+### 26. 和文と英数字の間の空きは本文に半角スペースを打って作らず、`text-autospace: normal` を明示して CSS に任せる
+
+日本語と英単語・数字の境目の空きは、原稿や JSX に半角スペースを入れて作らず、`text-autospace: normal` でレイアウト時に入れる。文字列そのものは変わらないので、ユーザーが入力した名前やタイトルにも同じ空きが付く。継承するプロパティなので、サイト全体に効かせるなら `body` に 1 回書く。初期値に頼らず、必ず明示する。
+
+**根拠**:
+- MDN によると `text-autospace` は CJK と非 CJK の文字の間の空きをレイアウトエンジンで加え、テキストに余分な文字を足さない。Baseline 2025（Newly available、2025 年 11 月〜）
+- `normal` は `ideograph-alpha`（和文と欧字の間）と `ideograph-numeric`（和文と数字の間）を両方指定したのと同じ。片方だけに空きを入れたいときは個別の値を書く（MDN）
+- MDN は初期値を `normal` としているが、Chromium 158 で確かめると未指定の要素の計算値は `no-autospace` で、空きは入らなかった
+- `insert` / `replace` を書かないときは `insert` と同じ扱いで、すでに半角スペースがある箇所には空きを足さない（MDN）。原稿に手打ちのスペースが混ざっていると、その箇所だけ広く見える。既存のスペースを置き換える `replace` は、2026-12-21 時点でどのブラウザも未実装と報告されている
+- ライブ配信サービスの PC サイトへ適用した企業ブログは、ユーザー名や配信タイトルのように入力を制御できない文字列でも読みやすくなる点を利点に挙げている
+
+**コード例**:
+```css
+/* Good: 継承するので body に 1 回書く */
+body {
+  text-autospace: normal;
+}
+```
+
+```html
+<!-- Good: 原稿にはスペースを入れない -->
+<p>CSSプロパティのススメ</p>
+
+<!-- Bad: 見た目のために半角スペースを打つ（文字列が変わり、手打ちの有無で空きが揃わない） -->
+<p>CSS プロパティのススメ</p>
+```
+
+**出典引用**:
+> "text-autospace adds this spacing at the layout engine level, without requiring extra characters in the textual content."
+> ([text-autospace - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-autospace), セクション 冒頭) ※2026-12-21に実際にfetch成功
+
+> "とても便利そうですが、記事執筆時点（2026/12/21）ではどのブラウザでも実装されていないようです"
+> ([CSSプロパティ text-autospace のススメ](https://zenn.dev/jigjp_engineer/articles/1a9bf1b3fbee0d), セクション "半角スペースも1/8スペースにしてくれるreplace") ※2026-12-21に実際にfetch成功
+
+**バージョン**: CSS Text Module Level 4（`text-autospace`、Baseline 2025 Newly available）
+**確信度**: 高（値の意味は MDN。`replace` の実装状況は記事の報告）
+**最終更新**: 2026-12-21
+
+---
+
+### 27. チェックボックスなどの標準フォーム部品の色は `accent-color` で変え、自作部品と色を揃えるときは `AccentColor` ではなく共通のカスタムプロパティを参照する
+
+チェックボックス・ラジオボタン・レンジ・`<progress>` の色をブランドカラーに合わせるだけなら、`appearance: none` で作り直さず `accent-color` を指定する。同じ色をボタンやタグにも使う場合は、色を 1 つのカスタムプロパティに置き、`accent-color` と自作部品の `background` の両方から参照する。システムカラーの `AccentColor` / `AccentColorText` が `accent-color` に追従するのは一部のブラウザだけなので、揃える手段として当てにしない。
+
+**根拠**:
+- MDN によると `accent-color` が効くのは現在 `<input type="checkbox">`・`<input type="radio">`・`<input type="range">`・`<progress>` で、継承する。Baseline ではない（Limited availability）ため、色が付かなくても意味が伝わるようにしておく
+- Chrome 159 で `AccentColor` / `AccentColorText` が要素の `accent-color` に追従するようになった一方、Firefox 162 と Safari 27.3 では固定の青のままだったと検証記事が報告している。フォーム部品とボタンの色が食い違う
+- `CSS.supports('color', 'AccentColor')` は追従しないブラウザでも `true` を返すため、`@supports` では見分けられない（同記事）
+- 自作部品の文字色は `contrast-color()` に任せられる。中間の明るさの色には使わない（Rule #24）
+
+**コード例**:
+```css
+/* Good: 色を 1 か所に置き、標準部品と自作部品の両方から参照する */
+.card {
+  --accent: #1e3a8a;
+  accent-color: var(--accent);
+}
+.card .button {
+  background: var(--accent);
+  color: #fff; /* contrast-color() 未対応ブラウザ向け */
+  color: contrast-color(var(--accent));
+}
+
+/* Bad: AccentColor が accent-color に追従しないブラウザでは、ボタンだけ固定の青になる */
+.card .button {
+  background: AccentColor;
+  color: AccentColorText;
+}
+```
+
+**アンチパターン**:
+- `@property` で `<color>` として登録した変数に `AccentColor` を入れ、文字色は `AccentColorText` にする（背景は変数を書いた要素、文字色は使う要素で決まり、入れ子で `accent-color` を上書きすると 2.03:1 までコントラストが落ちたと報告されている）
+
+**出典引用**:
+> "Browsers that support accent-color currently apply it to the following HTML elements:"
+> ([accent-color - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/accent-color), セクション "Description") ※2026-12-21に実際にfetch成功
+
+> "CSS.supports('color', 'AccentColor') は、どのブラウザでも true を返します。"
+> ([AccentColor が accent-color に追従した（Chrome 159）: フォーム部品と自作の部品の色をそろえる](https://zenn.dev/annrie/articles/0f44615cb4cb4e), セクション "Firefox と Safari での結果") ※2026-12-21に実際にfetch成功
+
+**バージョン**: CSS Basic User Interface Module Level 4（`accent-color`）。`AccentColor` の追従は Chrome 159+（記事の報告）
+**確信度**: 中（`accent-color` の対象と継承は MDN。ブラウザごとの `AccentColor` の差は 1 記事の検証）
+**最終更新**: 2026-12-21
+
+---
+
+### 28. CSS の `@function` と `var()` を含む `if()` は `@supports` の内側で使い、外側に基本の値を書く — 無効になっても前の宣言へは戻らないので、`if()` には必ず `else` を付ける
+
+同じ計算を何か所でも使うなら `@function`、カスタムプロパティの値に応じて 1 つの値を選ぶなら `if()` で書ける。ただしどちらも対応ブラウザが限られる。計算の時点で無効になった宣言は、直前に書いた同じプロパティの値には戻らず、継承値か初期値になる。`var()` を含まない `if()` なら、未対応ブラウザは宣言ごと無視するので固定値を先に書くだけで足りるが（MDN の例）、値に `var()` を含む場合はこの方法が効かない。迷わないよう `@supports` で分け、外側だけで表示が成り立つようにする。
+
+**根拠**:
+- MDN では `@function` も `if()` も Limited availability（Baseline ではない）。検証記事は、2026-12-21 時点で Chrome / Edge は `if()` が 137・`@function` が 139 から、Safari は 27.3 から対応し、Firefox は未対応と整理している
+- `if()` はどの条件も真にならないと guaranteed-invalid を返す（MDN）。Chromium 158 で確かめると、`padding: 24px` の直後に `else` の無い `padding: if(style(--x: 1): 40px)` を書いた要素は、`24px` ではなく `0px` になった
+- `@function` は、型に合わない引数を渡すと計算値の時点で無効になる（MDN）。引数に既定値があれば、不正な値は無視されて既定値が使われる
+- 引数に `var()` を含む呼び出し（`padding: --space(var(--density))`）は、`@function` 未対応のブラウザでも読み込み時には有効とみなされ、前に書いた `padding: 24px` を上書きしてから無効になると報告されている（カスタム関数を無効にした Chrome 158 では余白が `0px`）
+- 条件は書いた順に評価され、`else` より後ろの組は評価されない（MDN）。`else` は最後に置く
+- `@function` の中の `result` は JavaScript の `return` と違い、後に書いたものが優先される。`@media` で値を変えるときは、既定の `result` を先に書く（同記事の検証）
+
+**コード例**:
+```css
+@function --space(--n <number>) returns <length> {
+  result: calc(var(--n) * 8px);
+}
+
+/* Good: 外側だけで成り立たせ、対応ブラウザでだけ置き換える */
+.card {
+  --density: 3;
+  padding: 24px;
+  border: 1px solid #5658bd;
+}
+.card.is-complete {
+  --status: complete;
+  border-color: #087c66;
+}
+
+@supports (color: if(else: red)) {
+  .card,
+  .card.is-complete {
+    border-color: if(style(--status: complete): #087c66; else: #5658bd);
+  }
+}
+@supports at-rule(@function) {
+  .card {
+    padding: --space(var(--density));
+  }
+}
+
+/* Bad: 未対応ブラウザでは 24px に戻らず 0 になる */
+.card {
+  padding: 24px;
+  padding: --space(var(--density));
+}
+
+/* Bad: else が無く、条件に当てはまらないと 24px ではなく初期値の 0 になる */
+.card {
+  padding: 24px;
+  padding: if(style(--status: complete): 40px);
+}
+```
+
+**アンチパターン**:
+- 1 回きりの掛け算や値の共有に `@function` を使う（`calc()` とカスタムプロパティで足りる）
+- 状態の文言の表示・非表示を `if()` だけで切り替え、未対応ブラウザに違う状態を伝える
+
+**出典引用**:
+> "If no <if-condition> evaluates to true, the function returns a <guaranteed-invalid>"
+> ([if() - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/if), セクション "Description") ※2026-12-21に実際にfetch成功
+
+> "then the value will become invalid at computed-value time"
+> ([@function - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@function), セクション "Specifying data types") ※2026-12-21に実際にfetch成功
+
+> "if() は前の宣言へ戻らないので、当てはまらないときの値は else に書いておきます。"
+> ([CSSの@functionとif()で、余白を計算し、状態に合わせて色を選ぶ](https://zenn.dev/hiro_ghap1/articles/css-function-if-guide), セクション "どの条件にも当てはまらないとき") ※2026-12-21に実際にfetch成功
+
+**バージョン**: CSS Functions and Mixins Module Level 1 / CSS Values and Units Module Level 5。`if()` は Chrome / Edge 137+、`@function` は Chrome / Edge 139+、どちらも Safari 27.3+（記事の報告）。`@supports at-rule()` は Chrome / Edge 148+（同）
+**確信度**: 高（無効時の扱い・評価順は MDN。対応ブラウザと未対応時の挙動は記事の報告）
+**最終更新**: 2026-12-21
+
+---

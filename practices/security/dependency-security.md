@@ -19,6 +19,7 @@ PR / main ブランチへの push 時に `audit` を実行し、`high` 以上の
 - CI でブロックすると「気づかないまま脆弱性のあるバージョンをリリース」を防げる
 - ただし audit は false positive も多い。`audit-ci` / `audit-resolver` で例外管理する
 - 更新しても消えない推移的依存の検出は、先に `pnpm why <pkg>` で経路を見て、親が依存を完全固定している（例: `next@15.5.28` の `"postcss": "8.4.31"`）のか、修正版が親の許す範囲外の別メジャーにしかないのかを切り分ける。対処は「同じメジャー内で更新 → 残りは親子指定（`"next>postcss"`）などスコープを絞った `overrides` → それでも無理なら親のメジャー更新」の順にし、`overrides` には外す条件を決めておく、という運用が報告されている（`overrides` の負債管理は `dx/dependency-management.md` #5）
+- プロジェクトの監査では、パッケージマネージャ自身が同梱する依存は対象にならない。node-tar の CVE-2026-140238（`tar` 8.0.0 未満。細工したパッケージの展開で別のファイルを上書きしうる）では、npm 12.2.3 も 7 系の `tar` に依存していると報告され、npm の公開ソースの `package.json` でも `^7.5.22` だった。プロジェクトの `npm ls tar` に加えて `npm ls tar --prefix "$(npm root -g)/npm"` で npm 側の版も確認し、npm の更新を追う。`tar` 8 はコールバックや Node.js ストリームの API を廃止しているので、`overrides` で一律に 8 系へ上げず、7 系の API を使う依存が壊れないか確かめる（advisory 本文は取得できず、影響範囲は記事の報告による）
 
 **CI 設定例**:
 ```yaml
@@ -146,10 +147,16 @@ git diff package-lock.json
 - [脆弱性 トリアージ 判断基準を3つの問いに：1年前の rails new の高・重大32件で、すぐ当てるのは6件](https://zenn.dev/parsetree/articles/rails-vuln-triage-three-questions) (Zenn Parsetree Tech Blog、使っているか・外から届くか・発火条件の 3 問でのトリアージと、未使用の `/cable` が届いていた実測) ※2026-12-18 fetch
   > "悪用が確認された物は先に当て、残りを3つの問いで分けます。"
   > (セクション "KEV・EPSS・SSVC とどう組み合わせるか")
+- [なぜ node-tar で package.json が書き換わるのか(CVE-2026-140238)](https://zenn.dev/ikushimayujiro/articles/node-tar-pax-newline-split) (Zenn ikushimayujiro、PAX 拡張ヘッダーの誤読の仕組みと npm が同梱する版) ※2026-12-21に実際にfetch成功
+  > "2026-12-10 時点では、npm 11.21.3 と 12.2.3 が tar@7.5.22 を同梱していました。"
+  > (セクション "この脆弱性で起きうること")
+- [node-tar CHANGELOG](https://github.com/isaacs/node-tar/blob/main/CHANGELOG.md) (node-tar 公式、8.0 の破壊的変更) ※2026-12-21に実際にfetch成功
+  > "Remove callbacks and Node.js streams."
+  > (セクション "Breaking changes")
 
 **バージョン**: npm 8+, pnpm 8+（CI 例は pnpm 11+ / Node.js 24）
 **確信度**: 高
-**最終更新**: 2026-12-18
+**最終更新**: 2026-12-21
 
 ---
 

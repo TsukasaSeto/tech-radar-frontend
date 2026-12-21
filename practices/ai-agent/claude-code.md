@@ -1709,6 +1709,7 @@ Claude Code を組織全体で安全に展開するには、個人設定で上�
 - **GitHub 権限を渡す AI エージェントは Read 権限から始める**: 多くの場合は Read だけで十分な作業が始められる。書き込みが必要になった時点で個別に拡張し、本番相当の操作はブランチ作成 → 修正 → PR 作成 → 人間レビューの経路に限定する。DB アクセスのような広いツールも `database.execute_sql` のような万能ツールではなく、`database.read_customer` / `database.get_order_status` のような粒度の細かいツールに分割すると、権限設計と監査ログの両方が扱いやすくなる
 - **クラウド側 IAM は Google Cloud PAM で JIT（Just-In-Time）昇格にする**: Claude Code 自体の `permissions.deny`/MCP 許可リストは「ツールに何をさせるか」を制御する層だが、AI エージェントが人間の認証情報を使って GCP を操作する場合、実行できる操作はその人が持つ IAM 権限の範囲まで広がってしまう。Google Cloud PAM の `entitlement`（対象 IAM ロール・最大利用時間・承認フロー）で恒常権限を Viewer 相当に絞り、必要な操作だけを時限的（例: 最大24時間）に承認制で昇格させると、Claude Code 側のツール許可リストを、エージェントが実際に操作するクラウド側 IAM の JIT 昇格層で補完できる。期限後は自動剥奪され、申請〜付与のイベントは Cloud Audit Logs に記録される。ただし Slack 通知には申請理由の詳細が乗らず承認にコンソール操作が必要になるなど、通知と承認アクションの間に運用上の摩擦が残る点は導入前に把握しておく
 - **設定変更の監査を `ConfigChange` hook だけに頼らない**: 公式 docs によると `ConfigChange` hook が動くのは設定ファイル（`managed-settings.json` / `managed-settings.d/` を含む）を直接編集したときで、server-managed settings（claude.ai コンソール）・macOS managed preferences・Windows レジストリのポリシーの更新では動かない。matcher は設定の出どころ（`user_settings` / `project_settings` / `local_settings` / `policy_settings` / `skills`）で絞れる。「Yes, and don't ask again」・`/permissions`・`/model` で保存した変更も、保存したセッション自身では発火しない。監査の対象に managed settings の配布を含めるなら、MDM / コンソール側の変更履歴を別に残す
+- `--setting-sources user` と `--bare` は、リポジトリ側の設定を止めても自分の deny ルールは残る。公式 docs は bare mode でも設定ファイルと権限ルールを読むとしており、2.1.353（Linux）の検証でも、リポジトリ側の `apiKeyHelper`・SessionStart hook・`.mcp.json`・`CLAUDE.md` は 4 つとも止まり、`~/.claude/settings.json` の `permissions.deny` は有効だった。`--bare` は claude.ai のログインを使わず `ANTHROPIC_API_KEY` か `--settings` の `apiKeyHelper` が必要なので、普段のログインのまま読むなら `--setting-sources user`、API キーで動かす CI なら `--bare` を選ぶ。`--bare` では自分のユーザー設定の hooks も動かないため、hook で守っている操作は `permissions.deny` に移しておく
 
 **コード例（MCP ツールの最小権限化）**:
 ```json
@@ -1915,10 +1916,16 @@ approval_workflow {
 - [Configure permissions — Project allow rules and workspace trust](https://code.claude.com/docs/en/permissions) (Claude Code 公式 docs、信頼のキーは git リポジトリのルート、信頼後は hooks・`apiKeyHelper` がコマンドを実行できる) ※2026-12-18に実際にfetch成功
   > "In a repository, Claude Code keys the trust on the git repository root"
   > (セクション "Project allow rules and workspace trust")
+- [Run Claude Code programmatically](https://code.claude.com/docs/en/headless) (Claude Code 公式 docs、bare mode で読むもの・読まないものと認証) ※2026-12-21に実際にfetch成功
+  > "In bare mode, Claude Code still reads settings files and their permission rules, but a hook in ~/.claude/settings.json or an MCP server in the project’s .mcp.json won’t run."
+  > (セクション "Start faster with bare mode")
+- [Claude Code で外部リポを安全に開く：--setting-sources user と --bare は hooks・apiKeyHelper・.mcp.json・CLAUDE.md をどこまで止めるか（2.1.353実機確認）](https://qiita.com/supportapp3/items/1e3961345337f9a03a4c) (Qiita supportapp3、4 項目の遮断とユーザー側 deny の維持をモック API で確認) ※2026-12-21に実際にfetch成功
+  > "--setting-sources user と --bare は、いずれもこれら 4 つを遮断しつつ、ユーザー側 ~/.claude/settings.json の permissions.deny は維持した。"
+  > (セクション "まとめ")
 
 **バージョン**: Claude Code v2.1.53+（Workspace Trust）、v2.1.172+（ネスト型サブエージェント）、v2.1.178+（Tool(param:value) 構文）、Enterprise Managed Settings 対応環境
 **確信度**: 中
-**最終更新**: 2026-12-20
+**最終更新**: 2026-12-21
 
 ---
 
@@ -2613,6 +2620,7 @@ auto mode は「全部手動承認」と `--dangerously-skip-permissions` の中
 - 「機械的に判定できる完了条件」という原則は Claude Code 純正機能（`/goal`）以外でも再現できる。カスタム MCP サーバーで `list_tasks` のようなタスク管理ツールを自作し、Stop Hook でタスク完了を通知させる構成でも、完了判定は「ファイルが存在するか」ではなく「MCP 経由で取得した `status` フィールド」で行うことで、前倒しの完了判定を防げる
 - auto mode のクラシファイアは確率的な判定であり、「暴走しない」ことの担保には使わない。審査対象はユーザーのメッセージ・ツール呼び出し・CLAUDE.md で、**ツールの結果は含まれない**（プロンプトインジェクションの封じ込め）。3 回連続、またはセッション累計 20 回ブロックすると auto mode は一時停止してプロンプト方式に戻る。確実に止めたい操作は `permissions.deny` / `ask` と hook（`PreToolUse` / `Stop`）に置き、組織固有の信頼範囲は `autoMode.environment` に宣言する（`"$defaults"` を残す＝Rule #47）
 - `/loop` やセッション内のスケジュールタスクは**起動したセッションの permission mode を引き継ぐ**。手動承認のセッションから夜間ループを始めると、朝まで承認待ちで止まる。無人ループは起動前に permission mode を決めておく
+- 相手の返信や審査など、Claude の作業では進まない待ち時間を含む仕事に `/goal` を使わない。条件が満たされるまで次のターンが始まるため、返信待ちの確認と差し戻しが 70 回以上続いて利用枠だけが減ったと報告されている（公式 docs では、ツールを使わない応答が数ターン続くとループは止まる）。待ちのある仕事は、開いているセッションに依存しないスケジュール実行に分け、進捗と承認の範囲をファイルに書いて、毎回 1〜2 件だけ進めて終わらせる
 
 **コード例**:
 ```bash
@@ -2702,10 +2710,16 @@ claude auto-mode config
 - [/goal入門：完了条件は「会話で証明できる形」で書く](https://zenn.dev/miyan/articles/claude-code-goal-completion-loop) (Zenn、`-p` での強い条件と弱い条件の比較・評価モデルの判定理由の実例) ※2026-12-20に実際にfetch成功
   > "評価モデルはコマンドもファイルも見ない。会話に現れた内容だけで判定する。"
   > (セクション "はじめに")
+- [Keep Claude working toward a goal](https://code.claude.com/docs/en/goal) (Claude Code 公式 docs、`/goal`・`/loop`・Stop hook の使い分けとスケジュール実行への誘導) ※2026-12-21に実際にfetch成功
+  > "You can also schedule work that runs independent of any open session, such as nightly tests or morning triage."
+  > (セクション "Compare ways to keep a session running")
+- [Claude Code の /goal は待ち時間のある仕事に向かない。スケジュール実行と「承認の範囲」で回すようにした](https://zenn.dev/takajack/articles/5aee0d898d58f4) (Zenn たかはし、返信待ちで空回りした事例と状態ファイル + 定期実行への置き換え) ※2026-12-21に実際にfetch成功
+  > "「止まるな」とだけ伝えて、「待っている間に何をするか」を決めていなかったのが原因です。"
+  > (セクション "/goal で何が起きたか")
 
 **バージョン**: Claude Code（2026年3月 research preview 〜 v2.1.283でデフォルト化）
 **確信度**: 中
-**最終更新**: 2026-12-20
+**最終更新**: 2026-12-21
 
 ---
 
@@ -3683,6 +3697,8 @@ Claude Code は会話を作業中ずっとローカルの JSONL ファイル（`
 - `/rename` でセッションに名前を付けておくと `--resume <name>` で直接指定でき、一覧から探す手間が減る
 - MCP サーバー接続などの起動時オプションはセッションファイルに含まれないため、再開後に想定した MCP ツールが使えない場合はオプションの再指定漏れを疑う
 - 公式 CLI リファレンスによると、システムプロンプトは会話の最初のリクエストで一度だけ組み立てられてセッションに記録され、圧縮（compaction）までは `--resume` / `--continue` 後もその記録が使われる。再開時に別のフラグ文言を渡す・何も渡さない変更は、圧縮後か新しい会話から効く。新規時だけフラグを渡すラッパーは、最初の圧縮でシステムプロンプトを失い、付け直しても次の圧縮まで戻らないと報告されている。毎回再生成するプロンプトの文言を `--continue` 実行ごとに反映させたい場合は `--system-prompt-snapshot off` で毎リクエスト再構築にする
+- 長い会話を放置してから再開すると、プロンプトキャッシュの期限切れで会話全体を読み直す。公式 docs によるとメイン会話の TTL は、サブスクリプションのプラン内で 1 時間、API キー・クラウド経由・usage credits では 5 分（`promptCacheTtl` で変更できる）。約 14 万トークンの会話の再開は 10 分後が約 0.058 ドル、70 分後が約 0.567 ドルだったと報告されている（Sonnet 5.5、各 3 回）。期限を過ぎた長い会話は、目標・現在の状態・確認点・重要ファイルのパスだけの短い引き継ぎを書き、新しいセッションで始める選択肢も比べる（ファイルの読み直しと、失われる経緯の分は別に見込む）
+- `--continue` / `--resume` した `claude -p` の JSON が返す `total_cost_usd` は、その回だけでなく会話全体の累計（公式 docs）。1 回分は前回の値を引いて求める
 
 **コード例**:
 ```bash
@@ -3712,9 +3728,20 @@ claude -p "$PROMPT" --resume "$SESSION_ID" --system-prompt-file ./spec_anchor.md
 > "resume の時にフラグを渡していないラッパーは、最初の圧縮でシステムプロンプトを失います。"
 > ([Claude Code の --resume で、システムプロンプトが 96 日届いていなかった話](https://zenn.dev/nopposan/articles/2ec989036e714f), セクション "今の版でも起きる") ※2026-12-04に実際にfetch成功（Zenn、ラッパーの分岐で 96 日間システムプロンプトが届かなかった事例と現行 v2.1.332 での再現）
 
+**出典**:
+- [How Claude Code uses prompt caching](https://code.claude.com/docs/en/prompt-caching) (Claude Code 公式 docs、TTL の既定と `promptCacheTtl`) ※2026-12-21に実際にfetch成功
+  > "Unless you choose a TTL yourself, Claude Code requests the one-hour TTL only on a Claude subscription within your plan’s included usage."
+  > (セクション "Which TTL each request gets")
+- [Run Claude Code programmatically](https://code.claude.com/docs/en/headless) (Claude Code 公式 docs、再開時の `total_cost_usd` は累計) ※2026-12-21に実際にfetch成功
+  > "When you continue an earlier conversation with --continue or --resume, the run reports the conversation’s whole total, earlier runs’ spend included."
+  > (セクション "Pipe data through Claude")
+- [Claude Code の長い会話を --resume すると、1時間の前と後で費用が約10倍ちがった](https://zenn.dev/imochuhai/articles/0ccc6b91d1c0d5) (Zenn 芋ちゅーはい、再開までの時間別の費用と引き継ぎでの新規開始の比較) ※2026-12-21に実際にfetch成功
+  > "約14万トークンの会話を --resume すると、10分後は約0.058ドル、70分後は約0.567ドルでした(各3回。ほぼ同じ値)。"
+  > (セクション 冒頭)
+
 **バージョン**: Claude Code CLI（システムプロンプトの記録と `--system-prompt-snapshot` は公式 CLI リファレンス記載の現行版）
 **確信度**: 高
-**最終更新**: 2026-12-04
+**最終更新**: 2026-12-21
 
 ---
 
