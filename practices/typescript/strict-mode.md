@@ -12,6 +12,7 @@
 - null 参照エラー、暗黙の `any` など実行時バグの大多数を型チェックで防げる
 - TypeScript を使う最大のメリットを享受できる
 - TypeScript 6.0 で `strict` の既定値が `true` になった（7.0 も同じ）。`strict` を書いていない既存プロジェクトは 6.0 に上げた時点で全 strict 系フラグが有効になるので、以前の挙動に頼っていたなら `"strict": false` を明示する必要がある。既定値に頼らず `"strict": true` を明示して、チームへの意図を示すことを推奨
+- `strict` が検査するのは TypeScript の型だけで、文字列で書いた SQL の列名などは対象外。列を改名したとき、行を `any` で返すヘルパー経由の生 SQL では、別ファイルに古い列名が残っても `tsc` の誤りは 0 件だったと報告されている（Claude Code に改名を頼んだ小規模な実験）。列名は型付き ORM のスキーマや SQL からの型生成で型に載せ、残った箇所はテストで捕まえる
 
 **コード例**:
 ```json
@@ -39,13 +40,16 @@ user.name; // strictNullChecks: null かもしれないのにアクセスでき�
 - [TypeScript tsconfig reference: strict](https://www.typescriptlang.org/tsconfig#strict) (TypeScript公式)
 - [TypeScript 6.0 Release Notes](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-6-0.html) (TypeScript公式、`strict` を含む既定値の変更) ※2026-10-25 確認
 - [Jake Bailey さんの TypeScript ネイティブ移植基調講演をまとめた](https://zenn.dev/nishiken_zenn/articles/jake-bailey-keynote-at-tskaigi-2026) (Zenn、TypeScript 6 での strict デフォルト化・レガシー機能削除) ※2026-05-29に実際にfetch成功
+- [TypeScript strict は Claude Code の改名漏れを防ぐか：生SQLは10回中10回直らず、Drizzleは9回通過](https://zenn.dev/parsetree/articles/typescript-strict-ai-rename) (Zenn Parsetree Tech Blog、列の改名を 4 通りの書き方で比較。Drizzle だけ課題の形が違う点は記事も限界として挙げている) ※2026-12-21に実際にfetch成功
+  > "列名は SQL の文字列の中にあるので、strict でも tsc はそこを見ません。"
+  > (セクション "実験2：「service を直して」と頼むと、strict＋生 SQL は10回中10回 report が直らなかった")
 
 > "We wanted to change the behavior not at all and move the code to a new language"
 > ([Jake Bailey さんの TypeScript ネイティブ移植基調講演をまとめた](https://zenn.dev/nishiken_zenn/articles/jake-bailey-keynote-at-tskaigi-2026), セクション "Language Selection") ※2026-05-29に実際にfetch成功
 
 **バージョン**: TypeScript 2.3+ / TypeScript 6.0 で既定値が `true` に変更
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-21
 
 ---
 

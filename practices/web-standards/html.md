@@ -231,6 +231,7 @@ HTMLネイティブの `<dialog>` 要素と `showModal()` メソッドを使う�
 - `closedby` は light dismiss・プラットフォームのクローズ要求（Esc / 戻るジェスチャー）・開発者が用意した手段の 3 つのうち、どれで閉じられるかを指定する。無効値・未指定のときは `showModal()` で開いたら `closerequest`、それ以外は `none` として振る舞う（MDN）。Safari 27.3 が `closedby` と `CloseWatcher` を実装したと報告されているが、他ブラウザの対応状況は記事では触れられていないため、導入前に対応表で確認する
 - `aria-modal` などのARIA属性を手動管理する必要がなく、セマンティクスが保証される
 - Chrome 37+、Firefox 98+、Safari 15.4+ で完全サポート済み（top-layer に配置され z-index 不要）
+- `show()` で開いているダイアログに `showModal()` を呼ぶと `InvalidStateError` になる（MDN）。`open` は `show()` でも `showModal()` でも `true` なので、モーダルかどうかは `matches(':modal')` で判定する。非モーダルのまま残ったダイアログは top layer に載らず、`z-index` の高い要素の背面に隠れる。切り替えるときは `close()` してから `showModal()` を呼び、例外を握りつぶさない
 
 **コード例**:
 ```html
@@ -288,10 +289,16 @@ function ConfirmDialog({ open, onClose, ...rest }: Props) {
 - [Safari 27.3 puts logic in your CSS and light dismiss on your dialogs](https://dev.to/leobaniak/safari-273-puts-logic-in-your-css-and-light-dismiss-on-your-dialogs-5801) (dev.to Leo、Safari 27.3 での `closedby` / `CloseWatcher` 実装の報告) ※2026-12-15 fetch
   > "closedby="any" closes on a click outside and on close requests like pressing Escape"
   > (セクション "Dialogs and tooltips with less JavaScript")
+- [HTMLDialogElement: showModal() method](https://developer.mozilla.org/en-US/docs/Web/API/HTMLDialogElement/showModal) (MDN、非モーダルで開いているときの例外) ※2026-12-21に実際にfetch成功
+  > "Thrown if the dialog is already open and non-modal"
+  > (セクション "Exceptions")
+- [dialog の open が true でも前に出ないとき、show() と showModal() を見分ける](https://zenn.dev/james_wilson/articles/4a73ae33294152) (Zenn James Wilson、Chrome 159 で `open` と `:modal` とヒットテストを比較) ※2026-12-21に実際にfetch成功
+  > "例外を握りつぶすと、開いているのに背面にいる状態が続きます。"
+  > (セクション "2 行目で例外が出る理由")
 
 **バージョン**: Chrome 37+, Firefox 98+, Safari 15.4+（`closedby` は Safari 27.3+ と報告。他ブラウザは要確認）
 **確信度**: 高
-**最終更新**: 2026-12-15
+**最終更新**: 2026-12-21
 
 ---
 
@@ -424,6 +431,8 @@ function NotificationToast({ message }: { message: string }) {
 - WCAG 2.1 SC 1.3.1（Info and Relationships）は文書構造を機械可読にすることを要求する
 - 検索エンジンは見出し階層をコンテンツ構造の手がかりとして利用する
 - HTML5 のアウトラインアルゴリズム（`<section>` ベースの暗黙的 h1 リセット）はブラウザに実装されなかったため、明示的な `h1-h6` 番号で階層を表現する必要がある
+- 置き場所によって階層が変わる共通カードなどでは、見出しレベルを props で渡して実際の `<h2>` / `<h3>` を出し分ける。祖先に指定した値だけ計算上のレベルを下げる `headingoffset` 属性（打ち切りは `headingreset`）は、MDN で Limited availability。未対応ブラウザではタグ名のレベルのままになるので、属性なしでも階層が成り立つマークアップにしておく。Chrome 159 は通常の設定では未対応、Firefox 162 と Safari 27.3 は対応と報告されている
+- `headingoffset` を試すときの対応判定は `:heading()` セレクターの有無だけで行わない。Safari 27.0〜27.2 は `:heading()` だけに対応していたと報告されている
 
 **コード例**:
 ```tsx
@@ -466,10 +475,16 @@ function NotificationToast({ message }: { message: string }) {
 - [MDN: Heading Elements](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/Heading_Elements) (MDN Web Docs)
 - [WCAG 2.1 SC 1.3.1: Info and Relationships](https://www.w3.org/TR/WCAG21/#info-and-relationships) (W3C WCAG)
 - [HTML Living Standard: Headings and sections](https://html.spec.whatwg.org/multipage/sections.html#headings-and-sections) (WHATWG)
+- [headingoffset HTML global attribute](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/headingoffset) (MDN、計算上の見出しレベル・`headingreset`・未対応ブラウザでの扱い) ※2026-12-21に実際にfetch成功
+  > "In browsers that do not support this attribute, headings keep the level of their element name, so the markup must still make sense without the offset."
+  > (セクション "Accessibility")
+- [HTMLのheadingoffsetとCSSの:heading()で、配置する場所に合わせて見出しレベルを変える](https://qiita.com/hiro_ghap1/items/71ceb85db47da4932034) (Qiita hiro_ghap1、ブラウザ別の対応状況と判定方法の検証) ※2026-12-21に実際にfetch成功
+  > "CSS.supports('selector(:heading(1))') だけでは、headingoffset に対応しているかは分かりません。"
+  > (セクション "対応しているかをJavaScriptで調べる")
 
 **バージョン**: HTML Living Standard / WCAG 2.1
 **確信度**: 高
-**最終更新**: 2026-05-16
+**最終更新**: 2026-12-21
 
 ---
 

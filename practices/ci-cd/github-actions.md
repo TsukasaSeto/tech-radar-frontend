@@ -1062,6 +1062,7 @@ rules:
 - シャードしても速くならないときは、最初のジョブの開始から最後のジョブの終了までの時刻を並べ、最後まで残ったジョブが何を待っていたかを見る。Next.js アプリの E2E を 4 シャードに分けた事例では、シャードが lint・ビルドの `checks` ジョブを `needs` で待っていたことと、`playwright install chromium --with-deps` の所要時間が同じワークフロー内で 20 秒〜2 分 17 秒とばらついていたことが残りの待ち時間で、各シャードが自前でアプリを起動できるので `needs` を外して同時に開始し、ブラウザーと OS 依存パッケージ入りの Playwright 公式 Docker イメージに切り替えて、成功した 1 回の実行で 6 分 44 秒 → 3 分 12 秒になったと報告されている（キャッシュやレポート統合の変更も含む）
 - 固定秒数の `sleep` ではなく実際のヘルスチェックで Docker / アプリの起動完了を待つと、無駄な待ち時間と不安定さの両方を減らせる
 - ARM64 向け Docker イメージを x86_64 runner + QEMU エミュレーションでビルドすると、QEMU が ARM 命令を x86 命令へ逐次変換するオーバーヘッドが CPU バウンドな処理（`next build` 等）に直撃する。GitHub Actions のネイティブ ARM64 runner（`ubuntu-24.04-arm` 等）に切り替えて QEMU を撤去すると、エミュレーションのオーバーヘッドそのものがなくなる
+- ブラウザーなど別の軸と掛け合わせた matrix では、`--shard` の分母に `strategy.job-total` を使わない。`job-total` は matrix 全体のジョブ数なので（GitHub Docs）、3 ブラウザー × 3 シャードだと分母が 9 になり、`--project=chromium` の 4/9〜9/9 はどのジョブも実行しない。82 件中 35 件しか選ばれていなかった事例が報告されている。分母は `shardTotal` のような固定値を matrix に置き、`--list` で全シャードの合計と全件を突き合わせる（テストが実行されないだけなので CI は落ちない）
 
 **テストシャーディング**:
 ```yaml
@@ -1186,10 +1187,16 @@ jobs:
 - [Playwrightを6並列にしても6分台。GitHub Actionsの待ち時間を約3分に縮めた話](https://qiita.com/gerrard15/items/aa584d7780810752e367) (Qiita gerrard15、シャードの `needs` 待ちとブラウザー準備のばらつきの切り分け) ※2026-12-01 fetch
   > "ばらついていたのは、テスト開始前のブラウザーとOS依存パッケージの準備でした。"
   > (セクション "テストが始まる前に、ブラウザーの準備で2分17秒")
+- [Contexts reference — strategy context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts) (GitHub Docs、`strategy.job-total` は matrix のジョブ総数) ※2026-12-21に実際にfetch成功
+  > "The total number of jobs in the matrix."
+  > (セクション "strategy context")
+- [Why three Playwright shards selected only 35 of 82 tests](https://dev.to/bojieitsit/why-three-playwright-shards-selected-only-35-of-82-tests-5e1c) (dev.to Andrei Bogoslovskii、`--list` でシャードの取りこぼしを数えた検証) ※2026-12-21に実際にfetch成功
+  > "The project filter gives Playwright just the Chromium suite to divide into nine pieces."
+  > (セクション "Which jobs share a suite?")
 
 **バージョン**: GitHub Actions 全バージョン、dorny/paths-filter v4
 **確信度**: 中(コミュニティ記事、実績多数)
-**最終更新**: 2026-12-07
+**最終更新**: 2026-12-21
 
 ---
 
@@ -1468,6 +1475,7 @@ runs:
 - 実行時、ロックしたコミットが記録したタグ・ブランチから到達できない場合（フォークにだけ存在するコミットや、タグの付け替えで外れたコミット）は、GitHub がその実行を拒否する（公式）。onboard 済みのアクションでは、SHA ピン留めだけでは防げないフォーク由来のコミット（impostor commit）を GitHub 側が実行時に弾く（OWASP GitHub Actions Security Cheat Sheet も同旨）
 - lockfile が固定するのは「どのアクションのコードが動くか」だけで、入力値・シークレット・ランナーイメージは対象外（公式）
 - 制約（GA 時点）: 対象は GitHub Enterprise Cloud（データレジデンシー含む）/ Team / Free で、GHES は含まれない（preview 時の公式 changelog。GA の changelog も同じプランを挙げている）。GA 後は Enterprise / organization / repository の管理者が「Require lockfile」ポリシーで導入を強制できる（公式 changelog）。コンテナイメージのタグがロックされない点は第三者検証記事による
+- すでに `uses:` を SHA でピン留めしている workflow を onboard すると、拡張が `uses:` をタグ表記に書き換えたと報告されている（SHA は lockfile 側に移る）。PR では `uses:` の差分だけでなく `actions.lock` の `commit` が元の SHA と一致することを見る。同じ記事は、CI で使う拡張自体も `gh extension install github/gh-actions-lock --pin <版>` で固定している
 
 **コード例**:
 ```bash
@@ -1530,10 +1538,13 @@ jobs:
 - [docs: add workflow dep lockfile guidance to GitHub Actions cheat sheet (#3083)](https://github.com/OWASP/CheatSheetSeries/commit/77be18837a107ccf5cbcefc9d6b148b4e6f1f44e) (OWASP GitHub Actions Security Cheat Sheet、lockfile は reusable workflow を固定しない・impostor commit を実行時に拒否・Require lockfile ポリシー) ※2026-12-03に実際にfetch成功
   > "Lockfiles do **not** pin reusable workflow calls (`jobs.<job_id>.uses`). Keep pinning those to a full commit SHA."
 - [Enforcing lockfiles for action dependencies](https://docs.github.com/en/actions/how-tos/administer/enforce-workflow-lockfiles) (GitHub Docs、PR で `gh actions-lock --verify` を実行し、lockfile が古いとエラーで終了するので必須チェックにできる) ※2026-10-25 確認
+- [GitHub Actions の workflow lockfile を導入した話](https://zenn.dev/yamap_dev/articles/a3fe8e5c0e32b0) (Zenn / YAMAP テックブログ、SHA 固定からの移行と `--verify` ワークフローの例) ※2026-12-21に実際にfetch成功
+  > "SHA で固定していた uses: は拡張によってタグ表記に書き換えられました。"
+  > (セクション "uses: がタグ表記に戻る")
 
 **バージョン**: GitHub Actions workflow dependency lockfiles（public preview 2026-10-14〜、GA 2026-10-28〜）/ `gh-actions-lock` 拡張（pre-1.0）
 **確信度**: 高（機能、ロック前レビューの前提、SHA ピン留めとの関係、`--verify`、reusable workflow の呼び出しが固定されない点、フォーク由来コミットの実行時拒否、Dependabot による再生成は GitHub 公式。コンテナイメージのタグと拡張 v0.2.0 の挙動は第三者検証記事のみ。GA 済みだが拡張は pre-1.0 のため仕様変更の可能性あり）
-**最終更新**: 2026-12-03
+**最終更新**: 2026-12-21
 
 ---
 

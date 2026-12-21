@@ -903,3 +903,60 @@ Actions のログ redaction は、登録済み secret の値と完全一致す�
 **最終更新**: 2026-12-12
 
 ---
+
+### 10. Vercel CI からクラウドへ接続するときはアクセスキーを CI の secret に置かず `ci:oidc:*` タグの短命トークンを使い、信頼ポリシーで `owner_id`・`repository_id`・`ref` を必ず絞る
+
+Vercel CI のタスクから AWS・Google Cloud・Azure を使う場合は、長期のアクセスキーを環境変数に登録せず、`turbo.json` のタスクに `ci:oidc:aws` / `ci:oidc:gcp` / `ci:oidc:azure` を付けて OIDC で認証する。Vercel CI のトークンの発行者（issuer）は全チーム共通なので、クラウド側の信頼設定で発行者と audience だけを確認すると、他のチームのトークンも受け入れてしまう。チーム ID・リポジトリ ID・ブランチまで条件に入れる（GitHub Actions からの OIDC は `ci-cd/github-actions.md` #7）。
+
+**根拠**:
+- タスクの開始前に Vercel CI がトークンをクラウドの認証情報へ交換し、各 SDK / CLI が既定で読む場所に書き出す。リポジトリにも CI の環境変数にもアクセスキーを保存しない（公式 docs）
+- 公式 docs は、発行者と audience だけを確認する信頼設定は全 Vercel チームのトークンを受け入れると警告し、`owner_id`・`repository_id`・`ref` を（個別のクレームか `sub` で）必須にするよう求めている
+- `task` クレームだけで絞らない。タスク名は実行されるコードが決めるため、どのブランチの実行でも同じ `task` のトークンを作れる。`task` を指定するなら `ref` も固定する（公式 docs）
+- `team_name` と `repository` は名前の変更で変わる。変わらない `owner_id` と `repository_id` を条件に使う（公式 docs）
+- トークンはタスク開始から 1 時間で切れ、更新されない。1 時間を超えるタスクでは、後半のクラウド呼び出しが失敗する（公式 docs）
+
+**コード例**:
+```json
+// apps/web/turbo.json — Good: 必要なタスクにだけ OIDC タグを付ける
+{
+  "extends": ["//"],
+  "tasks": {
+    "upload": {
+      "tags": ["ci", "ci:oidc:aws"],
+      "cache": false
+    }
+  }
+}
+```
+
+```json
+// AWS の信頼ポリシーの Condition — Good: チーム・リポジトリ・ブランチまで固定する
+"Condition": {
+  "StringEquals": {
+    "oidc.vercel.com/~vercel-ci:aud": "sts.amazonaws.com"
+  },
+  "StringLike": {
+    "oidc.vercel.com/~vercel-ci:sub": "team:team_abc123:repo:github:123456789:ref:refs/heads/main:*"
+  }
+}
+
+// Bad: aud だけを確認する（他の Vercel チームのトークンでもロールを引き受けられる）
+"Condition": {
+  "StringEquals": {
+    "oidc.vercel.com/~vercel-ci:aud": "sts.amazonaws.com"
+  }
+}
+```
+
+**出典引用**:
+> "A trust configuration that checks only the issuer and audience accepts tokens from every Vercel team."
+> ([Access AWS, Google Cloud, and Azure from Vercel CI](https://vercel.com/docs/ci/oidc), セクション "Restrict which runs get access") ※2026-12-21に実際にfetch成功
+
+> "so you no longer have to store cloud access keys as CI secrets."
+> ([Vercel CI tasks can now access AWS, Google Cloud, and Azure with OIDC](https://vercel.com/changelog/vercel-ci-tasks-can-now-access-aws-google-cloud-and-azure-with-oidc), セクション 冒頭) ※2026-12-21に実際にfetch成功
+
+**バージョン**: Vercel CI（`ci:oidc:*` タグ、2026-12 の changelog で公開）
+**確信度**: 高（Vercel 公式）
+**最終更新**: 2026-12-21
+
+---

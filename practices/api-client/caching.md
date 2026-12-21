@@ -234,6 +234,7 @@ useQuery({ queryKey: ['user', id] });  // どこかで ['users', id] と書い�
 - `mutationFn` は失敗時に必ず reject させる。openapi-fetch は 4xx / 5xx でも reject しないので、`error` を throw に変換する（`practices/api-client/rest.md` #3）。変換しないと `onError` のロールバックが走らない
 - 楽観的な結果を表示する場所が 1 か所だけなら、キャッシュを書き換えずに `useMutation` が返す `variables` を描画する方法のほうが単純で、ロールバックも要らない。画面の複数箇所に反映する場合はキャッシュを書き換える
 - 同じ一覧の別々の行を続けて更新できる画面では、一覧のスナップショットをまるごと戻すと後から送った行の変更まで消え、各 mutation の `onSettled` で取り直すと送信中の行が一瞬元に戻ると報告されている。対策として、失敗した 1 件だけを変更前の値に戻し、`mutationKey` を付けて `queryClient.isMutating({ mutationKey }) === 1`（自分が最後の 1 件）のときだけ `invalidateQueries` する書き方が示されている。`isMutating` は条件に合う pending の mutation の数を返す（TanStack 公式 reference）
+- ライブラリを使わず React の state だけで書く場合は、一覧全体のスナップショットを戻さず、サーバーで確定した値（`confirmed`）と送信中の変更（`pending`: id → 値）を分けて持ち、表示は 2 つから導出する。失敗時はその id の `pending` を消すだけなので、先に成功した別の行を巻き戻さない。同じ行を続けて更新できる画面では、別途リクエストの競合対策が要る
 
 **コード例**:
 ```tsx
@@ -302,10 +303,13 @@ export function TodoItem({ todo }: { todo: Todo }) {
 - [React Query の楽観的更新：失敗したら戻し、最後にサーバーとそろえる](https://zenn.dev/takahkok0812/articles/7903e7ac97a414) (Zenn、連続更新時に失敗した 1 件だけ戻し、最後の mutation でだけ取り直す書き方) ※2026-11-23 fetch
   > 「ほかの変更がまだ送信中なら取り直さない。最後の1件が終わったときにまとめて取り直す」（セクション "useMutation の3つのタイミング"）
 - [QueryClient reference](https://tanstack.com/query/latest/docs/reference/QueryClient) (TanStack 公式、`isMutating(filters)` は条件に合う pending の mutation 数を返す) ※2026-11-23 fetch
+- [楽観的更新はどこまで楽観的でいられるのか？](https://qiita.com/acc1io/items/985170740fe269129594) (Qiita acc1io、別の行の成功が失敗時のロールバックで消える再現と、`confirmed` / `pending` に分ける `useReducer` の実装) ※2026-12-21に実際にfetch成功
+  > "つまり、失敗したAだけを戻したかったはずなのに、一覧全体を過去の状態に戻してしまっています。"
+  > (セクション "ロールバックの落とし穴")
 
 **バージョン**: TanStack Query 5+
 **確信度**: 高
-**最終更新**: 2026-11-23
+**最終更新**: 2026-12-21
 
 ---
 
