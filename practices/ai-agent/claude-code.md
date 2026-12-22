@@ -1710,6 +1710,7 @@ Claude Code を組織全体で安全に展開するには、個人設定で上�
 - **クラウド側 IAM は Google Cloud PAM で JIT（Just-In-Time）昇格にする**: Claude Code 自体の `permissions.deny`/MCP 許可リストは「ツールに何をさせるか」を制御する層だが、AI エージェントが人間の認証情報を使って GCP を操作する場合、実行できる操作はその人が持つ IAM 権限の範囲まで広がってしまう。Google Cloud PAM の `entitlement`（対象 IAM ロール・最大利用時間・承認フロー）で恒常権限を Viewer 相当に絞り、必要な操作だけを時限的（例: 最大24時間）に承認制で昇格させると、Claude Code 側のツール許可リストを、エージェントが実際に操作するクラウド側 IAM の JIT 昇格層で補完できる。期限後は自動剥奪され、申請〜付与のイベントは Cloud Audit Logs に記録される。ただし Slack 通知には申請理由の詳細が乗らず承認にコンソール操作が必要になるなど、通知と承認アクションの間に運用上の摩擦が残る点は導入前に把握しておく
 - **設定変更の監査を `ConfigChange` hook だけに頼らない**: 公式 docs によると `ConfigChange` hook が動くのは設定ファイル（`managed-settings.json` / `managed-settings.d/` を含む）を直接編集したときで、server-managed settings（claude.ai コンソール）・macOS managed preferences・Windows レジストリのポリシーの更新では動かない。matcher は設定の出どころ（`user_settings` / `project_settings` / `local_settings` / `policy_settings` / `skills`）で絞れる。「Yes, and don't ask again」・`/permissions`・`/model` で保存した変更も、保存したセッション自身では発火しない。監査の対象に managed settings の配布を含めるなら、MDM / コンソール側の変更履歴を別に残す
 - `--setting-sources user` と `--bare` は、リポジトリ側の設定を止めても自分の deny ルールは残る。公式 docs は bare mode でも設定ファイルと権限ルールを読むとしており、2.1.353（Linux）の検証でも、リポジトリ側の `apiKeyHelper`・SessionStart hook・`.mcp.json`・`CLAUDE.md` は 4 つとも止まり、`~/.claude/settings.json` の `permissions.deny` は有効だった。`--bare` は claude.ai のログインを使わず `ANTHROPIC_API_KEY` か `--settings` の `apiKeyHelper` が必要なので、普段のログインのまま読むなら `--setting-sources user`、API キーで動かす CI なら `--bare` を選ぶ。`--bare` では自分のユーザー設定の hooks も動かないため、hook で守っている操作は `permissions.deny` に移しておく
+- 未信頼のリポジトリで `claude -p` を動かすとき、`disableAllHooks` だけでは足りない。2.1.355 の検証では、`--strict-mcp-config` と `--settings '{"disableAllHooks":true}'` を付けて hook と `.mcp.json` を止めても、リポジトリ側の `apiKeyHelper` は実行された。`--setting-sources user` を付けると 3 つとも止まった。ただしこの場合は `CLAUDE.md` も自動では読まれないので、必要なら `--append-system-prompt` で読むよう指示する（その内容も未信頼の入力として扱い、鍵やトークンの無い環境で動かす）
 
 **コード例（MCP ツールの最小権限化）**:
 ```json
@@ -1922,10 +1923,16 @@ approval_workflow {
 - [Claude Code で外部リポを安全に開く：--setting-sources user と --bare は hooks・apiKeyHelper・.mcp.json・CLAUDE.md をどこまで止めるか（2.1.353実機確認）](https://qiita.com/supportapp3/items/1e3961345337f9a03a4c) (Qiita supportapp3、4 項目の遮断とユーザー側 deny の維持をモック API で確認) ※2026-12-21に実際にfetch成功
   > "--setting-sources user と --bare は、いずれもこれら 4 つを遮断しつつ、ユーザー側 ~/.claude/settings.json の permissions.deny は維持した。"
   > (セクション "まとめ")
+- [claude -p はリポジトリのフックを動かす：AI Hulud の設定ファイルで確かめたこと](https://zenn.dev/kensaurus/articles/6e2853b592f708) (Zenn kensaurus、オプションの組み合わせごとに hook・`apiKeyHelper`・`.mcp.json` の実行有無を比較。2.1.355) ※2026-12-22に実際にfetch成功
+  > "「フックを全部無効にする」と聞くと解決したように思えますが、apiKeyHelper は動いたままでした。"
+  > (セクション "実験：オプションごとに、何が動くか")
+- [Configure permissions](https://code.claude.com/docs/en/permissions) (Claude Code 公式 docs、未信頼のリポジトリで `claude -p` を動かす前の選択肢) ※2026-12-22に実際にfetch成功
+  > "Pass `--setting-sources user`, or set the SDK's `settingSources` without project settings, so Claude Code reads neither the project's settings files nor its `.mcp.json`"
+  > (セクション "What runs before you trust a folder")
 
 **バージョン**: Claude Code v2.1.53+（Workspace Trust）、v2.1.172+（ネスト型サブエージェント）、v2.1.178+（Tool(param:value) 構文）、Enterprise Managed Settings 対応環境
 **確信度**: 中
-**最終更新**: 2026-12-21
+**最終更新**: 2026-12-22
 
 ---
 
@@ -3979,6 +3986,7 @@ AI エージェント（Autofix 等）が自動生成する修正 PR は人間�
 - 書き込み側でも同じことが起きる。`Edit(profile/**)` の deny があっても、`sed -i` とリダイレクト（`>`）は拒否される一方、`python3 -c "open(...).write(...)"` や python の heredoc による書き換えは通ったと Claude Code 2.1.309（macOS）で実測報告されている。`sandbox.enabled: true` + `failIfUnavailable: true` + `allowUnsandboxedCommands: false` を加えると 3 経路とも OS が `Operation not permitted` で止めた（`allowUnsandboxedCommands: false` がないと、失敗したコマンドをサンドボックス外で再試行する確認に回る）
 - ネイティブ Windows では sandbox が動かない（公式: macOS・Linux・WSL2 のみ。ネイティブ Windows ではコマンドを sandbox なしで実行する）。`Read(.env)` の deny は Read・`cat`・PowerShell の `Get-Content` を止めても `python -c "print(open('.env').read())"` は止めず、名前で止める PreToolUse hook も名前を書かずに開く経路（`grep -r`・スクリプト内のパス）は止められないため、deny も hook も読み取りの境界にならない（Windows 11 / Claude Code 2.1.339・2.1.340 の検証記事）。同記事は、Windows が名前の末尾の点を落として開くため `.env.` でも、8.3 形式の短い名前（`ENV~1` 等）でも同じファイルが読めたと報告しており、名前で止める hook はこれらも照合する。秘密はそもそも作業フォルダに置かず、Windows では WSL2 内で動かして sandbox を使う
 - Linux / macOS では、`Read(**/.env)` の deny だけだと承認なしで動いた `grep -r` と許可済みの `python3 -c` が `.env` の中身を返したが、`sandbox.enabled: true` + `allowUnsandboxedCommands: false` + `failIfUnavailable: true` を加えると両方とも `Permission denied` になった（Claude Code 2.1.337 の検証記事）。読み取り側でも sandbox が子プロセスまで効く層になる
+- `sandbox.filesystem` のパスは末尾の空白にも注意する。v2.1.349 以降、`allowRead` / `allowWrite` の末尾が空白のパスは、その空白まで含む名前だけを開く（公式 changelog）。2.1.346〜2.1.353 の比較では、`"~/lab-out "` と書いた設定は 2.1.349 から `~/lab-out` に書けなくなったが、`claude -p` の終了コードは 0・`permission_denials` も 0 件のままで、警告はデバッグログにしか出なかったと報告されている（`denyRead` / `denyWrite` は末尾に空白があっても効いた）。更新前に空白を取り除き、無人実行では成果物の実在を確認する（#53）
 
 **コード例**:
 ```json
@@ -4061,10 +4069,15 @@ AI エージェント（Autofix 等）が自動生成する修正 PR は人間�
   > (セクション "先に結論")
 - [Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing) (Claude Code 公式 docs、sandbox の対応 OS) ※2026-12-09に実際にfetch成功
   > "The sandbox runs on macOS, Linux, and WSL2. On native Windows, Claude Code runs commands unsandboxed."
+- [Changelog](https://code.claude.com/docs/en/changelog) (Claude Code 公式、2.1.349 の sandbox パスの末尾空白の扱い) ※2026-12-22に実際にfetch成功
+  > "Changed sandbox paths that end in a space on macOS, Linux and WSL: `allowRead` and `allowWrite` open only that exact name, so remove stray spaces from them"
+- [Claude Code 2.1.349 に上げる前に。サンドボックスの変更で CI が静かに変わる 3 か所](https://zenn.dev/nabeyan_dev/articles/fsfn-claude-code-2-1-349-sandbox) (Zenn ナベやん、6 版の `claude -p` 比較。対話画面・auto mode・macOS は未検証) ※2026-12-22に実際にfetch成功
+  > "コマンドは許可されて走り、サンドボックスの中で失敗するだけ。"
+  > (セクション "判断 2: 末尾の空白は「通る」から「書けない」に変わる")
 
 **バージョン**: Claude Code 2.1.224 未満では末尾スラッシュ付きパス（`"~/"`）がすり抜ける場合があるとの言及あり
 **確信度**: 中
-**最終更新**: 2026-12-09
+**最終更新**: 2026-12-22
 
 ---
 
@@ -5864,6 +5877,8 @@ claude.ai アカウントでサインインした Claude Code v2.1.287+ では�
 - Claude Code 2.1.330 で `claude mcp add -e API_KEY=値` を試した記事では、`--scope project` は `.mcp.json` にキーがそのまま入って `git add -A` でステージされ、`claude mcp remove` の後も `~/.claude/backups/` のバックアップにキーが残っていたと報告されている。値を入れてしまったら、バックアップを含めて探し、キーをローテーションする
 - `claude mcp add --header 'Authorization: Bearer <キー>'` でも同じで、Claude Code 2.1.330 の検証では登録時の画面表示は `"Authorization": "[REDACTED]"` と伏せ字になるが、`--scope project` で書かれた `.mcp.json` には値が平文で入っていたと報告されている。画面の伏せ字を「保存されていない」根拠にせず、`.mcp.json` と `~/.claude.json`（local / user スコープ）の `headers` / `env` を直接確認する
 - 確認用の `claude mcp get <name>` も、値を直書きしたサーバーでは `env` / `headers` の値をそのまま表示する（Claude Code 2.1.330 での検証。`claude mcp list` は名前・コマンド・状態だけを出し、`${API_KEY}` 参照で登録したサーバーは `get` でも参照の文字列のまま出たと報告されている）。画面共有中や、出力を Issue・チャット・AI に貼るときに漏れるため、`get` の出力は伏せてから共有し、直書きのサーバーは参照に書き直す
+- リモートサーバーの `url` / `headers` では、`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`・`AWS_BEARER_TOKEN_BEDROCK`・`HTTPS_PROXY`・`NPM_TOKEN` などの認証情報の変数は展開されず空になる。変数を設定していても、`:-default` を書いても同じで、警告も出ない（リポジトリの `.mcp.json` が手元の認証情報を外部へ送るのを防ぐ仕様）。`Bearer ${ANTHROPIC_AUTH_TOKEN}` は空のトークンになり、多くは 401 で失敗する。必要な値は独自の名前の変数にコピーし、その名前を参照する（公式 docs）
+- `url` があるのに `type` が無いサーバーは stdio とみなされ、設定エラーとして読み飛ばされる。リモートサーバーには `"type": "http"` を必ず書く（公式 docs）
 
 **コード例**:
 ```bash
@@ -5916,10 +5931,16 @@ claude mcp add --scope project demo -e 'API_KEY=${API_KEY}' -- npx -y demo-mcp
 - [claude mcp get は MCP の API キーを画面にそのまま出す：codex mcp get は ***** でも --json では平文](https://qiita.com/supportapp3/items/d8d15ba02b2937aa293f) (Qiita、Claude Code 2.1.330 で `claude mcp get` が直書きの値を表示し、`list` は値を出さないことの検証) ※2026-11-25 fetch
   > "登録するときは伏せ字なのに、確かめるときの claude mcp get ではキーがそのまま出ました。"
   > (セクション "先に結論")
+- [Connect Claude Code to tools via MCP](https://code.claude.com/docs/en/mcp) (Claude Code 公式 docs、空として読まれる認証情報の変数・`type` の書き忘れ) ※2026-12-22に実際にfetch成功
+  > "A covered name reads as empty whether or not you have set the variable, and a `:-default` fallback on it is ignored."
+  > (セクション "Credential variables that read as empty")
+- [Claude CodeのMCP設定：.mcp.jsonのスコープ・承認・権限を足す前に決める](https://zenn.dev/aizangyobu/articles/claude-code-mcp-config-check) (Zenn AI残業部、共有する `.mcp.json` の書き方と 2 つの落とし穴の整理) ※2026-12-22に実際にfetch成功
+  > "リモートサーバーの url と headers では、認証に関わる変数名が「空として読まれる」仕様です。"
+  > (セクション "ステップ3：認証情報は環境変数で渡す（ただし空読みの例外がある）")
 
 **バージョン**: Claude Code v2.1.327+
 **確信度**: 高（`${VAR}` 展開は公式 docs。バックアップに残る点は単一記事の報告）
-**最終更新**: 2026-11-25
+**最終更新**: 2026-12-22
 
 ---
 

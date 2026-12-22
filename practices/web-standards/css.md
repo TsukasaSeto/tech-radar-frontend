@@ -1742,3 +1742,65 @@ body {
 **最終更新**: 2026-12-21
 
 ---
+
+### 29. Grid / Flex の項目の間の区切り線は、項目の `border` と `:nth-child()` で描かず `row-rule` / `column-rule` で書く — 未対応ブラウザでは線が消える前提で装飾に限る
+
+カード一覧やリストの区切り線を項目側の `border` で描くと、列数が変わるたびに「行末だけ線を消す」指定が要る。gap decorations の `row-rule`（行の間）と `column-rule`（列の間）をコンテナーに書くと、線は gap の中に描かれ、列数や折り返しに合わせて本数と位置が変わる。
+MDN では実験的機能・Limited availability で、記事の確認では対応は Chrome / Edge 149+ のみ。線が無くても区切りが伝わるよう、見出しやリストの構造でまとまりを示す。
+
+**根拠**:
+- 線は配置に影響しない。Chromium 159 で、線の有無によってコンテナーの高さが変わらないことを確認した。gap より太い線は項目と重なる（記事の検証）
+- 値は `border` と同じ太さ・スタイル・色で、スタイルを省くと `none` になり線は描かれない（MDN）
+- 対応の判定には `row-rule` を使う。`column-rule` は段組み用として以前からあるため、`@supports (column-rule: ...)` では Grid / Flex に線を描けるか判定できない
+- 複数の列にまたがる項目があるときの `rule-break: normal`（初期値）は、情報源で説明が食い違う。MDN は Grid でも `none` と同じ（線が途切れない）とするが、記事は仕様では T 字の交点で線を分けるとしており、Chromium 159 でもまたがる項目の後ろに線は描かれなかった。見た目を固定したいなら `none` か `intersection` を明示する
+- 仕様は Working Draft で、`rule-outset` が `rule-inset` に変わるなど、プロパティ名の変更が既にあった（記事）
+
+**コード例**:
+```css
+/* Good: コンテナーに書く。列数が変わっても線が追従する */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 28px;
+  column-rule: 1px solid #c9d2c4;
+  row-rule: 1px solid #c9d2c4;
+}
+
+/* 線が必要な場合だけ、未対応ブラウザ向けの代替を足す */
+@supports not (row-rule: 1px solid) {
+  .cards > * {
+    padding-block-end: 12px;
+    border-block-end: 1px solid #c9d2c4;
+  }
+}
+
+/* Bad: 3 列のときしか正しくない。列数が変わると行末の線が残る・消える */
+.cards > * {
+  border-inline-end: 1px solid #c9d2c4;
+}
+.cards > :nth-child(3n) {
+  border-inline-end: none;
+}
+```
+
+**アンチパターン**:
+- `@supports (column-rule: 1px solid)` で gap decorations の対応を判定する
+- 区切り線だけでグループの違いを伝える（未対応ブラウザでは線が表示されない）
+
+**出典引用**:
+> "The row-rule property defines the line style of any rule lines drawn in the gaps between rows in multi-column, flex, and grid containers with more than one row."
+> ([row-rule - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/row-rule), セクション "Description") ※2026-12-22に実際にfetch成功
+
+> "条件には column-rule を使わないでください。"
+> ([CSSのrow-rule・column-ruleで、GridとFlexのgapに区切り線を描く](https://zenn.dev/hiro_ghap1/articles/css-gap-decorations-guide), セクション "未対応のブラウザーでの表示と、対応しているかの判定") ※2026-12-22に実際にfetch成功
+
+**出典**:
+- [row-rule - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/row-rule) (MDN、値の書き方と `repeat()`) ※2026-12-22に実際にfetch成功
+- [rule-break - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/rule-break) (MDN、交点での線の分け方) ※2026-12-22に実際にfetch成功
+- [CSSのrow-rule・column-ruleで、GridとFlexのgapに区切り線を描く](https://zenn.dev/hiro_ghap1/articles/css-gap-decorations-guide) (Zenn HASEGAWA Yoshihiro、対応状況と Chrome 158 での検証、仕様と MDN の差) ※2026-12-22に実際にfetch成功
+
+**バージョン**: CSS Gaps Module Level 1（Working Draft）。Chrome / Edge 149+（2026-12-22 時点、記事の確認）。Firefox・Safari は未対応
+**確信度**: 高（プロパティの定義は MDN。対応状況と交点の扱いは記事の報告と Chromium 159 での確認）
+**最終更新**: 2026-12-22
+
+---

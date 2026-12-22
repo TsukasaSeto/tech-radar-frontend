@@ -20,6 +20,7 @@ PR / main ブランチへの push 時に `audit` を実行し、`high` 以上の
 - ただし audit は false positive も多い。`audit-ci` / `audit-resolver` で例外管理する
 - 更新しても消えない推移的依存の検出は、先に `pnpm why <pkg>` で経路を見て、親が依存を完全固定している（例: `next@15.5.28` の `"postcss": "8.4.31"`）のか、修正版が親の許す範囲外の別メジャーにしかないのかを切り分ける。対処は「同じメジャー内で更新 → 残りは親子指定（`"next>postcss"`）などスコープを絞った `overrides` → それでも無理なら親のメジャー更新」の順にし、`overrides` には外す条件を決めておく、という運用が報告されている（`overrides` の負債管理は `dx/dependency-management.md` #5）
 - プロジェクトの監査では、パッケージマネージャ自身が同梱する依存は対象にならない。node-tar の CVE-2026-140238（`tar` 8.0.0 未満。細工したパッケージの展開で別のファイルを上書きしうる）では、npm 12.2.3 も 7 系の `tar` に依存していると報告され、npm の公開ソースの `package.json` でも `^7.5.22` だった。プロジェクトの `npm ls tar` に加えて `npm ls tar --prefix "$(npm root -g)/npm"` で npm 側の版も確認し、npm の更新を追う。`tar` 8 はコールバックや Node.js ストリームの API を廃止しているので、`overrides` で一律に 8 系へ上げず、7 系の API を使う依存が壊れないか確かめる（advisory 本文は取得できず、影響範囲は記事の報告による）
+- Node.js 本体の脆弱性もプロジェクトの依存の監査には出ないので、Node.js のセキュリティリリースを別に追い、ランタイムを更新する。Brotli デコーダの CVE-2026-111497（high、22.x / 24.x / 26.x）は、攻撃者が渡した Brotli データを展開するとメモリ破壊や RCE につながりうる（公式）。組み込みの `fetch` は応答を自動で展開するため、ユーザーが指定した URL へサーバーから送る webhook などが入口になる。`accept-encoding: identity` を付けても、本文を読まなくても展開は始まる（記事の検証。Node.js 22.24.0 でも `fetch` が展開処理を作ることを確認した）。マネージドランタイムの更新を待つ間だけ、その送信処理を自動展開しない undici の `request()` に替え、更新後に `fetch` へ戻す、というつなぎの対処が報告されている
 
 **CI 設定例**:
 ```yaml
@@ -153,10 +154,15 @@ git diff package-lock.json
 - [node-tar CHANGELOG](https://github.com/isaacs/node-tar/blob/main/CHANGELOG.md) (node-tar 公式、8.0 の破壊的変更) ※2026-12-21に実際にfetch成功
   > "Remove callbacks and Node.js streams."
   > (セクション "Breaking changes")
+- [Node.js October 2026 Security Releases](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases) (Node.js 公式、CVE-2026-111497 の影響範囲。本文は nodejs/nodejs.org の raw から取得) ※2026-12-22に実際にfetch成功
+  > "An attacker who can supply Brotli data that an application decompresses with `node:zlib` can corrupt process memory"
+- [Node.jsのBrotliの脆弱性に、ランタイムの更新を待たずに対策した](https://zenn.dev/onthebakery/articles/b7d24e9f1c6a38) (Zenn on the bakery、`fetch` の自動展開の検証と `request()` への一時的な差し替え、やめる条件・戻す条件の決め方) ※2026-12-22に実際にfetch成功
+  > "ただ、これはあくまでお願いなので、送り先のサーバーに悪意があれば、無視してbrで返せます。"
+  > (セクション "accept-encoding: identityでは防げない")
 
 **バージョン**: npm 8+, pnpm 8+（CI 例は pnpm 11+ / Node.js 24）
 **確信度**: 高
-**最終更新**: 2026-12-21
+**最終更新**: 2026-12-22
 
 ---
 
@@ -1395,6 +1401,8 @@ Claude Code などの Agent Skills（`SKILL.md` と同梱スクリプト・リ�
 - 入手元・ハッシュ・参照する外部リソースとホストを棚卸ししておくと、参照先が侵害されたときに影響を受けるスキルを辿れる。スキャンはその時点のスナップショットなので定期的にやり直す（OWASP）
 - Claude Code 公式 docs も、プロジェクトのスキルの `allowed-tools` は信頼していないフォルダでの `-p` 実行でも適用され、スキルは自分に広いツール権限を与えうるため、リポジトリに入っているスキルの `allowed-tools` を Claude Code 実行前にレビューするよう求めている（`allowed-tools` の設計は `ai-agent/claude-code.md` #3）
 - ハッシュ一致は「レビュー時から変わっていない」ことしか示さず、レビュー時に安全だったことは保証しない。最小権限での実行と組み合わせる（OWASP）
+- レジストリの掲載順位・インストール数・スキャン評価は安全の根拠にならない。2026-12-21 に JFrog が公表した LeaderboardCoup（Snyk の記事による紹介）では、約 1 万件の偽スキルが公開され、一部は skills.sh のランキング上位に並び、Windows で実行されると情報窃取マルウェアを入れていた。評価はその時点で渡されたファイルへの判定なので、エージェントが実行するマシン上で、実行するファイルそのものを確認する
+- `SKILL.md` は短くもっともらしいまま、同梱の `node_modules` に悪意のあるコードを隠す手口が使われた。正規のスキルが依存を同梱することはほとんどないため、`node_modules` を含むスキルは中身を読むまで導入しない。導入済みの分は `~/.claude/skills`・`.claude/skills`・`.agents/skills`・`.cursor/skills` を棚卸しする。配布元が削除されても、リポジトリにコミットしたコピーは残る（Snyk）
 
 **コード例**:
 ```bash
@@ -1438,9 +1446,14 @@ curl -fsSL https://example.com/setup.sh | bash
 **出典**:
 - [Add third-party agent skills guidance to AI Agent Security Cheat Sheet (#3058)](https://github.com/OWASP/CheatSheetSeries/commit/c939647590b215c66d80cd785ef2d2f0fbae36bd) (OWASP AI Agent Security Cheat Sheet、レビュー・内容ハッシュでの固定と読み込み時照合・実行時取得コンテンツ・棚卸し) ※2026-12-03に実際にfetch成功
 - [Extend Claude with skills](https://code.claude.com/docs/en/skills) (Claude Code 公式 docs、リポジトリのスキルの `allowed-tools` は信頼していないフォルダの `-p` 実行でも適用される) ※2026-12-03に実際にfetch成功
+- [LeaderboardCoup on skills.sh: what Snyk's scans of the malicious skills show](https://snyk.io/blog/leaderboardcoup-skills-sh-malicious-agent-skills/) (Snyk、偽スキルの手口・確認手順・侵害の痕跡。JFrog の調査の紹介を含み、件数は JFrog の報告値) ※2026-12-22に実際にfetch成功
+  > "Don't trust a skill that ships its own node_modules folder."
+  > (セクション "What you should do now")
+  > "A rating on a registry page tells you what a scanner saw in the files it was given at one moment."
+  > (セクション "A registry rating is a snapshot")
 
 **バージョン**: Agent Skills（Claude Code ほか `SKILL.md` 形式のスキル全般）
 **確信度**: 高（OWASP Cheat Sheet。`allowed-tools` の挙動は Claude Code 公式 docs。ハッシュ照合スクリプトは本リポジトリでの実装例）
-**最終更新**: 2026-12-03
+**最終更新**: 2026-12-22
 
 ---

@@ -353,6 +353,7 @@ CI でも `.tsbuildinfo` と `.eslintcache` を保存して、run 間で再利�
 - ESLint は `--cache` で 2-3 倍高速化。ただし既定の `--cache-strategy metadata` はファイルの更新時刻で変更を判定し、git は更新時刻を保存しないため、checkout のたびに全ファイルが変更扱いになる。CI では `--cache-strategy content`（内容で判定）を指定する
 - Prettier も `--cache` を持つ（既定の判定方式は `content`）
 - developer experience としても「すべての PR で 5 分待つ」より「30 秒で結果」のほうが圧倒的に良い
+- GitHub Actions のキャッシュは兄弟ブランチ（ほかの PR）から復元できず、PR が使えるのは自分のブランチ・ベースブランチ・既定ブランチのものだけ（公式）。そのため lockfile や ESLint 設定の更新でキーの接頭辞が変わると、`main` でキャッシュが作り直されるまで全 PR がキャッシュなしになる。ZOZO の記事では Lint の 3 回に 1 回ほどがこの状態で、1 分ほどの Lint が 7〜11 分かかっていたと報告されている。対策として、`eslint.config.*` と lockfile の変更が `main` に入ったときだけ Lint を 1 回流してキャッシュを保存する workflow を置く
 
 **TypeScript インクリメンタル**:
 ```json
@@ -462,10 +463,15 @@ pre-commit hook で変更ファイルのみチェック。CI でも push 時に�
 - [ESLint: --cache](https://eslint.org/docs/latest/use/command-line-interface#--cache) (ESLint 公式、`--cache-strategy` の既定は `metadata`。git は更新時刻を保存しないため `content` が有効) ※2026-10-25 確認
 - [Vitest: cache](https://vitest.dev/config/cache) (Vitest 公式、`cache.dir` は効果がなく `cacheDir` を使う) ※2026-10-25 確認
 - [Prettier: CLI](https://prettier.io/docs/cli) (Prettier 公式、`--cache` / `--cache-location` / `--cache-strategy`) ※2026-10-25 確認
+- [Dependency caching reference](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching) (GitHub Docs、キャッシュを復元できるブランチの範囲) ※2026-12-22に実際にfetch成功
+  > "Workflow runs cannot restore caches created for child branches or sibling branches."
+- [型チェック・Lint・整形をRust製に替えたら、検査時間が6分から1分半になった話（tsrs・Oxlint・Oxfmt）](https://zenn.dev/zozotech/articles/015c191f0ae8b8) (Zenn ZOZO、キーが変わる変更が `main` に入ったときだけ ESLint キャッシュを作り直す workflow) ※2026-12-22に実際にfetch成功
+  > "依存を更新してキャッシュのキーが変わると、main で作り直されるまで、すべてのPRがキャッシュなしになります。"
+  > (セクション "やったこと4：ESLintのキャッシュを切らさない")
 
 **バージョン**: TypeScript 5+, ESLint 8+, Vitest（`cacheDir`）, Prettier 3+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-22
 
 ---
 
@@ -480,6 +486,8 @@ TypeScript 7.0（2026-07-08 リリース、Go へのネイティブ移植）は�
 - `--checkers` の既定は 4（型チェックのワーカー数）。`--builders` は Project References のビルド並列度を制御する
 - 同じ記事では `--builders 8` が undeclared build dependency エラーを起こしたと報告されている。並列度は実測値なしで上げない
 - `typescript` を 6.0 の互換パッケージ（`@typescript/typescript6`）にエイリアスすると、`require('typescript')` は 6.0 の API を返し、`tsc` コマンドは別名で入れた 7.0 になる。逆向き（`typescript` を 7.0 のまま、6.0 を別名で入れる）だと、ツールが `require('typescript')` で 7.0 を読み込み、切り替わらない
+- 時間だけでなくメモリも移行前後で測る（`tsc --extendedDiagnostics`）。checker ごとに同じ型情報をメモリに持つため、並列度を上げるとメモリも増える。Findy の計測では 6.0.2 の 2.42GB / 21.8 秒が 7.0.2 で 4.99GB / 8.7 秒になり、型チェックを 4 並列で動かす CI がメモリ不足で落ちたと報告されている。ZOZO の記事は 7.0 の時点ではメモリは減らず、7.1 では 6 の半分になったとしており、メモリが問題なら 7.1 以降で測り直す。モノレポで API の型を何度も推論している場合は、`--checkers` を下げる前に型の事前コンパイルを検討する（`practices/api-client/type-safety.md` #8）
+- 型エラー 0 件のリポジトリでは、新旧どちらも 0 件でも見逃しに気づけない。`--noUncheckedIndexedAccess --exactOptionalPropertyTypes --noUnusedLocals` などを足してわざと大量のエラーを出し、新旧の出力を `sort` して `diff` で突き合わせてから切り替える、という確認方法が報告されている（ZOZO の記事では TypeScript 7 と tsrs の 14,484 件が一致）
 
 **移行シーケンス**:
 ```bash
@@ -520,7 +528,13 @@ jobs:
 
 **出典**:
 - [Announcing TypeScript 7.0](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/) (TypeScript 公式ブログ、2026-07-08 リリース・7.0 は API を含まず 7.1 で追加予定・`@typescript/typescript6` と `tsc6`・併存用の npm エイリアス・`--checkers` の既定 4) ※2026-10-25 確認
+- [Hono RPCの型チェックがメモリ不足？〜TypeScript 7 × モノレポ環境でメモリ使用量を抑える方法〜](https://tech.findy.co.jp/entry/2026/12/22/070000) (Findy Tech Blog、6.0.2 / 7.0.2 のメモリと時間の計測、並列実行での CI のメモリ不足) ※2026-12-22に実際にfetch成功
+  > "その分速くなりますが、同じ型の情報をそれぞれがメモリに持つため、メモリ使用量も増えます。"
+  > (セクション "TypeScript 7で型チェックがメモリ不足に")
+- [型チェック・Lint・整形をRust製に替えたら、検査時間が6分から1分半になった話（tsrs・Oxlint・Oxfmt）](https://zenn.dev/zozotech/articles/015c191f0ae8b8) (Zenn ZOZO、7.1 でのメモリ減と、厳しいフラグを足した出力の突き合わせ) ※2026-12-22に実際にfetch成功
+  > "型エラーが0件のリポジトリでは、両方0件でも見逃しに気づけません。"
+  > (セクション "本当に同じ結果になるのか")
 
 **バージョン**: TypeScript 7.0+（Compiler API は 7.1 以降。併存用の 6.0 は `@typescript/typescript6`）
 **確信度**: 中（併存構成と `--checkers` の既定は公式。OS 別の並列度の最適値は 1 記事の測定）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-22

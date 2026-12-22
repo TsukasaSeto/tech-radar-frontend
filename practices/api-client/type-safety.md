@@ -574,6 +574,70 @@ export function UserProfile({ id }: { id: string }) {
 
 ---
 
+### 8. モノレポで Hono RPC を使うときは、`AppType` を API のソースから直接 import せず、`tsc` で事前コンパイルした型を参照する
+
+Hono RPC はルート定義からクライアントの型を推論するため、ルートが増えるほど型のインスタンス化が重くなる。フロントエンドの各アプリが `apps/api` のソースから `AppType` を import すると、アプリごとに API 全体を推論し直す。
+API の型を 1 回だけ `tsc` でコンパイルして `.d.ts` に書き出し、各アプリはそれを読むだけにする。型チェックより先に生成されるよう、タスクの依存関係に入れる。
+
+**根拠**:
+- Hono 公式は、ルートが増えると IDE が遅くなる主因を大量の型インスタンス化とし、使う前にコードをコンパイルすることを推奨している。サーバーの app を含めてクライアントごとコンパイルする構成が最も速い（公式）
+- Findy の計測（TypeScript 7.0.2）では、最も重いアプリの型チェックが 4.99GB / 8.7 秒から 0.65GB / 0.9 秒になり、メモリ不足で落ちていた CI の型チェックが通るようになったと報告されている（`.d.ts` の生成時間は含まない）
+- 推論そのものの重さは生成側に残る。同記事では、開発中の `tsc --watch` は 5〜6GB を使い続けている
+- 再生成すると型の並び順だけが変わることがあるため、同記事では生成物を Git の管理から外している
+
+**コード例**:
+```ts
+// apps/api/src/client.ts — 公式の推奨: 型を計算済みのクライアントをコンパイルして配る
+import { app } from './app'
+import { hc } from 'hono/client'
+
+// this is a trick to calculate the type when compiling
+const client = hc<typeof app>('')
+export type Client = typeof client
+
+export const hcWithType = (...args: Parameters<typeof hc>): Client =>
+  hc<typeof app>(...args)
+```
+
+```jsonc
+// turbo.json — 型の生成を、参照側の型チェックより先に実行する
+// typegen は API 側の package.json に「tsc --project tsconfig.typegen.json」（declaration + emitDeclarationOnly）として置く
+{
+  "tasks": {
+    "typegen": { "outputs": ["dist/**"] },
+    "typecheck": { "dependsOn": ["^typegen"] }
+  }
+}
+```
+
+```ts
+// Bad: 参照するアプリの数だけ API 全体の型を推論し直す
+import { hc } from 'hono/client';
+import type { AppType } from '../../api/src/app';
+const client = hc<AppType>('/api');
+```
+
+**アンチパターン**:
+- メモリ不足を CI マシンの増強だけで解決しようとする（先に `tsc --extendedDiagnostics` で測る。同記事では増強後も再発した）
+- `.d.ts` を手作業で生成し、API の変更後に古い型のまま型チェックを通す
+
+**出典引用**:
+> "Compiling your client including the server app gives you the best performance."
+> ([Hono Docs のソース: guides/rpc.md](https://github.com/honojs/website/blob/main/docs/guides/rpc.md), セクション "Compile your code before using it (recommended)") ※2026-12-22に実際にfetch成功
+
+> "フロントエンドの各アプリケーションがapps/apiのソースからAppTypeを直接読み込んでいたため、API全体の型を毎回推論し直していました。"
+> ([Hono RPCの型チェックがメモリ不足？〜TypeScript 7 × モノレポ環境でメモリ使用量を抑える方法〜](https://tech.findy.co.jp/entry/2026/12/22/070000), セクション "TypeScript 7で型チェックがメモリ不足に") ※2026-12-22に実際にfetch成功
+
+**出典**:
+- [Hono Docs のソース: guides/rpc.md](https://github.com/honojs/website/blob/main/docs/guides/rpc.md) (Hono 公式、型の事前コンパイルの推奨と `hcWithType`。`hono.dev` は未取得のため raw で確認) ※2026-12-22に実際にfetch成功
+- [Hono RPCの型チェックがメモリ不足？〜TypeScript 7 × モノレポ環境でメモリ使用量を抑える方法〜](https://tech.findy.co.jp/entry/2026/12/22/070000) (Findy Tech Blog、Nx での `.d.ts` 生成の自動化と前後の計測) ※2026-12-22に実際にfetch成功
+
+**バージョン**: Hono（RPC / `hc`）。計測は TypeScript 7.0.2
+**確信度**: 高（事前コンパイルの推奨は Hono 公式。効果の数値は 1 社の計測）
+**最終更新**: 2026-12-22
+
+---
+
 ## 関連プラクティス
 
 - [`api-client/rest.md`](./rest.md) - openapi-fetch による型安全な REST クライアント

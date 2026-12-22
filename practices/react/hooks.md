@@ -14,6 +14,7 @@ useEffect でのfetchはレース条件、メモリリーク、ウォーター�
 - レース条件の発生（古いリクエストの結果が新しい状態を上書き）
 - StrictModeで二重実行される副作用への対処が複雑化
 - microCMS の事例では、入力のたびに `useEffect` でプレビューを再取得する自前実装が「古い結果のまま保存できる」「同じ条件で二重リクエスト」「エラー時に無反応」を起こし、`useSuspenseQuery` + `useDeferredValue` へ移して解消したと報告されている。同記事は、プロンプトやルールファイルの自然言語の禁止は守られるとは限らないため、`useEffect` の import 自体を Lint で禁止し、エラーメッセージに代替フック名を書いてエージェントを誘導したとしている
+- やむを得ず自前で取得と再試行を書く場合、古いリクエストの判定は成功時だけでなく `catch` と `finally` にも入れる。`finally` は `return` の後でも実行されるため、`setLoading(false)` を無条件に書くと、古いリクエストの完了が再試行中のスピナーを消す。cleanup のたびに `ignore` を立てる公式の書き方で足りるが、同じ Effect の中から何度も再試行する作りでは、呼び出しごとに番号を振って最新かどうかを判定する。テストは両方の完了後ではなく、新しいリクエストが未完了のうちに古い方だけを終わらせて `loading` を確認する
 
 **コード例**:
 ```tsx
@@ -44,15 +45,46 @@ async function Profile({ userId }: { userId: string }) {
 }
 ```
 
+```tsx
+// 自前で再試行を書く場合: 共有する表示を更新できるのは最新のリクエストだけ
+function useRevision(fetchRevision: () => Promise<string>) {
+  const latest = useRef(0);
+  const [state, setState] = useState({ revision: '', error: false, loading: false });
+
+  // アンマウント後に届いた応答も無効にする
+  useEffect(() => () => { latest.current++; }, []);
+
+  async function load() {
+    const id = ++latest.current;
+    setState((s) => ({ ...s, error: false, loading: true }));
+    try {
+      const revision = await fetchRevision();
+      if (id === latest.current) setState((s) => ({ ...s, revision }));
+    } catch {
+      if (id === latest.current) setState((s) => ({ ...s, error: true }));
+    } finally {
+      // Bad: ここを無条件にすると、古いリクエストが再試行中のスピナーを消す
+      if (id === latest.current) setState((s) => ({ ...s, loading: false }));
+    }
+  }
+  return { ...state, load };
+}
+```
+
 **出典**:
 - [You Might Not Need an Effect](https://react.dev/learn/you-might-not-need-an-effect) (React公式 / 2024)
 - [人類とAIにuseEffectは早すぎたのでLintで禁止した](https://zenn.dev/microcms/articles/b46c5028f73452) (Zenn microCMS、useEffect 取得の不具合と `useSuspenseQuery` への移行、`no-restricted-imports` による import 禁止) ※2026-12-10 fetch
   > "そこで、データ取得をuseSuspenseQueryへ移行し、useEffectを削除しました。"
   > (セクション "データ取得")
+- [useEffect – React](https://react.dev/reference/react/useEffect) (React 公式、`ignore` フラグによるレース条件の回避) ※2026-12-22に実際にfetch成功
+  > "network responses may arrive in a different order than you sent them."
+- [React で再試行した直後にスピナーが消える理由 ── X-Agent の画面設計から](https://zenn.dev/lessthanno/articles/3077a9ebb487f6) (Zenn Zihao Xiao、`catch` / `finally` の判定漏れを完了順の入れ替えで再現するテスト) ※2026-12-22に実際にfetch成功
+  > "両方の Promise が終わってから画面を検査するだけでは、このバグは見つかりません。"
+  > (セクション "待ち時間を決めずに、完了順だけを入れ替える")
 
 **バージョン**: React 18+
 **確信度**: 高
-**最終更新**: 2026-12-10
+**最終更新**: 2026-12-22
 
 ---
 
