@@ -78,6 +78,7 @@ CLS は 0.1 以下を目標とする。画像・動的コンテンツ・フォ�
 - CLS はコンテンツの視覚的な安定性を測定する
 - レイアウトシフトはユーザーが誤タップ・誤クリックする原因になる
 - 広告・埋め込みコンテンツ・動的に挿入される要素が主な原因
+- ラボ計測の「CLS 0」は、`hadRecentInput` を見てから信用する。直近 500ms 以内に入力があったシフトは `hadRecentInput: true` になり、CLS の合計から外される。Playwright の `isMobile: true` では、入力が一度も無いのにこのフラグが立って CLS が 0 になり、逆にページ内 JS の `element.click()` は入力とみなされず、クリック直後のシフトがすべて加算されると報告されている（Chromium 159 で両方とも再現した）。自動計測では `layout-shift` の `value` と `hadRecentInput` を両方記録し、操作は `page.click()` で行い、モバイル幅は `isMobile` を付けずに viewport の幅だけを変えた計測と突き合わせる。最終判断は実ユーザーの計測（#4）で行う
 
 **コード例**:
 ```tsx
@@ -115,10 +116,14 @@ function UserCard() {
 
 **出典**:
 - [web.dev: CLS](https://web.dev/cls/) (web.dev)
+- [CLS が 0 なのはページが安定しているから？ モバイルエミュレーションと element.click() の落とし穴](https://qiita.com/myipscan/items/d7e56a9724b3e24d6942) (Qiita myipscan、`isMobile` と `element.click()` で `hadRecentInput` が変わる最小再現) ※2026-12-22に実際にfetch成功
+  > "違うのはフラグだけで、mobile: true では入力がないのに hadRecentInput が true になり、CLS には数えられません。"
+  > (セクション "罠 1：mobile: true で hadRecentInput が true になる")
+- [MDN: LayoutShift.hadRecentInput](https://developer.mozilla.org/en-US/docs/Web/API/LayoutShift/hadRecentInput) (MDN、500ms 以内の入力の判定。Limited availability の実験的 API) ※2026-12-22に実際にfetch成功
 
 **バージョン**: Next.js 13+
 **確信度**: 高
-**最終更新**: 2026-05-05
+**最終更新**: 2026-12-22
 
 ---
 

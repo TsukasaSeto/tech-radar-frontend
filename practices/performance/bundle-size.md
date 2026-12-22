@@ -11,6 +11,7 @@
 - 初期バンドルサイズが減少し、TTI（Time to Interactive）が改善する
 - SSRが不要なコンポーネントは `{ ssr: false }` でサーバーサイド実行を省略できる。ただし `ssr: false` は Client Component の中でしか指定できず、Server Component で使うとエラーになる
 - モーダルなど条件付き表示要素は表示時に読み込めば十分
+- 遅延読み込みしたライブラリから定数を 1 つ静的に import するだけで、本体が初期バンドルに戻ることがある。1 ファイルにまとまった react-joyride 3.2.0 を使った検証（Next.js 16.5.3）では、文字列定数 1 つの import で最初のページの JS が gzip 後 25.0KB 増え、`"sideEffects": false` があっても防げなかったと報告されている。ライブラリの設定で値を自分で決められるならそうし、できなければ値をコピーしたうえで `import type` と `satisfies` で元の型と照合する（下のコード例）
 
 **コード例**:
 ```tsx
@@ -58,12 +59,29 @@ const DataChart = dynamic(
 );
 ```
 
+```ts
+// Bad: 遅延読み込みしたライブラリ本体が初期バンドルに入りうる
+// import { PORTAL_ELEMENT_ID } from 'react-joyride';
+
+// Good: 値はコピーし、型だけを参照する。元の値が変わる・消える・string に広がると型エラーになる
+import type { PORTAL_ELEMENT_ID } from 'react-joyride';
+
+type RejectString<T extends string> = string extends T ? never : T;
+
+export const TOUR_PORTAL_ID =
+  'react-joyride-portal' satisfies RejectString<typeof PORTAL_ELEMENT_ID>;
+// 検知できるのは tsc を実行したときだけ。CI で tsc --noEmit を回す
+```
+
 **出典**:
 - [Next.js Docs: Lazy Loading](https://nextjs.org/docs/app/guides/lazy-loading) (Next.js公式、"`ssr: false` option is not supported in Server Components.") ※2026-10-25 確認
+- [定数1つでJSが25KB増えたので、型だけimportした](https://zenn.dev/onthebakery/articles/d41c7be0952fa3) (Zenn on the bakery、定数の import によるバンドル増の計測と `satisfies` でのずれ検知) ※2026-12-22に実際にfetch成功
+  > "ライブラリの定数を1つimportしただけで、遅延読み込みにしていたライブラリ本体まで、最初のページに入ってしまうことがあります。"
+  > (セクション "はじめに")
 
 **バージョン**: Next.js 13+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-22
 
 ---
 

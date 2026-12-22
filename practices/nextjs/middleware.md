@@ -121,6 +121,7 @@ Proxy で検証した結果をリクエストヘッダー（`x-user-id` など�
 - `jose` は Web Crypto API を使用し、Edge ランタイムと Node.js ランタイムの両方で動く。公式の Authentication ガイドもセッション管理ライブラリとして Jose を挙げている
 - matcher の対象外パスや、Proxy がバイパスされた経路（CVE-2025-29927 のようなフレームワークの脆弱性を含む）では、クライアントが同名のリクエストヘッダーを送れる。Proxy が付けたヘッダーを信用すると、Proxy が動かなかったときに認可が破られる
 - 認証用ページ（`/login` など）を保護対象から外さないと、トークンがないときに `/login` 自身が `/login` へリダイレクトされ、無限リダイレクトになる
+- 検証済みの身元も、クライアントが書き込める場所を通るとただのユーザー入力に戻る。ヘッダーのほかに、署名を検証しない `jwt.decode()` / jose の `decodeJwt()` の結果と、ブラウザを一周して戻る hidden フィールドの `userId` も同じ扱いにし、クエリを絞り込む ID は使う場所で `verifySession()` から取り直す。ログイン済みかどうかの確認だけでは、ログイン済みのユーザーが他人の ID を送る操作は防げない
 
 **コード例**:
 ```ts
@@ -167,10 +168,16 @@ export const config = {
 - [Next.js Docs: Edge Runtime](https://nextjs.org/docs/app/api-reference/edge) (Next.js公式)
 - [Next.js Docs: Authentication](https://nextjs.org/docs/app/guides/authentication) (Next.js 公式、Proxy は楽観的チェックのみ・Proxy は Node.js ランタイムで動く・セッション管理ライブラリとして Jose) ※2026-10-25 確認
   > "While Proxy can be useful for initial checks, it should not be your only line of defense in protecting your data."
+- [Proxy はトークンを検証した。ハンドラーはヘッダーを信じた: 検証済みの身元がユーザー入力に戻る 3 つの経路](https://qiita.com/manhnv/items/79483b5815ad8c948a8d) (Qiita manhnv、ヘッダー・デコードだけのトークン・hidden フィールドの 3 経路と修正例) ※2026-12-22に実際にfetch成功
+  > "クライアントも書き込める場所を通るたびに、それは再びユーザー入力になり、最後にそれを読むコードには見分ける手段がありません。"
+  > (セクション 冒頭)
+- [jsonwebtoken README](https://github.com/auth0/node-jsonwebtoken#readme) (jsonwebtoken 公式、`jwt.decode` は署名を検証しない) ※2026-12-22に実際にfetch成功
+  > "You should __not__ use this for untrusted messages. You most likely want to use `jwt.verify` instead."
+  > (セクション "jwt.decode(token [, options])")
 
 **バージョン**: Next.js 16+（`proxy.ts`）。`middleware.ts` を Edge で使う場合も同じ
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-22
 
 ---
 

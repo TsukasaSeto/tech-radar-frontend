@@ -430,3 +430,77 @@ await expect(getMyDraft('post-1')).rejects.toMatchObject({
 **バージョン**: Next.js 16+（`unauthorized()` / `forbidden()` は `experimental.authInterrupts: true` が前提）
 **確信度**: 中（出典は 1 冊の Zenn book のみ）
 **最終更新**: 2026-10-25
+
+---
+
+### 7. 判別可能ユニオンの結果をテストするときは `expect(...).toBe(true)` ではなく `expect.assert` で型を絞り込み、共有する検証は `vi.defineHelper` で包む
+
+`safeParse` の戻り値のような判別可能ユニオンは、`expect(result.success).toBe(true)` を書いても型が絞り込まれず、続く `result.data` で型エラーになる。`as` や `!` で消さず、`expect.assert(result.success, message)` で実行時の検証と型の絞り込みを同時に行う。
+失敗時に期待値との差分も見たい場合は、`if` の中で `expect.assert.fail(actual, expected, message)` を呼ぶ。複数のテストで使うなら関数に切り出し、`vi.defineHelper` で包んで失敗位置を呼び出し側の行にする。
+
+**根拠**:
+- `expect.to*` のマッチャーは型を絞り込まない。`expect.assert` は chai の `assert` の再エクスポートで、型を絞り込みたいときに使う（Vitest 公式）
+- `expect.assert.fail` は `never` を返すので、`if` の中に置けば以降の型が絞り込まれる。第 2 引数に `expect.objectContaining({ success: true })` を渡すと差分のマーカーが `success` の行だけに付いた、と報告されている（Vitest 5.1.2）
+- `expect.unreachable` でも型は絞り込めるが、メッセージが「到達してはいけない場所に来た」という形になり、どの値が期待と違ったのかが直接は出ない（同記事）
+- `vi.defineHelper` で包むと、エラーのスタックトレースがヘルパーの内部ではなく呼び出した行を指す（Vitest 公式、4.1.0+）
+
+**コード例**:
+```ts
+import { expect, test, vi } from 'vitest';
+import { z } from 'zod';
+
+const UserSchema = z.object({ name: z.string(), age: z.number() });
+
+// Good: 検証と型の絞り込みを 1 行で行う
+test('年齢を読み取れる', () => {
+  const result = UserSchema.safeParse({ name: 'John', age: 25 });
+  expect.assert(result.success, 'safeParse should succeed');
+  expect(result.data.age).toBe(25);
+});
+
+// Good: 差分と失敗理由も出す共有ヘルパー
+// アサーション関数は呼び出す名前に明示的な型注釈が必要なので、型は const 側に書く（無いと TS2775）
+type AssertParsed = <T>(result: z.ZodSafeParseResult<T>) => asserts result is z.ZodSafeParseSuccess<T>;
+
+export const assertParsed: AssertParsed = vi.defineHelper(
+  (result: z.ZodSafeParseResult<unknown>) => {
+    if (!result.success) {
+      expect.assert.fail<unknown>(
+        result,
+        expect.objectContaining({ success: true }),
+        `expected success to be true\n${result.error.message}`,
+      );
+    }
+  },
+);
+
+// Bad: 実行時は検証されるが型は絞り込まれず、アサーションで消すことになる
+test('年齢を読み取れる', () => {
+  const result = UserSchema.safeParse({ name: 'John', age: 25 });
+  expect(result.success).toBe(true);
+  expect(result.data!.age).toBe(25);
+});
+```
+
+**アンチパターン**:
+- 型を絞り込むための `if (result.success) { expect(...) }`（失敗時に中の `expect` が実行されず、テストが通る）
+- ヘルパーを `vi.defineHelper` で包まず、失敗位置がどのテストでもヘルパー内の同じ行になる
+
+**出典引用**:
+> "This is especially useful if you need to narrow down the type, since `expect.to*` methods do not support that"
+> ([Vitest Docs のソース: api/expect.md](https://github.com/vitest-dev/vitest/blob/main/docs/api/expect.md), セクション "assert") ※2026-12-22に実際にfetch成功
+
+> "expect.assert.fail は never を返す、つまり、大域脱出する関数なので、if の中に置けば、型の絞り込みが expect.unreachable と同様に効かせられます。"
+> ([型絞り込みは expect.unreachable ではなく expect.assert.fail を使おう【Vitest】【訂正】](https://zenn.dev/yumemi_inc/articles/vitest-expect-assert-fail), セクション "読みやすい「判別用プロパティ」差分を出すための fail の使い方") ※2026-12-22に実際にfetch成功
+
+**出典**:
+- [Vitest Docs のソース: api/expect.md](https://github.com/vitest-dev/vitest/blob/main/docs/api/expect.md) (Vitest 公式、`expect.assert` による型の絞り込みと `expect.unreachable`) ※2026-12-22に実際にfetch成功
+- [Vitest Docs のソース: api/vi.md](https://github.com/vitest-dev/vitest/blob/main/docs/api/vi.md) (Vitest 公式、`vi.defineHelper`) ※2026-12-22に実際にfetch成功
+- [Vitest Docs のソース: api/assert.md](https://github.com/vitest-dev/vitest/blob/main/docs/api/assert.md) (Vitest 公式、`assert.fail` のシグネチャ) ※2026-12-22に実際にfetch成功
+- [型絞り込みは expect.unreachable ではなく expect.assert.fail を使おう【Vitest】【訂正】](https://zenn.dev/yumemi_inc/articles/vitest-expect-assert-fail) (Zenn ゆめみ Honey32、メッセージ・差分・型の絞り込みの比較と Valibot 用ヘルパー) ※2026-12-22に実際にfetch成功
+
+**バージョン**: Vitest 4.1.0+（`vi.defineHelper`）。記事の検証は Vitest 5.1.2 / Valibot 1.6.0
+**確信度**: 高（型の絞り込みと `vi.defineHelper` は Vitest 公式。差分の見え方は記事の検証）
+**最終更新**: 2026-12-22
+
+---

@@ -280,6 +280,7 @@ export async function POST(req: NextRequest) {
 - 段階導入は OWASP / Google の CSP 導入ガイドで推奨される
 - enforce 後も `Report-Only` を別ヘッダーで併用して、より厳しいポリシーを試験できる
 - `NEXT_PUBLIC_` 付きの環境変数や、静的生成時に評価されるコードの `process.env` はビルド時に値が埋め込まれるため、そこで CSP の allowlist を `process.env` から動的に組み立てると、ビルド後に環境変数が変わっても反映されない。未設定時に `undefined` 文字列がそのまま allowlist に混入し（例: `connect-src 'self' undefined`）、スクリプトブロックのように派手に壊れず analytics のビーコンだけが黙って失敗する部分的な障害になりやすい。既知の API オリジンは環境ごとにハードコードした配列を fallback として持たせる
+- enforce の前に、`blob:` URL から読み込むワーカーと Worklet を洗い出す。`'self'` は `blob:` を含まないので、`script-src 'self'` だけのポリシーでは `new Worker(blobUrl)` も `audioWorklet.addModule(blobUrl)` もブロックされる。`URL.createObjectURL` が `new Worker` / `new SharedWorker` / `addModule` の近くで使われていないか、サードパーティ（pdf.js など）が独自にワーカーを起動していないかを検索し、見つかったら同一オリジンの静的ファイルに移す。Chromium 159 で確認したところ、`worker-src 'self' blob:` を足すと Worker は動いたが、AudioWorklet は `script-src` に従うためブロックされたままだった
 
 **段階導入プロセス**:
 1. **Phase 1（1-2 週間）**: `Report-Only` で広めの暫定ポリシー、レポート収集
@@ -332,6 +333,10 @@ const API_ORIGINS = Array.from(
 - [MDN: Content-Security-Policy-Report-Only](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy-Report-Only) (MDN Web Docs)
 - [OWASP: Content Security Policy Cheat Sheet - Refactoring inline code](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html#refactoring-inline-code) (OWASP)
 - [I Shipped an Enforcing Content-Security-Policy on a Real Next.js](https://medium.com/@virendrapatil2902/i-shipped-an-enforcing-content-security-policy-on-a-real-next-js-4e12f83f2c28) (Medium、ビルド時 env var 埋め込みによるサイレント障害の実例) ※2026-07-24に実際にfetch成功
+- [script-src 'self' を強制したら blob: のワーカーが二度壊れた](https://qiita.com/Florian/items/e3db6da70cb913485041) (Qiita Florian、AudioWorklet と pdf.js のワーカーが enforce で壊れた事例と切り替え前のチェックリスト) ※2026-12-22に実際にfetch成功
+  > "自分たちのコードが作った Blob であっても、'self' の対象にはなりません。"
+  > (セクション "'self' は blob: を含まない")
+- [MDN: worker-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/worker-src) (MDN、ワーカーの読み込みは `worker-src` → `child-src` → `script-src` → `default-src` の順に評価される) ※2026-12-22に実際にfetch成功
 
 **出典引用**:
 > "CSP is baked into the bundle. A missing env var doesn't throw; it silently produces `connect-src 'self' undefined`"
@@ -339,7 +344,7 @@ const API_ORIGINS = Array.from(
 
 **バージョン**: CSP Level 2+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-22
 
 ---
 
