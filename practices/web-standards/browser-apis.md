@@ -568,3 +568,80 @@ textarea.addEventListener("keydown", (event) => {
 **最終更新**: 2026-12-07
 
 ---
+
+### 8. カメラ・マイク・スピーカーの選択 UI は、許可前は機器名が空、保存した `deviceId` は変わりうる前提で作り、マイクの切り替えではミュート状態を引き継ぐ
+
+`enumerateDevices()` で一覧を出すだけでは、許可前に名前の無い選択肢が並ぶ。保存した `deviceId` が次回も見つかる保証もない。選択 UI では、名前が無いときの表示・保存した機器が見つからないときの既定・出力先を選べないブラウザでの表示を最初から用意する。
+通話中のマイクの切り替えでは、新しいトラックは有効な状態で始まる。ミュート中に切り替えて音声が流れないよう、相手に送る前に `enabled` を引き継ぐ。
+
+**根拠**:
+- MDN: `label` は、カメラやマイクの使用中か、永続的な許可がある場合にだけ得られ、許可が無いときは必ず空文字列になる。「カメラ 1」のような代わりの名前を表示する
+- MDN: `deviceId` はオリジンごとに固有でセッションをまたいで保持されるが、Cookie を消すとリセットされ、プライベートブラウズでは別の値になる。記事は ID と名前の両方を保存し、ID → 名前 → 既定の機器の順に探している
+- MDN: ミュートの実装には `MediaStreamTrack.enabled` を使う。`getUserMedia()` で取り直したトラックは `enabled: true` で始まる（Chromium 159 で確認）
+- 選択中の機器は、最後にクリックした値ではなく `track.getSettings().deviceId` から表示する。切り替えに失敗したときも、表示と実際の機器が食い違わない
+- `setSinkId()` を持たないブラウザもある。`'setSinkId' in HTMLMediaElement.prototype` で判定し、無ければスピーカーの選択欄を無効にして理由を示す
+
+**コード例**:
+```ts
+type SavedDevice = { id: string; label: string };
+
+// Good: ID → 名前 → 既定（undefined）の順に探す
+export function pickDevice(saved: SavedDevice | undefined, devices: MediaDeviceInfo[]) {
+  if (!saved) return undefined;
+  const found =
+    devices.find((d) => d.deviceId !== '' && d.deviceId === saved.id) ??
+    devices.find((d) => d.label !== '' && d.label === saved.label);
+  return found?.deviceId;
+}
+
+// Good: 新しいトラックを先に取得し、ミュート状態を引き継いでから差し替える
+export async function switchMicrophone(sender: RTCRtpSender, deviceId: string) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { deviceId: { exact: deviceId } },
+  });
+  const [next] = stream.getAudioTracks();
+  const current = sender.track;
+  if (current) next.enabled = current.enabled;
+  try {
+    await sender.replaceTrack(next);
+  } catch (error) {
+    next.stop(); // 差し替えに失敗したら、取得したマイクを放す
+    throw error;
+  }
+  current?.stop();
+  return next;
+}
+
+export const canChooseSpeaker = () =>
+  typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
+
+// Bad: 差し替えてからミュートし直す（その間の音声が相手に届く）
+// await sender.replaceTrack(next);
+// next.enabled = false;
+```
+
+**アンチパターン**:
+- `label` が空のまま `<option>` に出し、名前の無い選択肢を並べる
+- 保存した `deviceId` を `exact` で指定し、機器が無いときの再試行を用意しない
+- 1 台のカメラを複数のアプリで同時に使えない環境で、プレビューを止めずに同じカメラを通話側でも開く（記事では Windows の例として挙げている）
+
+**出典引用**:
+> "For security reasons, the label is always an empty string ("") if the user has not obtained permission to use at least one media device"
+> ([MediaDeviceInfo: label property - MDN](https://developer.mozilla.org/en-US/docs/Web/API/MediaDeviceInfo/label), セクション "Value") ※2026-12-23に実際にfetch成功
+
+> "新しいマイクのトラックは、ミュートされていない状態で始まります。"
+> ([Reactで、通話中にカメラ・マイク・スピーカーを切り替える](https://zenn.dev/hshimada/articles/2fc8bd5c1e0e39), セクション "カメラとマイクを切り替える") ※2026-12-23に実際にfetch成功
+
+**出典**:
+- [MediaDeviceInfo: label property - MDN](https://developer.mozilla.org/en-US/docs/Web/API/MediaDeviceInfo/label) (MDN、許可が無いときは空文字列) ※2026-12-23に実際にfetch成功
+- [MediaDeviceInfo: deviceId property - MDN](https://developer.mozilla.org/en-US/docs/Web/API/MediaDeviceInfo/deviceId) (MDN、`deviceId` の有効範囲とリセットの条件) ※2026-12-23に実際にfetch成功
+- [MediaStreamTrack: enabled property - MDN](https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamTrack/enabled) (MDN、ミュートには `enabled` を使う) ※2026-12-23に実際にfetch成功
+- [RTCRtpSender: replaceTrack() method - MDN](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpSender/replaceTrack) (MDN、再ネゴシエーションなしのトラック差し替えと失敗の条件) ※2026-12-23に実際にfetch成功
+- [HTMLMediaElement: setSinkId() method - MDN](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/setSinkId) (MDN、出力先の変更と許可の要件) ※2026-12-23に実際にfetch成功
+- [Reactで、通話中にカメラ・マイク・スピーカーを切り替える](https://zenn.dev/hshimada/articles/2fc8bd5c1e0e39) (Zenn hshimada、ミュートの引き継ぎ・機器の保存と復元・スピーカー選択の判定。ビデオ通話 API の提供者による記事) ※2026-12-23に実際にfetch成功
+
+**バージョン**: Media Capture and Streams / WebRTC（`enumerateDevices()`・`replaceTrack()` は Baseline Widely available）。`setSinkId()` は機能検出が必要
+**確信度**: 高（API の仕様は MDN。UI の組み立て方は記事の実装例。マイクの差し替えは Chromium 159 の擬似デバイスで確認）
+**最終更新**: 2026-12-23
+
+---

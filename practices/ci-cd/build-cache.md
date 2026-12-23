@@ -488,6 +488,7 @@ TypeScript 7.0（2026-07-08 リリース、Go へのネイティブ移植）は�
 - `typescript` を 6.0 の互換パッケージ（`@typescript/typescript6`）にエイリアスすると、`require('typescript')` は 6.0 の API を返し、`tsc` コマンドは別名で入れた 7.0 になる。逆向き（`typescript` を 7.0 のまま、6.0 を別名で入れる）だと、ツールが `require('typescript')` で 7.0 を読み込み、切り替わらない
 - 時間だけでなくメモリも移行前後で測る（`tsc --extendedDiagnostics`）。checker ごとに同じ型情報をメモリに持つため、並列度を上げるとメモリも増える。Findy の計測では 6.0.2 の 2.42GB / 21.8 秒が 7.0.2 で 4.99GB / 8.7 秒になり、型チェックを 4 並列で動かす CI がメモリ不足で落ちたと報告されている。ZOZO の記事は 7.0 の時点ではメモリは減らず、7.1 では 6 の半分になったとしており、メモリが問題なら 7.1 以降で測り直す。モノレポで API の型を何度も推論している場合は、`--checkers` を下げる前に型の事前コンパイルを検討する（`practices/api-client/type-safety.md` #8）
 - 型エラー 0 件のリポジトリでは、新旧どちらも 0 件でも見逃しに気づけない。`--noUncheckedIndexedAccess --exactOptionalPropertyTypes --noUnusedLocals` などを足してわざと大量のエラーを出し、新旧の出力を `sort` して `diff` で突き合わせてから切り替える、という確認方法が報告されている（ZOZO の記事では TypeScript 7 と tsrs の 14,484 件が一致）
+- Bun 1.5 の `bun check` は `tsconfig.json` を読み、TypeScript 7.1 の `tsc` と同じエラーを報告する型チェック専用コマンドで、`tsc --noEmit` の置き換え候補になる（Bun 公式 docs）。`.d.ts` の生成には引き続き `tsc` を使う。3,000 ファイルの自作コードでは tsc 7.1.2 の 0.52 秒 / 685MB に対して 0.22 秒 / 356MB で、エラーの行も一致したと報告されている。差は 2 倍あまりなので、自プロジェクトで計測し、上の「わざとエラーを出して突き合わせる」方法で結果が揃うことを確かめてから切り替える。エラー時の終了コードは `bun check` が 1、`tsc` が 2 だったとの報告があり、値で分岐する CI は直す
 
 **移行シーケンス**:
 ```bash
@@ -534,7 +535,13 @@ jobs:
 - [型チェック・Lint・整形をRust製に替えたら、検査時間が6分から1分半になった話（tsrs・Oxlint・Oxfmt）](https://zenn.dev/zozotech/articles/015c191f0ae8b8) (Zenn ZOZO、7.1 でのメモリ減と、厳しいフラグを足した出力の突き合わせ) ※2026-12-22に実際にfetch成功
   > "型エラーが0件のリポジトリでは、両方0件でも見逃しに気づけません。"
   > (セクション "本当に同じ結果になるのか")
+- [Type checking — bun check](https://github.com/oven-sh/bun/blob/main/docs/runtime/check.mdx) (Bun 公式 docs の原稿、`tsc` との対応表・終了コード・CI での使い方。raw.githubusercontent.com から取得) ※2026-12-23に実際にfetch成功
+  > "Keep `tsc` to generate `.d.ts` files. `bun check` only checks."
+  > (セクション "Replace `tsc`")
+- [Bun 1.5 の bun check・lint・fmt を tsc・ESLint・Prettier と手元の Mac で比べた](https://zenn.dev/lecto/articles/64734b2f011cc1) (Zenn Lecto、tsc 7.1.2 と `bun check` の時間・メモリ・エラー出力・終了コードの比較) ※2026-12-23に実際にfetch成功
+  > "エラーがあるとき、tsc は 2、bun check は 1 を返しました。"
+  > (セクション "気づいたこと")
 
-**バージョン**: TypeScript 7.0+（Compiler API は 7.1 以降。併存用の 6.0 は `@typescript/typescript6`）
+**バージョン**: `bun check` は Bun 1.5+。TypeScript 7.0+（Compiler API は 7.1 以降。併存用の 6.0 は `@typescript/typescript6`）
 **確信度**: 中（併存構成と `--checkers` の既定は公式。OS 別の並列度の最適値は 1 記事の測定）
-**最終更新**: 2026-12-22
+**最終更新**: 2026-12-23

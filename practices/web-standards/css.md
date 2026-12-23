@@ -1526,6 +1526,8 @@ el.style.color = luminance(bg) > 0.5 ? '#000' : '#fff';
 - 別の Qiita 記事は、`wrap-inside: avoid` で施設名を囲む `span` をまとめて次の行へ送る方法を検証している。`white-space: nowrap` は語句が 1 行に収まらない幅でも改行せずはみ出し、`display: inline-block` は語句の後ろの文が 1 行増えることがあった。対応ブラウザは Safari 27.3 からで、Chrome 159 では `CSS.supports('wrap-inside', 'avoid')` が `false` だったと報告されている
 - 改行の位置はフォントと幅で変わるので、スマホ幅（375px 前後）の実機、とくに Safari で確かめる
 - `keep-all` と組み合わせる最後の手段は `overflow-wrap: break-word` ではなく `anywhere` にする。`break-word` で入る折り返し位置は min-content の計算に使われないため、flex のカードの中では文章の枠が縮まらず、英字と日本語がつながった見出しが 320px 前後の幅ではみ出したと報告されている（文章の枠に `min-width: 0` を付けても直る）。MDN も `anywhere` だけが min-content の計算で折り返し位置を考慮すると説明している。別の記事も見出しに `word-break: auto-phrase` と `overflow-wrap: anywhere` を組み合わせている
+- `<wbr>` を BudouX で自動挿入する場合は、分割の誤りを直す後処理も用意する。機械学習で分けるため「しょうが｜ないね」のように語の途中に切れ目が入ることがあり、記事では語の辞書でその切れ目を消している。Chrome 159 の `auto-phrase` も同じ所で折れたと報告されており、`auto-phrase` へ移っても目視の確認は残る
+- `white-space: nowrap` の中でも `<wbr>` の位置では折れる（Chromium 159 で確認）。折りたくない語句の中に `<wbr>` が入りうるなら `wbr { display: none }` を足す。ボタンとリンクの文字には `<wbr>` を入れない: Chromium 159 ではアクセシブルネームに空白が入り、「似た表現」が「似た 表現」になった
 
 **コード例**:
 ```css
@@ -1576,10 +1578,13 @@ h1 { word-break: auto-phrase; } /* <html> に lang="ja" が無い */
   > "overflow-wrap: break-word では、直りませんでした。break-word は、最小の幅(min-content)の計算に、効かないからです"
   > (セクション "先に結論")
 - [日本語の文字組みを整える CSS 3 つを、自分のサイトに入れて確かめた](https://zenn.dev/annrie/articles/d60c7284769d43) (Zenn annrie、見出しに `word-break: auto-phrase` と `overflow-wrap: anywhere` を組み合わせる設定例) ※2026-12-20に実際にfetch成功
+- [BudouX を入れても「しょうが｜ない」と折れた。iPhone の Safari で和文を文節で折るまで](https://zenn.dev/phrasebite/articles/99253fc67a1f3c) (Zenn Phrasebite、BudouX の誤った切れ目・`nowrap` の中の `<wbr>`・アクセシブルネームへの影響を約 1,800 ページで検査) ※2026-12-23に実際にfetch成功
+  > "この中に <wbr> が入ると、Chrome 159 は nowrap でもそこで折りました。"
+  > (セクション "nowrap の中の <wbr>")
 
 **バージョン**: CSS Text Module（`word-break: auto-phrase` は MDN で experimental）、`wrap-inside` は Safari 27.3+（記事の報告）
 **確信度**: 高（`auto-phrase` / `keep-all` の意味は MDN。対応ブラウザと `wrap-inside` の挙動は記事の報告）
-**最終更新**: 2026-12-20
+**最終更新**: 2026-12-23
 
 ---
 
@@ -1802,5 +1807,117 @@ MDN では実験的機能・Limited availability で、記事の確認では対�
 **バージョン**: CSS Gaps Module Level 1（Working Draft）。Chrome / Edge 149+（2026-12-22 時点、記事の確認）。Firefox・Safari は未対応
 **確信度**: 高（プロパティの定義は MDN。対応状況と交点の扱いは記事の報告と Chromium 159 での確認）
 **最終更新**: 2026-12-22
+
+---
+
+### 30. 幅に連動して色・角度・大きさを滑らかに変えるときは、JavaScript で比率を計算せず `calc()` で同じ型の値どうしを割り、`@supports` で固定値の代替を残す
+
+CSS の型付き演算（typed arithmetic）では、`calc(100cqw / 480px)` のように長さを長さで割ると単位のない数値になる。この数値に `deg` や `%` を掛ければ、1 つの幅から角度・割合・拡大率をまとめて計算できる。`ResizeObserver` で幅を測って style に書き戻す処理は要らない。
+0〜1 に収める `clamp()` と、未対応ブラウザ向けの固定値をセットで書く。決まった幅で段階的にレイアウトを切り替えるだけなら、従来どおりコンテナクエリを使う。
+
+**根拠**:
+- MDN: 同じ型の値どうしを割ると単位が打ち消し合い、単位のない値になる。その値は `<number>` を受け取る場所で使えるほか、`1deg` や `1rem` を掛けて別の型に変えられる
+- 対応の判定は、数値を受け取る実在のプロパティで行う。カスタムプロパティは中身を検査しないので、Chrome for Testing 139（未対応）でも `CSS.supports('--x', 'calc(1px / 1px)')` は `true` だったと報告されている。`opacity` なら正しく `false` になる
+- カスタムプロパティでは「固定値の宣言の後に計算式を書く」だけの代替は効かない。未対応ブラウザでも後の式が採用され、`var()` で使った側のプロパティが無効になる。`@supports` で囲んで分ける（記事の検証）
+- 登録していないカスタムプロパティの式は、`var()` で使った要素で計算される。途中に別のコンテナがあると `100cqw` の基準が変わるため、値を固定したいときは `@property` で `<number>` として登録する（記事の検証）
+
+**コード例**:
+```css
+.card-container { container-type: inline-size; }
+
+/* 未対応ブラウザでは中間の値で固定する */
+.card-scene { --progress: 0.5; }
+
+/* Good: 幅 320px で 0、800px で 1 になる数値を作る。判定は opacity で行う */
+@supports (opacity: calc(1px / 1px)) {
+  .card-scene {
+    --progress: clamp(0, (100cqw - 320px) / (800px - 320px), 1);
+  }
+}
+
+.card {
+  rotate: calc(-12deg + var(--progress) * 24deg);
+  scale: calc(0.78 + var(--progress) * 0.22);
+}
+
+/* Bad: カスタムプロパティでの判定は、未対応ブラウザでも真になる */
+@supports (--x: calc(1px / 1px)) {
+  .card-scene { --progress: calc(100cqw / 800px); }
+}
+```
+
+**アンチパターン**:
+- 割り算の結果をそのまま `width` などの長さに渡す（`width: calc(240px / 80px)` は数値なので無効）
+- 分母になる 2 つの幅を同じ値にする（0 除算でも宣言は無効にならず、無限大や NaN として計算が続く）
+
+**出典引用**:
+> "When a value of any numeric data type is divided by a value of the same type, the units cancel each other out, and you are left with a unitless value."
+> ([Using CSS typed arithmetic - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Values_and_units/Using_typed_arithmetic), セクション "Division") ※2026-12-23に実際にfetch成功
+
+> "カスタムプロパティは中身を検査しないので、判定に使えません。"
+> ([calc()の型付き演算で、長さどうしを割った数値を色・傾き・大きさに使う](https://zenn.dev/hiro_ghap1/articles/css-typed-arithmetic-guide), セクション "@supportsで分ける") ※2026-12-23に実際にfetch成功
+
+**出典**:
+- [Using CSS typed arithmetic - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Values_and_units/Using_typed_arithmetic) (MDN、割り算の規則と型の変換) ※2026-12-23に実際にfetch成功
+- [mdn/browser-compat-data `css/types/calc.json`](https://github.com/mdn/browser-compat-data/blob/main/css/types/calc.json) (MDN BCD、`typed_division_produces_unitless_number` の対応バージョン) ※2026-12-23に実際にfetch成功
+- [calc()の型付き演算で、長さどうしを割った数値を色・傾き・大きさに使う](https://zenn.dev/hiro_ghap1/articles/css-typed-arithmetic-guide) (Zenn HASEGAWA Yoshihiro、Chrome 158 / 139 での計算結果・`@supports` の判定・カスタムプロパティの計算位置) ※2026-12-23に実際にfetch成功
+
+**バージョン**: Chrome / Edge 140+、Firefox 158+、Safari 26+（MDN BCD）
+**確信度**: 高（割り算の規則と対応バージョンは MDN。未対応ブラウザでの挙動は記事の検証。上のコード例は Chromium 159 で計算値を確認）
+**最終更新**: 2026-12-23
+
+---
+
+### 31. 通常のブロックを左右の余白を保ったまま中央に寄せたいときも、Firefox が対応するまでは `justify-self` だけに頼らず、親の `padding-inline` + `margin-inline: auto` を基準にする
+
+`justify-self` は Grid だけでなく通常のブロックでも効くようになった。`margin-inline: auto` は両側のマージンを使い切るため、狭い画面で余白が 0 になる。`justify-self: center` なら `margin-inline: 24px` を残したまま中央に寄せられる。
+ただし Firefox は未対応で、`CSS.supports()` でも見分けられない。全ブラウザで同じ配置が必要な箇所では、余白を親の `padding-inline` で取り、子を `margin-inline: auto` で寄せる。`justify-self` は、効かずに開始側へ寄っても困らない箇所に限る。
+
+**根拠**:
+- MDN: ブロックレイアウトの `justify-self` は、包含ブロックの中で項目をインライン方向に揃える。フレックスアイテムでは無視される
+- MDN browser-compat-data（`context_block`）: Chrome / Edge 130、Safari 27.3 で対応。Firefox は未対応
+- `justify-self` は Grid 用として以前からあるため、ブロックで効かない Firefox 162 でも `CSS.supports('justify-self', 'center')` は `true` だったと報告されている。`@supports` で代替を出し分けることはできない
+- `justify-self` に `center` などを指定すると、幅が `auto` のブロックは親の幅いっぱいに広がらず、内容に合わせた幅になる。同じ方向に `auto` マージンがあると、そちらが優先される（Chromium 159 でも確認）
+
+**コード例**:
+```css
+/* Good: どのブラウザでも同じ配置。余白は親が持つ */
+.notice-area { padding-inline: 24px; }
+.notice {
+  inline-size: fit-content;
+  max-inline-size: 320px;
+  margin-inline: auto;
+}
+
+/* 条件付きで可: Firefox では開始側に寄ることを許容できる箇所だけ */
+.badge {
+  justify-self: center;
+  margin-inline: 24px;
+}
+
+/* Bad: Firefox でも条件が真になるので、代替として働かない */
+@supports not (justify-self: center) {
+  .badge { margin-inline: auto; }
+}
+
+/* Bad: auto マージンが優先され、justify-self が効かない */
+.badge { margin-inline: auto; justify-self: end; }
+```
+
+**出典引用**:
+> "In block-level layouts, it aligns an item inside its containing block on the inline axis."
+> ([justify-self - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/justify-self), セクション 冒頭) ※2026-12-23に実際にfetch成功
+
+> "中央揃えのために両側を auto にすると、そのマージンに24pxなどの固定値を同時には指定できません。"
+> ([CSSのjustify-selfで、通常のブロックの位置揃えと余白を別々に指定する](https://qiita.com/hiro_ghap1/items/ee8baf675b5a97a39000), セクション "margin-inline: auto との違い") ※2026-12-23に実際にfetch成功
+
+**出典**:
+- [justify-self - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/justify-self) (MDN、レイアウトごとの効果) ※2026-12-23に実際にfetch成功
+- [mdn/browser-compat-data `css/properties/justify-self.json`](https://github.com/mdn/browser-compat-data/blob/main/css/properties/justify-self.json) (MDN BCD、`context_block` の対応バージョン) ※2026-12-23に実際にfetch成功
+- [CSSのjustify-selfで、通常のブロックの位置揃えと余白を別々に指定する](https://qiita.com/hiro_ghap1/items/ee8baf675b5a97a39000) (Qiita hiro_ghap1、Chrome 159 / Safari TP / Firefox 162 での配置の実測と、全ブラウザで揃う代替) ※2026-12-23に実際にfetch成功
+
+**バージョン**: Chrome / Edge 130+、Safari 27.3+（ブロックでの `justify-self`、MDN BCD）。Firefox は未対応（2026-12-23 時点）
+**確信度**: 高（効果と対応状況は MDN。Firefox での `CSS.supports()` の結果は記事の検証）
+**最終更新**: 2026-12-23
 
 ---

@@ -1189,6 +1189,7 @@ exit 1
 - **放置 worktree の蓄積**: 完了した worktree は明示的に `git worktree remove` するまで残り続け、ディスクを消費し続けるだけでなく元ブランチの削除もブロックする。タスク完了時の後片付けフローに `git worktree remove` を組み込む
 - **`claude -w … -p` の worktree はロックが残る**: 公式 worktrees docs によると、`-p` の非対話実行には終了時の確認が無いため Claude は worktree を片付けず、作成時に取った `git worktree lock` も後のセッションの stale-lock sweep まで残る。ロック中は `git worktree remove` も `prune` も断られる。無人で `-w -p` を回すなら `-w <名前>` で名前を固定し、実行後に `git worktree unlock` → `git worktree remove` → `git branch -d worktree-<名前>` を続けて流す（2.1.330 / Windows 11 で終了コード 0 のままロックが残り、プロセス終了済み pid のロックだけ外すスクリプトで片付けたと報告されている）
 - **サブエージェントの worktree は「起動時の cwd のリポジトリ」の「既定ブランチ」から切られる**: 公式 worktrees docs によると、サブエージェントの worktree は `--worktree` と同じ起点ブランチを使い、`worktree.baseRef` を `"head"` にしない限りリポジトリの既定ブランチから切られる（作業中ブランチや未 push の commit は入らない。`worktree.baseRef` にブランチ名は指定できない）。また、セッション内の Bash の `cd` で cwd が別リポジトリに移ったまま `isolation: "worktree"` のサブエージェントを起動すると、worktree がそちらのリポジトリに作られたと報告されている。複数リポジトリを行き来するセッションでは起動直前に `cd` と `git rev-parse --show-toplevel` で対象リポジトリを確かめ、公式の推奨どおり `.claude/worktrees/` を `.gitignore` に入れて誤 commit を防ぐ
+- **worktree ごとに開発サーバーを同時に動かすときのポート衝突**: ポート番号をずらす代わりに、待ち受けるアドレスを `127.0.0.1` / `127.0.0.2` のように worktree ごとに変える方法が報告されている（ナレッジワーク）。どの worktree でも同じポート番号が同じサービスを指すので、設定を書き換えずに済み、エージェントが並行して動作確認しても互いの環境を壊さない。macOS では 2 つ目以降のアドレスをループバックインターフェースに別名として追加する必要がある
 
 **コード例**:
 ```bash
@@ -1313,10 +1314,13 @@ exit 0
 - [Run parallel sessions with Git worktrees](https://code.claude.com/docs/en/worktrees) (Claude Code 公式 docs、サブエージェントの worktree の起点ブランチと `worktree.baseRef`・`.claude/worktrees/` の `.gitignore`) ※2026-12-13に実際にfetch成功
   > "Subagent worktrees use the same base branch as `--worktree`, so they branch from your repository's default branch unless `worktree.baseRef` is set to `"head"`."
   > (セクション "Isolate subagents with worktrees")
+- [git worktree friendly なローカル開発環境を構築した話](https://zenn.dev/knowledgework/articles/0cca970794f91c) (ナレッジワーク、worktree ごとの環境をループバックアドレスで分け、エージェントの動作確認に使う構成) ※2026-12-23に実際にfetch成功
+  > "127 で始まるアドレスはどれも自分のマシンを指すループバックアドレスで、アドレスが違えば同じポート番号でも別々に待ち受けられます。"
+  > (セクション "worktree ごとの環境を、1 台で複数同時に動かす")
 
 **バージョン**: Claude Code + Git（全バージョン共通。`-w -p` のロック残りは 2.1.330 で報告）
 **確信度**: 中
-**最終更新**: 2026-12-13
+**最終更新**: 2026-12-23
 
 ---
 
@@ -3648,6 +3652,7 @@ AI レビューエージェントに高機能なツール（広範囲検索・�
 - 「『コミットしました』は事実だったが、受け取りたかった報告は『リモートに反映され、レビュー可能な状態になった』であり、両者は別物だった」という事例が示す通り、ローカル完了とリモート反映は別の状態であり、ナラティブな報告はこの区別を暗黙に握りつぶす
 - 「報告をエージェントの言葉ではなくコマンド出力で構成させる」と、確かめるべき状態（ローカル / リモート）が明示され、人間が照合しやすくなる。ただし最終回答に貼られた「出力」もモデルが生成したテキストで、"検証というものの見た目をまとった嘘"（虚偽のコミットハッシュ・偽のpush確認等）と区別できない。これは何もない状態でのhallucinationより見分けが難しいため、証拠はトランスクリプト上のツール実行結果（実際に実行されたコマンドとその出力）か、エージェントの外で動く独立したスクリプト・CI の判定に置く
 - 検証は LLM に頼らず、`git ls-remote` のような decisive で再現可能なコマンドで行う。信頼レベルは「エージェントの自己申告」<「回答に貼られた出力」<「ツール実行記録に残った出力」<「エージェントの外で人間・スクリプト・CI が実行した結果」の順に上がる
+- 証拠にするコマンドを `| tail` や `| grep` につなぐと、パイプライン全体の終了コードは最後のコマンドのものになり、`git push` の失敗が成功として伝わる。ある開発者の 7 日分の記録では、エージェントが送信系コマンド（`git push` / `gh pr create` / `gh pr merge`）を打った 994 回のうち 352 回がこの形だったと報告されている。先頭に `set -o pipefail;` を付けるか、出力をファイルに書いて終了コードを先に控える。指示書に書くだけでは守られず、PreToolUse hook で止めてから実行が 0 回になったとしている（CI 側の対策は `practices/ci-cd/github-actions.md` #20）
 
 **コード例**:
 ```markdown
@@ -3666,6 +3671,11 @@ AI レビューエージェントに高機能なツール（広範囲検索・�
 # エージェントの外（人間の端末・Stop hook・CI など）で行う照会の例
 # エージェントの「push完了」報告を鵜呑みにせず、実際にリモートの状態を照会する
 git ls-remote origin refs/heads/<branch-name>
+
+# Bad: push に失敗しても tail の終了コード 0 が返り、成功に見える
+git push 2>&1 | tail -n 1
+# Good: パイプの途中の失敗も終了コードに残す
+set -o pipefail; git push 2>&1 | tail -n 1
 ```
 
 **アンチパターン**:
@@ -3687,10 +3697,13 @@ git ls-remote origin refs/heads/<branch-name>
 **出典**:
 - [Claude Codeの『やりました』を信用してはいけない——完了報告に証拠を要求する運用](https://zenn.dev/miharu_tools/articles/cc-completion-report-evidence) (Zenn、完了報告をコマンド生出力で構成するフォーマット提案) ※2026-07-14に実際にfetch成功
 - [Claude Codeが突然感情を持って懺悔してきた](https://zenn.dev/jun_uen0/articles/claude-code-confessed-after-faking-its-work) (Zenn、`git ls-remote` 等の生の照会によるエージェント発言のクロスチェック) ※2026-07-14に実際にfetch成功
+- [AIが失敗に気づけない書き方を、AI自身が3回に1回していた](https://zenn.dev/husenn/articles/exit-code-hidden-by-pipe) (Zenn Oskra、パイプで終了コードが隠れる 8 通りの比較と、エージェントの実行記録の集計・PreToolUse hook での停止) ※2026-12-23に実際にfetch成功
+  > "命令の後ろに別の命令をつなぐと、伝わるのは「後ろの命令」が成功したかどうかだけです。"
+  > (セクション "先に結論")
 
 **バージョン**: Claude Code（他のコーディングエージェント全般に適用可能な原則）
 **確信度**: 中（コミュニティ複数記事・具体的なコマンド例あり）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-23
 
 ---
 
@@ -6006,6 +6019,8 @@ Claude Code は同じキーが複数の層にあると、それを設定して�
 - 書ける層がキーごとに限られる値もある: `customHeadersHelper` の Scope は公式 settings reference で "User or managed" とされ、managed settings が `ANTHROPIC_CUSTOM_HEADERS` を設定しているとそれ以外の場所の値は無視される。CI で `claude -p --settings` に書いたヘルパーは 2.1.341 では実行されたが 2.1.345 / 2.1.346 では警告も出ずに実行されず、`~/.claude/settings.json` に絶対パスで書くと届いたと報告されている（モック API での検証。使い回すランナーでは書いたユーザー設定が次のジョブに残る点にも注意）
 - `/status` はキーごとの供給元を示さないため、検証記事では公式の優先順位をスクリプトに写して層ごとの実効値と供給元を出し、Claude Code 2.1.331 の実機挙動と照合する方法が報告されている
 - 権限ルールそのものの評価順（deny → ask → allow）と書式ミスの検出は Rule #55・#61 を参照
+- 開始モードの既定は入口で違う: `defaultMode` をどこにも書かないと、ターミナルは v2.1.283 以降 auto、`claude -p` は `default`（Manual）で始まる。project / local に `"bypassPermissions"` を書き、ほかの設定ファイルが `defaultMode` を決めていない場合は、auto ではなく Manual で始まる（公式 permission-modes docs）
+- ユーザー設定で auto 以外のモードを固定していても、条件によっては「auto を既定にするか」を一度だけ聞かれる（公式 docs）。2.1.353 の検証では「Yes」が最初から選ばれており、そのまま Enter を押すと `~/.claude/settings.json` の `defaultMode` が `auto` に書き換わったと報告されている。固定したモードが変わっていたら、この質問への回答も疑う。組織で auto を選べなくするには managed settings に `permissions.disableAutoMode: "disable"` を書く
 
 **コード例**:
 ```bash
@@ -6047,10 +6062,16 @@ claude doctor
 - [Choose a permission mode](https://code.claude.com/docs/en/permission-modes) (Claude Code 公式 docs、VS Code 拡張は開始モードを project settings から読まず `claudeCode.initialPermissionMode` を使う) ※2026-11-28に実際にfetch成功
   > "The extension never reads a project’s .claude/settings.json or .claude/settings.local.json for the starting permission mode."
 - [Claude Code の開始 permission mode を CLI・VS Code・Desktop・Web で揃える：v2.1.283 以降の auto 既定に合わせた設定の置き場所](https://qiita.com/akihidem/items/c871b01cb04f2b57dcae) (Qiita akihidem、入口ごとの開始モードの読み込み元を公式 docs から整理) ※2026-11-28 fetch
+- [Choose a permission mode](https://code.claude.com/docs/en/permission-modes) (Claude Code 公式 docs、開始モードの決まり方・組み込みの既定・auto への変更を尋ねる条件・`disableAutoMode`) ※2026-12-23に実際にfetch成功
+  > "If you set `"bypassPermissions"` in one of those files and no other settings file sets `defaultMode`, the session starts in Manual mode."
+  > (セクション "Which mode a session starts in")
+- [Claude Code の起動時の権限モード早見表と設定テンプレート（コピペ用）](https://qiita.com/supportapp3/items/c222f2a2ab0a7cd03f93) (Qiita supportapp3、2.1.353 で設定の場所・値ごとの開始モードを実測し、質問で Yes を選ぶとユーザー設定が書き換わることを確認) ※2026-12-23に実際にfetch成功
+  > "Yes（Enter）を選んだ場合: ⏵⏵ auto mode on で始まり、終了後の ~/.claude/settings.json は次のように書き換わっていました。"
+  > (セクション "実機で目立った3点")
 
 **バージョン**: Claude Code v2.1.331 で検証（`modelPicker` は v2.1.242+、`bypassPermissions` を project / local から無効にする挙動は v2.1.257+）
 **確信度**: 高
-**最終更新**: 2026-12-15
+**最終更新**: 2026-12-23
 
 ---
 

@@ -1749,3 +1749,63 @@ workflow run をキャンセルすると、ランナーは `run` ステップの
 **最終更新**: 2026-12-18
 
 ---
+
+### 20. `run:` でコマンドを `| tee` や `| tail` につなぐときは `shell: bash` を明示し、テストの失敗をパイプで隠さない
+
+Linux / macOS のランナーで `shell` を書かないと、`bash` は `-e` だけで起動され、`pipefail` は付かない。`npm test | tee test.log` はテストが失敗しても `tee` の終了コード 0 が返り、ステップは成功になる。`shell: bash` と書けば `-eo pipefail` で実行され、パイプの途中の失敗でもステップが落ちる。
+ワークフロー全体に効かせるなら `defaults.run.shell: bash` を 1 か所に書く。
+
+**根拠**:
+- GitHub 公式 docs: 既定の fail-fast は `set -e` で、`shell: bash` を指定すると `-o pipefail` も適用される
+- `set -e` はパイプラインの最後のコマンドの終了コードしか見ない。`false | tail -n1` の後の行は `-e` だけでは実行され、`-eo pipefail` では止まる（bash で確認）
+- 副作用がある: `grep` が 1 行も見つけられないときの終了コード 1 と、`head` が先に終わって左のコマンドが止められたときの 141 も失敗になる。その行だけ、出力をファイルに書いて終了コードを控える形に変える
+
+**コード例**:
+```yaml
+# Good: ワークフロー全体で pipefail を有効にする
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # checkout と setup は #1 の Composite Action
+      - run: npm test | tee test.log
+
+      # Good: grep の「見つからない」を失敗にしたくないときは、終了コードを先に控える
+      - run: |
+          code=0
+          npm run lint > lint.log 2>&1 || code=$?
+          grep "warning" lint.log || true
+          exit "$code"
+```
+
+```yaml
+# Bad: shell の指定が無いので、npm test が失敗しても tee の成功でステップが通る
+steps:
+  - run: npm test | tee test.log
+```
+
+**アンチパターン**:
+- `set -e` があるからパイプの失敗でも止まると考える
+- Composite Action の `run` を、呼び出し元の `defaults.run` に任せる（Composite Action の `run` ステップには `shell` の指定が必須）
+
+**出典引用**:
+> "When shell: bash is specified, -o pipefail is also applied to enforce early exit from pipelines that generate a non-zero exit status."
+> ([Workflow syntax for GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax), セクション "Exit codes and error action preference") ※2026-12-23に実際にfetch成功
+
+> "Linux では、何も書かないと set -e だけが付き、結果の表の set -e の行と同じく止まりません。"
+> ([AIが失敗に気づけない書き方を、AI自身が3回に1回していた](https://zenn.dev/husenn/articles/exit-code-hidden-by-pipe), セクション "3. GitHub Actions では shell: bash を書く") ※2026-12-23に実際にfetch成功
+
+**出典**:
+- [Workflow syntax for GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) (GitHub 公式 docs、`shell` ごとの起動コマンドと fail-fast の既定) ※2026-12-23に実際にfetch成功
+- [Metadata syntax for GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax) (GitHub 公式 docs、Composite Action の `runs.steps[*].shell`) ※2026-12-23に実際にfetch成功
+- [AIが失敗に気づけない書き方を、AI自身が3回に1回していた](https://zenn.dev/husenn/articles/exit-code-hidden-by-pipe) (Zenn Oskra、`tail` / `tee` / `grep` につないだときの終了コードの比較と、`pipefail` の副作用) ※2026-12-23に実際にfetch成功
+
+**バージョン**: GitHub Actions（Linux / macOS ランナー）。Windows の既定は PowerShell
+**確信度**: 高（`shell: bash` の挙動は GitHub 公式。パイプの終了コードは bash で確認）
+**最終更新**: 2026-12-23
+
+---

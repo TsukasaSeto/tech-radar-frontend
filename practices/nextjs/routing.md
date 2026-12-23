@@ -944,3 +944,73 @@ export function HEAD() {
 **最終更新**: 2026-12-16
 
 ---
+
+### 16. Webhook を受ける Route Handler では、`request.text()` で受けた本文のまま署名を検証し、検証が通ってから `JSON.parse` する
+
+署名は送信側が送った本文から計算される。`request.json()` で受けて `JSON.stringify` し直すと、空白・数値の表記・エスケープが変わり、正しい Webhook でも署名が一致しない。本文は一度しか読めないので、最初に `request.text()` で受け、検証後に `JSON.parse` する。
+検証が通るまで DB の更新や外部 API の呼び出しをしない。401 が続くときは鍵を作り直す前に、署名ヘッダーが届いているか、本文を加工していないかを順に確かめる。
+
+**根拠**:
+- Next.js 公式 docs の Webhook の例は `request.text()` で本文を受けている。Pages Router の API Routes と違い、`bodyParser` の設定は要らない
+- GitHub 公式 docs: 署名は webhook の secret と本文から計算される。比較に `==` を使わず `crypto.timingSafeEqual` などの定数時間の比較を使う。プロキシやロードバランサーが本文とヘッダーを変えないことも確認する
+- MDN: 本文が既に読まれていると `text()` は `TypeError` になる。`{"a": 1.0}` を `JSON.parse` → `JSON.stringify` した文字列では HMAC が一致しないことも Node.js 22 で確認した
+- ローカルへの転送ツールがカスタムヘッダーを落とすと、鍵が正しくても必ず 401 になる。Waffo の記事は localtunnel をその例に挙げ、ngrok か cloudflared を勧めている
+
+**コード例**:
+```ts
+// app/api/webhooks/github/route.ts
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+function isValidSignature(rawBody: string, signature: string | null, secret: string) {
+  if (!signature) return false;
+  const expected = Buffer.from(
+    `sha256=${createHmac('sha256', secret).update(rawBody).digest('hex')}`,
+  );
+  const actual = Buffer.from(signature);
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+export async function POST(request: Request) {
+  const secret = process.env.GITHUB_WEBHOOK_SECRET;
+  if (!secret) return new Response('Webhook secret is not configured', { status: 500 });
+
+  // Good: 受け取った本文のまま検証する
+  const rawBody = await request.text();
+  if (!isValidSignature(rawBody, request.headers.get('x-hub-signature-256'), secret)) {
+    return new Response('Invalid signature', { status: 401 });
+  }
+
+  const event = JSON.parse(rawBody);
+  await enqueue(event); // 重い処理はキューに渡し、すぐに 2xx を返す
+  return new Response('OK');
+}
+
+// Bad: パースし直した文字列は、送信側が署名した本文と一致しない
+// const body = await request.json();
+// isValidSignature(JSON.stringify(body), signature, secret);
+```
+
+`enqueue` は利用するキューに合わせて実装する。Stripe など公式 SDK に検証関数があるサービスでは、自前の HMAC ではなく SDK に `rawBody` を渡す。
+
+**アンチパターン**:
+- 署名の不一致を調べるために、secret や署名の値をログに出す（ヘッダーの有無だけを出す）
+- 検証の前に DB へ書き込む・外部 API を呼ぶ
+
+**出典引用**:
+> "Make sure that the payload and headers are not modified before verification."
+> ([Validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries), セクション "Troubleshooting") ※2026-12-23に実際にfetch成功
+
+> "JSON.parse したあと、またはフレームワークがパースしたオブジェクトを JSON.stringify し直して検証しない"
+> ([Webhook の署名検証が 401 になるときに先に疑うところ（Next.js / Express）](https://zenn.dev/linqingwang/articles/f327efaec97b40), セクション "先に結論") ※2026-12-23に実際にfetch成功
+
+**出典**:
+- [route.js](https://nextjs.org/docs/app/api-reference/file-conventions/route) (Next.js 公式、Webhook を `request.text()` で受ける例) ※2026-12-23に実際にfetch成功
+- [Validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) (GitHub 公式 docs、`X-Hub-Signature-256` の検証・定数時間の比較・検証前に本文を変えない) ※2026-12-23に実際にfetch成功
+- [Request: text() method - MDN](https://developer.mozilla.org/en-US/docs/Web/API/Request/text) (MDN、本文が既に読まれている場合の `TypeError`) ※2026-12-23に実際にfetch成功
+- [Webhook の署名検証が 401 になるときに先に疑うところ（Next.js / Express）](https://zenn.dev/linqingwang/articles/f327efaec97b40) (Zenn Waffo Pancake、401 のとき見る順と、ヘッダーを落とす転送ツール。決済サービス提供者による記事) ※2026-12-23に実際にfetch成功
+
+**バージョン**: Next.js App Router（Route Handlers）。署名の形式はサービスごとに異なる（コード例は GitHub）
+**確信度**: 高（本文の受け方は Next.js 公式、検証の要件は GitHub 公式）
+**最終更新**: 2026-12-23
+
+---

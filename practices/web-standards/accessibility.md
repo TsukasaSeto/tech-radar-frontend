@@ -881,6 +881,7 @@ Lighthouse の accessibility スコアが緑でも、スクリーンリーダー
 **根拠**:
 - 色コントラストやラベル監査に合格していても、肝心の購入・送信ボタンが無名のコントロールのままというケースが起こりうる
 - Lighthouse（navigation モード）は読み込み直後のページを監査するため、操作して初めて現れる UI（メニュー・モーダル・決済フローの後半など）は監査の対象にならない
+- WCAG に適合していても、利用者が目的を達成できるとは限らない。W3C は、達成基準の確認には自動テストと人による評価の両方が要るとし、それとは別に、障害のある利用者を含むユーザビリティテストを勧めている。受け入れ条件は「自動テストの合格」「WCAG 適合」「主要タスクの完了」に分けて書く。たとえば 128 項目の登録フォームは、全項目にラベルがあって適合していても、入力量そのものが完了の障壁になりうる（記事の架空の事例）
 
 **コード例**:
 ```ts
@@ -902,9 +903,17 @@ await expect(page.locator('#checkout-cta')).toMatchAriaSnapshot(`
 > "A page can pass colour-contrast and label audits while the primary checkout button remains a nameless control"
 > ([Audit the accessibility tree, not only the Lighthouse a11y score](https://dev.to/apogeewatcher/audit-the-accessibility-tree-not-only-the-lighthouse-a11y-score-76e), セクション "Lighthouse score vs. tree") ※2026-09-13に実際にfetch成功
 
+**出典**:
+- [Understanding Conformance](https://github.com/w3c/wcag/blob/main/understanding/conformance.html) (W3C、WCAG 2 Understanding。w3.org に接続できないため公式リポジトリの原稿を取得) ※2026-12-23に実際にfetch成功
+  > "Although content may satisfy all success criteria, the content may not always be usable by people with a wide variety of disabilities."
+  > (セクション "Understanding Conformance")
+- [WCAG 2.2 AAに適合した128項目のフォームは、アクセシブルなのか？](https://qiita.com/tomokusaba/items/d8cd301122cc7e046cb8) (Qiita tomokusaba、自動テスト・WCAG 適合・タスク達成を分けた検収の整理) ※2026-12-23に実際にfetch成功
+  > "WCAG 適合は検収で外してよい要素ではありません。しかし、適合がサービスの目的を代替することはありません。"
+  > (セクション "何を検収すべきだったのか？")
+
 **バージョン**: Playwright（ARIA snapshots 機能）
 **確信度**: 中（公式機能の検証記事、単独ソースのパターン1c採用）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-23
 
 ---
 
