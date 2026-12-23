@@ -410,6 +410,9 @@ WebMCP の imperative API では、ツールの取り下げは `registerTool()` 
 - 6モデル・60回のテストで、素朴なブラウザ操作の自動化と比較して **トークン消費 42% 減・ツール呼び出し回数 38% 減・完了時間 39% 短縮（約60秒短縮）** を達成し、チェックアウト完了率は両条件とも100%だった
 - 「無効な選択肢を隠す」というUI設計原則を、人間向けUIだけでなくエージェント向けAPI（ツールスキーマ)の設計にもそのまま適用できることを示す実例
 - Vercel ブログによると、WebMCP は Chrome / Edge の origin trial 段階で、`navigator.modelContext` は Chrome 152 で `document.modelContext` に置き換わり、`unregisterTool()` は Chrome 148 で `AbortSignal` に置き換わった。API が変わり続けているため、`document.modelContext` の有無で分岐する progressive enhancement として登録し、未対応ブラウザでは登録を丸ごと飛ばす。`registerTool()` は名前の重複や不正なスキーマで reject するので `catch` する
+- ツールの説明を読んでから呼ぶまでの間に、中身が変わることを前提にする。記事の検証では、Chrome 157 までは登録を解除して同じ名前で登録し直すと、古いツールを渡しても新しいツールがエラーなしで動いた。158 以降は `NotFoundError` で止まる（Chromium 159 でも確認）。仕様もツールを名前ではなく登録ごとの ID で引く。ただしツールが読むデータ（価格・在庫など）の変化までは検知されないので、取り消せない操作では、見積もり時に返したバージョンを入力で受け取り、実行時に照合して古ければ実行しない
+- Chrome 158 以降の `getTools()` は `Tool` オブジェクトを返し、`JSON.stringify(tool)` は `{}`、`{ ...tool }` は空になる（Chromium 159 で確認）。ログやテストでは `name` などを 1 項目ずつ取り出す
+- API 名はまだ動いている。2026-12-23 時点の仕様の草案は `window.toolManager.registerTool()` を定義しているが、Chromium 159 にあるのは `document.modelContext` だけだった。登録処理は薄い関数 1 つにまとめ、使う API の有無で分岐する
 
 **コード例**:
 ```text
@@ -451,6 +454,21 @@ export function SubmitPaymentTool({ onSubmit }: { onSubmit: () => Promise<string
 // 親: 必須項目が埋まったときだけ描画する → {isComplete && <SubmitPaymentTool onSubmit={submit} />}
 ```
 
+```ts
+// 取り消せない操作は、エージェントが見た見積もりと同じ版かを実行時に照合する
+type Quote = { version: string; total: number };
+
+export function createOrderExecutor(getQuote: () => Quote, confirm: (q: Quote) => Promise<string>) {
+  return async ({ quote_version }: { quote_version: string }) => {
+    const current = getQuote();
+    if (quote_version !== current.version) {
+      return { status: 'stale', current_version: current.version }; // 実行せず、見直しを促す
+    }
+    return { status: await confirm(current) }; // 本人の確認へ進む
+  };
+}
+```
+
 **出典引用**:
 > "the page only exposes only the tools and parameters that are relevant in its current state"
 > ([How Stripe is designing Checkout for AI agents](https://stripe.dev/blog/how-stripe-is-designing-checkout-for-ai-agents), Stripe Engineering Blog, セクション "Reveal tools as they become actionable") ※2026-09-23に実際にfetch成功
@@ -463,10 +481,15 @@ export function SubmitPaymentTool({ onSubmit }: { onSubmit: () => Promise<string
 - [Making the web agent-native with WebMCP](https://vercel.com/blog/making-the-web-agent-native-with-webmcp) (Vercel 公式ブログ、`document.modelContext.registerTool()` と `AbortSignal` による取り下げ、Next.js の `useEffect` での登録、ブラウザ対応状況と feature detection) ※2026-12-16に実際にfetch成功
   > "Aborting the signal is the only way to unregister a tool."
   > (セクション "What are the two WebMCP APIs?")
+- [WebMCP 仕様の草案（webmachinelearning/webmcp index.bs）](https://github.com/webmachinelearning/webmcp/blob/main/index.bs) (W3C Web Machine Learning CG、`toolManager`・ツールを ID で引く理由。raw.githubusercontent.com から取得) ※2026-12-23に実際にfetch成功
+  > "Because tools are looked up by |toolId| rather than by name, this also protects against the tool being unregistered and quickly re-registered under the same name."
+- [WebMCPの破壊的変更を、16バージョンのChromeで動かして確かめた（本番フォームへの影響つき）](https://qiita.com/kojikodama/items/cc2022d8da2f50416d44) (Qiita kojikodama、Chrome 147〜162 の API 差分・同名で再登録したツールの入れ替わり・バージョン照合の実装例) ※2026-12-23に実際にfetch成功
+  > "157までは、AIに見せたツールと、実際に動くツールが入れ替わることがありました。158からは止まります"
+  > (セクション "先に結論")
 
 **バージョン**: WebMCP（Stripe Checkout、2026-09時点の実装。`document.modelContext` は Chrome 152+、origin trial は Chrome 149〜162）
 **確信度**: 高
-**最終更新**: 2026-12-16
+**最終更新**: 2026-12-23
 
 ---
 

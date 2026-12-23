@@ -13,6 +13,7 @@
 - URL を共有した時、開いた相手にも同じ言語で表示される（Cookie 依存だと違う言語になる）
 - `hreflang` で言語ごとの URL を明示でき、SEO 効果が高い
 - Cookie ベースは UX シンプルだがアクセシビリティ・SEO で劣る
+- `hreflang`・`sitemap.xml`・`generateStaticParams` には、その記事の翻訳が実在するロケールだけを出す。ライブラリのフォールバックで未翻訳ページが既定言語の本文のまま 200 を返すと、`/ja/...` に英語の記事が並び、`hreflang` も実体の無い翻訳を指す。Fumadocs の `loader()` は既定で `defaultLanguage` にフォールバックし、`fallbackLanguage: null` で無効にできる（公式の型定義）。フォールバックを残したい場合は、一覧・詳細・`hreflang`・sitemap の 4 か所すべてで実ファイルの言語を確認すると報告されている
 
 **ルーティング戦略の選択**:
 
@@ -89,6 +90,7 @@ export function localeAlternates(locale: string, path: string): Metadata['altern
     },
   };
 }
+// 記事のように翻訳がそろわないページでは、locales の代わりに「その記事の翻訳が実在するロケール」を渡して絞る
 ```
 
 ```tsx
@@ -110,10 +112,15 @@ export async function generateMetadata({
 - [Next.js Docs: Internationalization](https://nextjs.org/docs/app/building-your-application/routing/internationalization) (Next.js 公式)
 - [Google: Locale-aware crawling](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites) (Google Search Central)
 - [web.dev: Tell Google about localized versions of your page](https://web.dev/articles/hreflang) (web.dev)
+- [fumadocs: packages/core/src/i18n/index.ts](https://github.com/fuma-nama/fumadocs/blob/dev/packages/core/src/i18n/index.ts) (Fumadocs 公式リポジトリ、`fallbackLanguage` の既定値と `null` の意味。raw.githubusercontent.com から取得) ※2026-12-23に実際にfetch成功
+  > "Default to `defaultLanguage`, no fallback when set to `null`."
+- [Next.js + Fumadocs i18n で未翻訳の英語記事が /ja/blog や sitemap.xml に漏れ込む罠と解決策](https://qiita.com/pen22131/items/6fa03793e51a3179b474) (Qiita pen22131、未翻訳記事が一覧・hreflang・sitemap に出る原因と、実在ロケールだけに絞る 4 か所) ※2026-12-23に実際にfetch成功
+  > "未翻訳記事の英語ページに <link rel="alternate" hreflang="ja" href=".../ja/blog/..." /> を出してしまうと、検索エンジンから「404 を指す壊れた hreflang」と判定されます。"
+  > (セクション "3. generateMetadata の hreflang（実在する言語だけを相互リンク）")
 
 **バージョン**: Next.js 15+（`params` が Promise。v14 以前は同期オブジェクトで、`await` せずに読む）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-23
 
 ---
 

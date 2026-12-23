@@ -134,6 +134,7 @@ t('messages.unread', { count });
 - 階層化（`form.submit`, `dialog.confirm`, `auth.login.title`）で feature ごとに整理できる
 - 翻訳者にとっても「どこで使われるか」が推測しやすい
 - 型生成で `t('foo.bar.baz')` を補完できるようになる
+- クライアントへ送る辞書は、表示中のロケールの分だけにする。全ロケールの辞書を HTML のインラインスクリプトに入れた静的サイトの計測では、辞書がスクリプトの 95.6% を占め、英語の閲覧者が使うのはその 7.9% だけだった。インラインスクリプトは単独でキャッシュされないため、再訪問でも gzip 後で約 20KB を毎回受け取っていたと報告されている。ロケール別の JSON に分けるか、ロケール別にページを生成する
 
 **推奨構造**:
 ```json
@@ -231,10 +232,12 @@ i18n/
 **出典**:
 - [next-intl: Message structure](https://next-intl-docs.vercel.app/docs/usage/messages#nested-messages) (next-intl)
 - [i18next: Namespace](https://www.i18next.com/principles/namespaces) (i18next)
+- [I inlined every language into my homepage. An English visitor needed 7.9% of the dictionary.](https://dev.to/melisawrites/i-inlined-every-language-into-my-homepage-an-english-visitor-needed-79-of-the-dictionary-1dbg) (dev.to Melisa Wong、全ロケール同梱とロケール別ファイルの転送量の比較、未使用キーの検出) ※2026-12-23に実際にfetch成功
+  > "It also means the entire dictionary for every language sits inline in the HTML, in one <script> tag, and every visitor downloads all of it to read one language."
 
 **バージョン**: パターン（実装依存）
 **確信度**: 高
-**最終更新**: 2026-05-16
+**最終更新**: 2026-12-23
 
 ---
 
