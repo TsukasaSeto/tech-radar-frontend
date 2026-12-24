@@ -1457,3 +1457,65 @@ curl -fsSL https://example.com/setup.sh | bash
 **最終更新**: 2026-12-22
 
 ---
+
+### 14. 開発サーバーは `127.0.0.1` で待ち受け、`--host` を npm scripts に常設しない — Next.js の `next dev` は既定で全インターフェースに公開される
+
+開発サーバーの脆弱性は、同じネットワークから届くかどうかで影響が大きく変わる。Vite は既定で `localhost` だけだが、Next.js の `next dev` の既定は `0.0.0.0` なので、公衆 Wi-Fi では隣の人からも開ける。普段はループバックに絞り、実機確認のときだけ別スクリプトで開ける。
+待ち受けを絞っても更新は省かない。脆弱性の告知では、修正バージョンと「ネットワークに公開しているときだけ影響するか」の両方を見る。
+
+**根拠**:
+- Vite 公式 docs: `server.host` の既定は `'localhost'`。`0.0.0.0` か `true` にすると LAN と公開アドレスを含む全アドレスで待ち受ける
+- Next.js 公式 docs: `next dev` / `next start` の `-H, --hostname` の既定は `0.0.0.0`
+- Vite 公式 docs: `server.allowedHosts: true` は、DNS リバインディングで任意のサイトから開発サーバーへ要求を送れるようにし、ソースコードを取得されうる。必要なホスト名だけを列挙する
+- OPTIMIND の記事は、`--host` で公開した Vite の開発サーバーに認証なしの任意ファイル読み取りとコード実行を許す CVE-2026-140097（修正版 6.4.6 / 7.3.8 / 8.1.7 / 8.2.5 / 8.3.7）を紹介し、既定の `localhost` のままなら影響を受けないと説明している（本リポジトリでは公式アドバイザリを取得できておらず、番号とバージョンは記事による）
+- 開発サーバーを HTTPS にしても、守られるのは経路だけで、接続してくる相手は制限されない
+
+**コード例**:
+```jsonc
+// package.json（Next.js）
+{
+  "scripts": {
+    // Good: 普段は自分の端末からだけ開ける
+    "dev": "next dev -H 127.0.0.1",
+    // 実機確認のときだけ、信頼できるネットワークで明示的に使う
+    "dev:lan": "next dev -H 0.0.0.0"
+  }
+}
+```
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  server: {
+    // Good: host は書かない（既定の localhost）。トンネル経由で開くホスト名だけを許可する
+    allowedHosts: ['preview.example.com'],
+    // Bad: host: true（全アドレスで待ち受け） / allowedHosts: true（DNS リバインディングを許す）
+  },
+});
+```
+
+（`package.json` にコメントは書けないので、実際には取り除く）
+
+**アンチパターン**:
+- スマホで確認するために付けた `--host` を npm scripts に残す
+- エージェントが起動した開発サーバーを、待ち受けアドレスを確かめずに動かし続ける
+
+**出典引用**:
+> "Set this to `0.0.0.0` or `true` to listen on all addresses, including LAN and public addresses."
+> ([Server Options](https://github.com/vitejs/vite/blob/main/docs/config/server-options.md), セクション "server.host") ※2026-12-24に実際にfetch成功
+
+> "HTTPS（TLS）が守るのは経路です。"
+> ([そのフリーWi-Fi接続大丈夫？〜ViteのCVE-2026-140097を踏まえて〜](https://zenn.dev/optimind/articles/free-wifi-dev-server-exposure), セクション "「ローカルでもHTTPSにしてるから大丈夫」？") ※2026-12-24に実際にfetch成功
+
+**出典**:
+- [Server Options](https://github.com/vitejs/vite/blob/main/docs/config/server-options.md) (Vite 公式 docs の原稿、`server.host` の既定と `server.allowedHosts: true` の危険) ※2026-12-24に実際にfetch成功
+- [next CLI](https://nextjs.org/docs/app/api-reference/cli/next) (Next.js 公式、`next dev` の `--hostname` の既定) ※2026-12-24に実際にfetch成功
+- [そのフリーWi-Fi接続大丈夫？〜ViteのCVE-2026-140097を踏まえて〜](https://zenn.dev/optimind/articles/free-wifi-dev-server-exposure) (Zenn OPTIMIND、公開範囲ごとの影響と対策。待ち受けを遮断する自作アプリの紹介を含む) ※2026-12-24に実際にfetch成功
+
+**バージョン**: Next.js（`next dev`）、Vite（`server.allowedHosts` を持つ版）
+**確信度**: 高（既定の待ち受けと `allowedHosts` は公式。CVE の内容は 1 記事による）
+**最終更新**: 2026-12-24
+
+---

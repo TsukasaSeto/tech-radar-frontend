@@ -664,6 +664,8 @@ Google の Modern Web Guidance（2026）に基づき、RTL/i18n 対応のため�
 - `position-area` と論理値（`block-end span-inline-end`）を使えば RTL 対応も追加 CSS なしで得られる（古い環境ではフォールバック配置に劣化する）
 - `@position-try` に書けるのは inset・margin・サイズ・self-alignment・`position-anchor` / `position-area` だけで、`transform` は上書きできない。中央寄せを `transform: translateX(-50%)` で行うと、すべての候補に同じ transform が残って位置がずれるので、`anchor-center` で揃える
 
+- 吹き出しの三角は、本体が代替配置に移っても自動では向きが変わらない。本体に `container-type: anchored` を付け、`@container anchored(fallback: flip-block)` の中で三角の位置と向きを切り替える（Chrome / Edge 143+。Firefox・Safari は未対応で、本体だけが移り三角は元の向きのまま残る）。クエリーで変えられるのは子孫と本体の疑似要素だけなので、本体の背景色や角丸も変えるなら内側に見た目用の要素を置く。`fallback:` には `position-try-fallbacks` に書いたのと同じ候補を書く（`flip-block` で移った配置は `block-end` には一致しなかったと報告されている）
+
 **コード例**:
 ```css
 /* Good: CSS Anchor Positioning */
@@ -699,6 +701,36 @@ Google の Modern Web Guidance（2026）に基づき、RTL/i18n 対応のため�
 }
 ```
 
+```css
+/* Good: 上下に反転する吹き出しの三角を、実際に選ばれた配置に合わせる（Chrome / Edge 143+） */
+.tooltip {
+  position: absolute;
+  position-anchor: --tooltip-anchor;
+  bottom: calc(anchor(top) + 12px);
+  justify-self: anchor-center;
+  position-try-fallbacks: flip-block;
+  container-type: anchored;
+}
+
+.tooltip::after { /* 既定: 下辺から下向き */
+  content: "";
+  position: absolute;
+  inset: 100% auto auto 50%;
+  translate: -50%;
+  inline-size: 18px;
+  block-size: 10px;
+  background: #225748;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+@container anchored(fallback: flip-block) {
+  .tooltip::after { /* 下に移ったとき: 上辺から上向き */
+    inset: auto auto 100% 50%;
+    rotate: 0.5turn;
+  }
+}
+```
+
 **アンチパターン**:
 - `position: fixed` + JavaScript で `getBoundingClientRect()` を使った手動配置 → スクロール・リサイズのたびに再計算が必要
 - Floating UI / Popper.js を CSS で代替できる場面でも使い続ける → 不要なバンドルサイズ増加
@@ -713,10 +745,17 @@ Google の Modern Web Guidance（2026）に基づき、RTL/i18n 対応のため�
 - [MDN: position-try-fallbacks](https://developer.mozilla.org/en-US/docs/Web/CSS/position-try-fallbacks) (MDN Web Docs、try-tactic と `@position-try` の参照方法、ブラウザ対応版) ※2026-10-25 確認
 - [MDN: @position-try](https://developer.mozilla.org/en-US/docs/Web/CSS/@position-try) (MDN Web Docs、`@position-try` に書けるプロパティ) ※2026-10-25 確認
 - [web-features: anchor-positioning](https://github.com/web-platform-dx/web-features/blob/main/features/anchor-positioning.yml) (W3C WebDX CG、個別機能ごとの Baseline 到達日) ※2026-10-25 確認
+- [Using anchored container queries - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Anchor_positioning/Anchored_container_queries) (MDN、代替配置に合わせた三角の切り替え) ※2026-12-24に実際にfetch成功
+  > "When the tooltip moves to a different position, the position and orientation of the arrow must also change, otherwise it will look wrong."
+  > (セクション "Feature summary")
+- [mdn/browser-compat-data `css/at-rules/container.json`](https://github.com/mdn/browser-compat-data/blob/main/css/at-rules/container.json) (MDN BCD、`anchor_position_queries` の対応バージョン) ※2026-12-24に実際にfetch成功
+- [CSSの@container anchored()で吹き出しの三角を配置に合わせる](https://qiita.com/hiro_ghap1/items/3a05aa27eabc4fb25a1a) (Qiita hiro_ghap1、`fallback` の一致条件と未対応ブラウザでの表示の実測) ※2026-12-24に実際にfetch成功
+  > "anchored() が調べるのは、基準の座標ではなく、実際に適用されている代替配置です。"
+  > (セクション "上下どちらにも収まるときは、直前の配置を維持する")
 
-**バージョン**: Chrome / Edge 128+（`position-try-fallbacks`。125〜127 は旧名 `position-try-options`）, Firefox 147+, Safari 26+（W3C CSS Anchor Positioning Module Level 1 CR）
+**バージョン**: Chrome / Edge 128+（`position-try-fallbacks`。125〜127 は旧名 `position-try-options`）, Firefox 147+, Safari 26+（W3C CSS Anchor Positioning Module Level 1 CR）。`@container anchored()` は Chrome / Edge 143+ のみ
 **確信度**: 高（W3C Candidate Recommendation + 主要ブラウザの現行版が対応）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-24
 
 ---
 
@@ -1919,5 +1958,67 @@ CSS の型付き演算（typed arithmetic）では、`calc(100cqw / 480px)` の�
 **バージョン**: Chrome / Edge 130+、Safari 27.3+（ブロックでの `justify-self`、MDN BCD）。Firefox は未対応（2026-12-23 時点）
 **確信度**: 高（効果と対応状況は MDN。Firefox での `CSS.supports()` の結果は記事の検証）
 **最終更新**: 2026-12-23
+
+---
+
+### 32. カードや CMS 本文の先頭・末尾の余白は `:first-child` / `:last-child` で消さず、コンテナの `margin-trim: block` で消す — Flex / Grid では効かないので `gap` を使う
+
+`margin-trim: block` をコンテナに付けると、子要素のマージンのうちコンテナの上下の端に接するものだけが 0 になる。子要素どうしの間隔とコンテナの padding は残る。
+`:first-child` / `:last-child` は HTML 上の最初と最後の要素を選ぶため、先頭に `hidden` の要素、末尾に `<script>` があると見出しや本文の余白が残る。中身が決まっていない領域ほど `margin-trim` が向く。
+
+**根拠**:
+- MDN: コンテナの端に接する子要素のブロック方向のマージンを取り除く。適用対象はブロックコンテナと段組みコンテナ
+- MDN browser-compat-data: Chrome / Edge 155、Safari 16.4 で対応。Firefox はプレビュー版のみ。未対応のブラウザでは宣言が無視され、余白が残るだけで崩れない
+- `inline` / `inline-start` / `inline-end` は Safari だけが対応していたが、27.3 で削除された。使わない
+- Chromium 159 で確認: 先頭に `hidden` の段落、末尾に `<script>` があっても上下の余白は消えた。`display: flex` のコンテナでは値を受け付けるが、余白は変わらない
+
+**コード例**:
+```css
+/* Good: 端の余白は padding だけで決まる */
+.card {
+  padding: 24px;
+  margin-trim: block;
+}
+.card > * { margin-block: 24px; }
+
+/* 未対応ブラウザ向けの近似。先頭・末尾が表示される要素に決まっているマークアップでだけ同じ結果になる */
+@supports not (margin-trim: block) {
+  .card > :first-child { margin-block-start: 0; }
+  .card > :last-child { margin-block-end: 0; }
+}
+
+/* Good: Flex / Grid の項目の間隔は gap で付ける（子にマージンを付けない） */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* Bad: Flex コンテナでは効かない。@supports も真になるので代替に切り替わらない */
+.stack-bad {
+  display: flex;
+  flex-direction: column;
+  margin-trim: block;
+}
+```
+
+**アンチパターン**:
+- 端の余白が消えたかを `getComputedStyle()` の `margin` で判定する（取り除いた後も指定値のまま返ると報告されている。位置は `getBoundingClientRect()` で測る）
+
+**出典引用**:
+> "The margin-trim CSS property allows a container to trim the block-axis margins of its children where they adjoin the container's edges."
+> ([margin-trim - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/margin-trim), セクション 冒頭) ※2026-12-24に実際にfetch成功
+
+> "margin-trim が先頭・末尾として扱うのは、HTMLの最初と最後の子要素ではありません。"
+> ([CSSのmargin-trimで、コンテナの先頭と末尾に接する子要素のマージンを取り除く](https://zenn.dev/hiro_ghap1/articles/css-margin-trim-guide), セクション "先頭と末尾として扱われる要素") ※2026-12-24に実際にfetch成功
+
+**出典**:
+- [margin-trim - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/margin-trim) (MDN、値の意味と適用対象) ※2026-12-24に実際にfetch成功
+- [mdn/browser-compat-data `css/properties/margin-trim.json`](https://github.com/mdn/browser-compat-data/blob/main/css/properties/margin-trim.json) (MDN BCD、対応バージョンとインライン方向の値の削除) ※2026-12-24に実際にfetch成功
+- [CSSのmargin-trimで、コンテナの先頭と末尾に接する子要素のマージンを取り除く](https://zenn.dev/hiro_ghap1/articles/css-margin-trim-guide) (Zenn HASEGAWA Yoshihiro、`:first-child` / `:last-child` との差の実測と代替の限界) ※2026-12-24に実際にfetch成功
+
+**バージョン**: Chrome / Edge 155+、Safari 16.4+（MDN BCD）。Firefox は安定版で未対応（2026-12-24 時点）
+**確信度**: 高（効果と対応状況は MDN。上のコード例は Chromium 159 で高さを確認）
+**最終更新**: 2026-12-24
 
 ---

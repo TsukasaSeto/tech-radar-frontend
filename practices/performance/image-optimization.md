@@ -534,3 +534,55 @@ echo "OK: $o_type ${o_size}B -> $n_type ${n_size}B"
 **最終更新**: 2026-12-06
 
 ---
+
+### 9. 同じ URL のまま上書きする画像を `Cache-Control` なしで配信しない — URL に更新日時かハッシュを付け、レスポンスにキャッシュ期間を明示する
+
+`Cache-Control` が無いレスポンスも、ブラウザは「最終更新からの経過時間の約 10%」を目安に保存して再利用することがある。古い画像ほど保存期間が長くなるため、「今日上げた画像の差し替えはすぐ反映されるのに、数か月前の画像は反映されない」という分かりにくい症状になる。
+差し替えで URL が変わるようにし、キャッシュ期間は推測に任せずヘッダーで決める。
+
+**根拠**:
+- MDN: `Cache-Control` が無くても、条件を満たすレスポンスは保存・再利用される（ヒューリスティックキャッシュ）。期間は実装次第だが、仕様は経過時間の約 10% を勧めている。すべてのレスポンスで `Cache-Control` を明示すべきとされる
+- MDN: 内容が変わったら URL を変える「キャッシュバスティング」なら長期間キャッシュでき、画像を含むサブリソースに使える
+- 管理画面で写真を回転しても公開サイトに反映されない不具合で、当日の写真は反映され、8 か月前の写真だけ反映されなかった事例が報告されている
+
+**コード例**:
+```tsx
+// Good: 差し替えると updatedAt が変わり、URL も変わる
+<img
+  src={`/images/${photo.id}.jpg?v=${photo.updatedAt.getTime()}`}
+  alt={photo.alt}
+  width={800}
+  height={600}
+/>
+
+// Bad: 同じ URL のまま中身だけを上書きする
+<img src={`/images/${photo.id}.jpg`} alt={photo.alt} width={800} height={600} />
+```
+
+```text
+URL にバージョンが付く画像:   Cache-Control: public, max-age=31536000, immutable
+URL を変えられない画像:       Cache-Control: no-cache（+ ETag / Last-Modified で再検証）
+```
+
+`next/image` を通す画像には、別に `minimumCacheTTL` の下限もかかる（#6）。
+
+**アンチパターン**:
+- 直近にアップロードした画像だけで差し替えを確認する（保存期間が短く、不具合が再現しない）
+- バージョンの付かない URL に `immutable` を付ける
+
+**出典引用**:
+> "HTTP is designed to cache as much as possible, so even if no Cache-Control is given, responses will get stored and reused if certain conditions are met."
+> ([HTTP caching - MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching), セクション "Heuristic caching") ※2026-12-24に実際にfetch成功
+
+> "だから、出品直後の写真なら回転がすぐ反映され、古い写真だけが反映されなかったのです。"
+> ([画像を上書きしたのに反映されない。新しい写真は直るのに、古い写真だけ直らない理由](https://zenn.dev/mukuil_blog/articles/c27bb962a1b2ae), セクション "原因：Cache-Control がないと、ブラウザが保持期間を推定する") ※2026-12-24に実際にfetch成功
+
+**出典**:
+- [HTTP caching - MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching) (MDN、ヒューリスティックキャッシュとキャッシュバスティング) ※2026-12-24に実際にfetch成功
+- [画像を上書きしたのに反映されない。新しい写真は直るのに、古い写真だけ直らない理由](https://zenn.dev/mukuil_blog/articles/c27bb962a1b2ae) (Zenn ムクイル、古い写真だけ反映されない症状の切り分けと `?v=` による対処) ※2026-12-24に実際にfetch成功
+
+**バージョン**: HTTP 全般（フレームワーク非依存）
+**確信度**: 高（キャッシュの挙動は MDN。症状は 1 記事の事例）
+**最終更新**: 2026-12-24
+
+---

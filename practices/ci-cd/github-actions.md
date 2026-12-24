@@ -1809,3 +1809,76 @@ steps:
 **最終更新**: 2026-12-23
 
 ---
+
+### 21. PR の CI 結果は「どのコミットを検査したか」を SHA で確かめる — `pull_request` の既定は PR の先端ではなく、取り込み先と合わせたテスト用マージコミットを検査する
+
+`pull_request` イベントの `GITHUB_SHA` は PR ブランチの最新コミットではなく、取り込み先にマージした場合を試すコミットを指す。`actions/checkout` も既定ではこれを取得する。手元で通るテストが CI だけで落ちたら、まず `main` 側の変更との組み合わせを疑う。
+既定のまま組み合わせを検査し、`ref` を PR の先端に変えて緑にしない。先端だけを検査すると、`main` で改名された関数を呼ぶ変更のような、競合なしで壊れるマージを見逃す。
+
+**根拠**:
+- GitHub 公式 docs: `pull_request` の `GITHUB_SHA` は PR のマージブランチの最後のマージコミット。先端の SHA は `github.event.pull_request.head.sha` で取る
+- GitHub 公式 docs: 必須チェックは最新のコミットで通っている必要があり、以前のコミットの成功では満たされない。テスト用マージコミットに結果が付いていればそちらが、無ければ先端が判定に使われる。PR のマージ欄に "Showing checks for the merge commit" と出ていれば前者
+- 修正を push した直後に届く成功通知は、1 つ前のコミットのものでありうる。PR 番号とチェック名は同じなので、SHA を見ないと区別できない
+- 競合なくマージできても、片方が改名した関数をもう片方が呼んでいると、両ブランチ単独では通るテストがマージコミットでだけ落ちる（2 つの記事が別々の例で説明している）
+
+**コード例**:
+```yaml
+# Good: 既定の checkout（テスト用マージコミット）で検査し、どの SHA を検査したかをログに残す
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7 # 実際には SHA でピン留めする（#9）
+      - name: 検査したコミットを記録する
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: echo "head=$PR_HEAD event_sha=$GITHUB_SHA checkout=$(git rev-parse HEAD)"
+      - run: npm ci && npm test
+```
+
+```yaml
+# Bad: CI だけで落ちるからと先端を検査する（main と合わせたときの壊れ方が見えなくなる）
+- uses: actions/checkout@v7
+  with:
+    ref: ${{ github.event.pull_request.head.sha }}
+```
+
+```bash
+# PR の先端とテスト用マージコミットの SHA を取り、それぞれに付いたチェックを見る（マージ前の PR）
+gh api "repos/OWNER/REPO/pulls/123" --jq '{head: .head.sha, test_merge: .merge_commit_sha, mergeable}'
+gh api "repos/OWNER/REPO/commits/<SHA>/check-runs" --jq '.check_runs[] | [.name, .status, .conclusion] | @tsv'
+```
+
+`mergeable` が `null` の間は GitHub が計算中なので、少し待って取り直す。先端で切り分けたいときは、既定のジョブを残したまま比較用のジョブを足す。
+
+**アンチパターン**:
+- エージェントやレビュアーが「CI は緑」とだけ報告する（対象の SHA とチェック名を添える）
+- REST API でマージを自動化するときに `sha` を指定しない（判断した後に push されたコミットまで取り込みうる。`sha` には PR の先端を渡す）
+
+**出典引用**:
+> "Note that GITHUB_SHA for this event is the last merge commit of the pull request merge branch."
+> ([Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), セクション "pull_request") ※2026-12-24に実際にfetch成功
+
+> "For an open, mergeable pull request (PR) on GitHub.com, GITHUB_SHA in a pull_request run identifies a temporary test merge commit."
+> ([Why Doesn’t GITHUB_SHA Match the Last Commit on My Pull Request?](https://dev.to/learningpathx/why-doesnt-githubsha-match-the-last-commit-on-my-pull-request-53lh), 冒頭) ※2026-12-24に実際にfetch成功
+
+> "SHAが変わっていれば、新しいSHAの結果を確認します。"
+> ([そのCIはどのコミットで通ったか。GitHubのPRで確かめる](https://zenn.dev/innovatelink/articles/github-ci-check-commit), セクション "マージ前に、見ていたSHAをもう一度確かめる") ※2026-12-24に実際にfetch成功
+
+**出典**:
+- [Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) (GitHub 公式 docs、`pull_request` の `GITHUB_SHA` / `GITHUB_REF`) ※2026-12-24に実際にfetch成功
+- [Troubleshooting required status checks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks) (GitHub 公式 docs、必須チェックがどちらのコミットで判定されるか) ※2026-12-24に実際にfetch成功
+- [REST API endpoints for pull requests](https://docs.github.com/en/rest/pulls/pulls) (GitHub 公式 docs、`mergeable` とマージ前後の `merge_commit_sha`、マージ時の `sha`) ※2026-12-24に実際にfetch成功
+- [そのCIはどのコミットで通ったか。GitHubのPRで確かめる](https://zenn.dev/innovatelink/articles/github-ci-check-commit) (Zenn InnovateLink、`gh api` で SHA とチェックを照合する手順) ※2026-12-24に実際にfetch成功
+- [Why Doesn’t GITHUB_SHA Match the Last Commit on My Pull Request?](https://dev.to/learningpathx/why-doesnt-githubsha-match-the-last-commit-on-my-pull-request-53lh) (dev.to LearningPathX、マージコミットでだけ落ちるテストのローカル再現) ※2026-12-24に実際にfetch成功
+
+**バージョン**: GitHub Actions（`pull_request` イベント）
+**確信度**: 高（GitHub 公式 docs + 異なる著者の 2 記事）
+**最終更新**: 2026-12-24
+
+---

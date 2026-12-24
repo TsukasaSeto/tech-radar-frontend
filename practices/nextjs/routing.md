@@ -1014,3 +1014,82 @@ export async function POST(request: Request) {
 **最終更新**: 2026-12-23
 
 ---
+
+### 17. シークレットで守る Route Handler（Cron など）は、環境変数が未設定なら先に拒否し、「未設定の環境でも 401 になる」ことをテストする
+
+`` authorization !== `Bearer ${process.env.CRON_SECRET}` `` だけの比較は、`CRON_SECRET` が無い環境で期待値が文字列 `Bearer undefined` になり、それを送れば通る。シークレットの有無を条件の先頭で確かめ、無ければ拒否する。
+ヘッダーなしのリクエストは 401 になるので、手元で軽く試しただけでは気づけない。設定が欠けた状態のテストを必ず入れる。
+
+**根拠**:
+- Vercel 公式 docs の Cron の例は `!cronSecret ||` を先に置き、`CRON_SECRET` が無い場合も拒否するよう求めている
+- シークレットの未設定は、新しいプレビュー環境や、手順を飛ばしたセルフホスト環境で起こりうる
+- `token !== process.env.API_KEY` の形も、未設定かつヘッダーなしなら `undefined !== undefined` が偽になり、認証なしで通る
+- 比較は、両辺をハッシュ化して長さを揃えてから `timingSafeEqual` に渡すと定数時間になる
+
+**コード例**:
+```ts
+// app/api/cron/route.ts
+import { createHash, timingSafeEqual } from 'node:crypto';
+
+const digest = (value: string) => createHash('sha256').update(value).digest();
+
+// Good: ヘッダーかシークレットが無ければ、比較する前に拒否する
+function isAuthorized(header: string | null, secret: string | undefined) {
+  if (!header || !secret) return false;
+  return timingSafeEqual(digest(header), digest(`Bearer ${secret}`));
+}
+
+export async function GET(request: Request) {
+  if (!isAuthorized(request.headers.get('authorization'), process.env.CRON_SECRET)) {
+    return new Response('Unauthorized', { status: 401 });
+  }
+  // ... ジョブ本体
+  return Response.json({ ok: true });
+}
+
+// Bad: CRON_SECRET が無い環境では "Bearer undefined" で通る
+// if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+//   return new Response('Unauthorized', { status: 401 });
+// }
+```
+
+```ts
+// app/api/cron/route.test.ts（Vitest）
+import { afterEach, expect, test, vi } from 'vitest';
+import { GET } from './route';
+
+afterEach(() => vi.unstubAllEnvs());
+
+test.each([undefined, 'Bearer undefined', 'Bearer wrong'])(
+  'シークレット未設定なら %s を拒否する',
+  async (authorization) => {
+    vi.stubEnv('CRON_SECRET', undefined);
+    const headers: HeadersInit = authorization ? { authorization } : {};
+    const res = await GET(new Request('http://localhost/api/cron', { headers }));
+    expect(res.status).toBe(401);
+  },
+);
+```
+
+**アンチパターン**:
+- 非同期の認証関数を `await` せずに呼ぶ（例外は未処理の Promise になり、続く書き込みは止まらない。typescript-eslint の `no-floating-promises` で検出する）
+- 認証を `try` の中に入れ、`catch` で下書き保存などの書き込みをする（認証エラーでも `catch` に来る）
+- `if (process.env.VERCEL === '1')` のときだけ検証する（ほかのホストでは検証が無くなる）
+
+**出典引用**:
+> "In your handler, reject requests if CRON_SECRET is missing or the header doesn't match."
+> ([Managing Cron Jobs](https://vercel.com/docs/cron-jobs/manage-cron-jobs), セクション "Securing cron jobs") ※2026-12-24に実際にfetch成功
+
+> "変数がないとき、期待値は Bearer undefined という文字列そのものになります。"
+> ([認証チェックは書いてある。それでも全員が通れる: API ルートがフェイルオープンする 6 つの形](https://qiita.com/manhnv/items/a02000618cda063b847e), セクション "1. シークレットが設定されていない") ※2026-12-24に実際にfetch成功
+
+**出典**:
+- [Managing Cron Jobs](https://vercel.com/docs/cron-jobs/manage-cron-jobs) (Vercel 公式、`CRON_SECRET` の検証例) ※2026-12-24に実際にfetch成功
+- [no-floating-promises](https://typescript-eslint.io/rules/no-floating-promises/) (typescript-eslint 公式、`await` 忘れの検出。リポジトリの原稿で確認) ※2026-12-24に実際にfetch成功
+- [認証チェックは書いてある。それでも全員が通れる: API ルートがフェイルオープンする 6 つの形](https://qiita.com/manhnv/items/a02000618cda063b847e) (Qiita manhnv、認証なしで通る 6 つの形と未設定時のテスト。静的解析ツール AuthWarden の開発者による記事) ※2026-12-24に実際にfetch成功
+
+**バージョン**: Next.js App Router（Route Handlers）
+**確信度**: 高（未設定時の拒否は Vercel 公式。ハンドラーの応答は Node.js 22 で確認）
+**最終更新**: 2026-12-24
+
+---

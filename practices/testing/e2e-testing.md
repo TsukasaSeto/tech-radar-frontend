@@ -291,6 +291,7 @@ test('商品をカートに追加して購入できる', async ({ page }) => {
 - `page.click(selector)` ではなく `page.getByRole('button', { name: '保存' }).click()` のような Locator API を使う（`page.click()` は公式で非推奨）。actionability（visible・enabled・stable などの自動待機）はどちらも行うので、違いはそこではない。Locator は操作のたびに要素を取り直し（再解決）、複数の要素に一致するとエラーにする（strict）ため、再描画で要素が差し替わる SPA や、意図しない要素を押す取り違えに強い。セレクタは CSS クラスではなくロールで書く（#1 の方針）。記事では Locator への移行などで成功率が 72% → 99.5% に改善したと報告されている
 - ハイドレーション前のクリックは Locator にしても防げない（enabled なボタンはイベントハンドラの登録前でも押せる）。準備が整うまでボタンを disabled にしておくか、準備完了を示す表示を `expect(...).toBeVisible()` などで待ってから操作する
 - `page.route()` で外部 API をモックすると「実サーバーの応答タイミングによるフレーキー」が 8% → 1.2% に低下する（実測値）
+- モックの応答は、本物の API が応答の検証に使うスキーマで検証してから返す。形がずれたモックは画面をエラー表示にするだけで、テストは落ちないことがある。モックで撮った基準画像に「並び順の更新に失敗しました」が写ったまま正解として残っていた事例が報告されている。想定外の API を `{ success: true }` で埋める catch-all も同じ見落としを生むので、未定義の API は失敗させる。`route` のハンドラーで投げた例外は実行中のテストの失敗になる（Playwright 1.63 で確認）。省略可能な項目の名前違いは検証を通るため、そこまで止めるなら `z.strictObject` のように未知の項目を拒む
 
 **コード例**:
 ```ts
@@ -361,6 +362,22 @@ test('ユーザー情報が表示される', async ({ page }) => {
 });
 ```
 
+**モックの応答を本物のスキーマで検証する**:
+```ts
+import type { Route } from '@playwright/test';
+import type { ZodType } from 'zod';
+
+// schema には、テスト用に書き直したものではなく API 側と共有しているスキーマを渡す
+export async function fulfillMock(route: Route, schema: ZodType, body: unknown) {
+  const result = schema.safeParse(body);
+  if (!result.success) {
+    const req = route.request();
+    throw new Error(`モックが API の形と合わない: ${req.method()} ${req.url()}\n${result.error.message}`);
+  }
+  await route.fulfill({ json: body });
+}
+```
+
 **出典**:
 - [Playwright Docs: Fixtures](https://playwright.dev/docs/test-fixtures) (Playwright公式)
 - [Playwright Docs: Authentication](https://playwright.dev/docs/auth) (Playwright公式)
@@ -368,6 +385,9 @@ test('ユーザー情報が表示される', async ({ page }) => {
 - [Playwright導入で地獄を見た話 - 本番運用までに踏んだ罠と解決策](https://zenn.dev/devex12/articles/playwright-e2e-testing-guide) (Zenn devex12、Locator API と page.route() の実測改善値) ※2026-06-15 fetch
 - [Playwright API: Page.click](https://playwright.dev/docs/api/class-page#page-click) (Playwright公式、"Discouraged: Use locator-based locator.click() instead."、`page.click()` も actionability チェックを行う) ※2026-10-25 確認
 - [Playwright Docs: Auto-waiting](https://playwright.dev/docs/actionability) (Playwright公式、Enabled / Stable / Receives Events の定義) ※2026-10-25 確認
+- [なぜ Playwright のモックを本物の API のスキーマで検証するのか](https://qiita.com/YujiNaramoto/items/127462b39b0fd9947ce0) (Qiita YujiNaramoto、基準画像にエラー画面が入った原因と、モックを本物のスキーマで検証する関数) ※2026-12-24に実際にfetch成功
+  > "画面は応答をそのとおりに描いただけで、ずれていたのはモックの応答の形でした。"
+  > (セクション "背景: テストは通るのに、画面は失敗していた")
 
 **出典引用**:
 > "Locator API を使え。page.click() ではなく page.locator().click() を使うだけで大半の問題は解決する。"
@@ -375,7 +395,7 @@ test('ユーザー情報が表示される', async ({ page }) => {
 
 **バージョン**: Playwright 1.40+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-24
 
 ---
 

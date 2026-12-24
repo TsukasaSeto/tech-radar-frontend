@@ -1190,6 +1190,7 @@ exit 1
 - **`claude -w … -p` の worktree はロックが残る**: 公式 worktrees docs によると、`-p` の非対話実行には終了時の確認が無いため Claude は worktree を片付けず、作成時に取った `git worktree lock` も後のセッションの stale-lock sweep まで残る。ロック中は `git worktree remove` も `prune` も断られる。無人で `-w -p` を回すなら `-w <名前>` で名前を固定し、実行後に `git worktree unlock` → `git worktree remove` → `git branch -d worktree-<名前>` を続けて流す（2.1.330 / Windows 11 で終了コード 0 のままロックが残り、プロセス終了済み pid のロックだけ外すスクリプトで片付けたと報告されている）
 - **サブエージェントの worktree は「起動時の cwd のリポジトリ」の「既定ブランチ」から切られる**: 公式 worktrees docs によると、サブエージェントの worktree は `--worktree` と同じ起点ブランチを使い、`worktree.baseRef` を `"head"` にしない限りリポジトリの既定ブランチから切られる（作業中ブランチや未 push の commit は入らない。`worktree.baseRef` にブランチ名は指定できない）。また、セッション内の Bash の `cd` で cwd が別リポジトリに移ったまま `isolation: "worktree"` のサブエージェントを起動すると、worktree がそちらのリポジトリに作られたと報告されている。複数リポジトリを行き来するセッションでは起動直前に `cd` と `git rev-parse --show-toplevel` で対象リポジトリを確かめ、公式の推奨どおり `.claude/worktrees/` を `.gitignore` に入れて誤 commit を防ぐ
 - **worktree ごとに開発サーバーを同時に動かすときのポート衝突**: ポート番号をずらす代わりに、待ち受けるアドレスを `127.0.0.1` / `127.0.0.2` のように worktree ごとに変える方法が報告されている（ナレッジワーク）。どの worktree でも同じポート番号が同じサービスを指すので、設定を書き換えずに済み、エージェントが並行して動作確認しても互いの環境を壊さない。macOS では 2 つ目以降のアドレスをループバックインターフェースに別名として追加する必要がある
+- **`.worktreeinclude` で配った `.env` は、作成時点のコピーとして残る**: 公式 worktrees docs によると、`.worktreeinclude` に一致し、かつ gitignore 済みのファイルだけが、Claude が作る worktree へコピーされる（手で `git worktree add` した場合や `WorktreeCreate` hook で置き換えた場合は対象外）。同じ名前を `--worktree` に渡すと既存の worktree が開かれる。2.1.353 の検証では、元の `.env` を書き換えて同じ名前で開き直しても、コピーは古い値のままだったと報告されている。鍵をローテーションしたら worktree を作り直すか、コピーも更新する。`-p` で残った worktree には `.env` も残り、リポジトリのフォルダを `tar` で固めるとアーカイブに入るので、`find .claude/worktrees -name '.env*'` で棚卸しする
 
 **コード例**:
 ```bash
@@ -1317,10 +1318,16 @@ exit 0
 - [git worktree friendly なローカル開発環境を構築した話](https://zenn.dev/knowledgework/articles/0cca970794f91c) (ナレッジワーク、worktree ごとの環境をループバックアドレスで分け、エージェントの動作確認に使う構成) ※2026-12-23に実際にfetch成功
   > "127 で始まるアドレスはどれも自分のマシンを指すループバックアドレスで、アドレスが違えば同じポート番号でも別々に待ち受けられます。"
   > (セクション "worktree ごとの環境を、1 台で複数同時に動かす")
+- [Run parallel sessions with Git worktrees](https://code.claude.com/docs/en/worktrees) (Claude Code 公式 docs、`.worktreeinclude` の対象と、同じ名前を再利用したときの動作) ※2026-12-24に実際にfetch成功
+  > "Only files that match a pattern and are also gitignored are copied, so tracked files are never duplicated."
+  > (セクション "Copy gitignored files into worktrees")
+- [Claude Code の --worktree は .worktreeinclude に書いた .env を .claude/worktrees にコピーする](https://qiita.com/supportapp3/items/e516465efdd4c1df1426) (Qiita supportapp3、2.1.353 / Linux でコピーの残り方・古い値・アーカイブへの混入を確認) ※2026-12-24に実際にfetch成功
+  > "既存の worktree 側のコピーは書き換え前の値のままでした。"
+  > (セクション "4. 元の .env を書き換えたあと、既存の worktree のコピーはどうなるか")
 
 **バージョン**: Claude Code + Git（全バージョン共通。`-w -p` のロック残りは 2.1.330 で報告）
 **確信度**: 中
-**最終更新**: 2026-12-23
+**最終更新**: 2026-12-24
 
 ---
 
@@ -1472,6 +1479,7 @@ hooks はイベント種別ごとに「何を目的にするか」を層で分�
 - **hook の `matcher` を特定ツール（例: `Write|Edit`）に絞ると、AI が別ツール（`Bash`）を選んだ場合にルールが一切届かない**: 25 回の CLAUDE.md 単体指示は全 25 回遵守されたのに対し、同じ一文を `Write|Edit` にマッチする hook へ移した途端、AI が `Bash` 経由で目的を達成した 5 回すべてで hook が発火せず届かなかった実測がある（exit code は 0 のまま、エラー表示なし）。この実測は PostToolUse で指示文を差し込む方式（exit 0）での結果で、PostToolUse はツールの実行後に発火するため、差し込んだ指示はすでに行われた操作を止められず、どのツールを選ぶかという初動の判断にも効かない。一方、PreToolUse hook は `permissionDecision: "deny"` か exit code 2 を返せばツール呼び出しを実行前にブロックできる（公式 hooks リファレンス）。禁止したい操作は PreToolUse で止め、`matcher` は `Bash` などの迂回経路まで含めて設定する。初動のツール選択に影響させたい方針は CLAUDE.md 側に置く。逆向きの迂回も起きる: `matcher: "Bash"` だけのブロック用 PreToolUse hook では、`Write` ツールで同じファイルを作る操作が 3 回中 2 回素通りし、`matcher: "Bash|Write"` に広げると 0 回になった実測がある。素通りした操作は「成功・エラーなし・終了コード 0」で返るため、ログだけでは迂回に気づきにくい（matcher の迂回はこのルールを正本とし、Rule #9 からはここを参照する）
 - `Stop` フックで終了を止めるときは、問題の明細も stderr に出す。公式 hooks リファレンスでは、stdout が JSON でない（プレーンテキストか空の）フックが exit 2 で終わると「Blocking error. Your stderr is the reason」となり、Claude に渡る理由は stderr だけになる。明細を stdout、件数だけを stderr に出していた Stop フックでは、Claude に届いていたのは件数の 1 行だけだったと報告されている（人が端末で実行すると両方が同じ画面に出るため気づきにくい）。作成時に `bash hook.sh >out.txt 2>err.txt; echo "exit=$?"` のように出力先を分けて確かめる。Claude だけでは直せない条件（人が用意するファイルが要るなど）で止め続けないよう、入力の `stop_hook_active` が `true` なら差し戻さずに exit 0 するか、Rule #21 の例のように差し戻した回数を数えて打ち切る。公式の 8 回連続継続の上限（`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` で変更可）は Claude がツールを呼ぶたびに数え直されるので、差し戻されるたびにファイルを読み直すなどツールを呼んでいると届かない。止める手段として当てにしない
 - **`PermissionRequest` フックでは exit 2 も拒否にならない**: 公式 hooks リファレンスの「Exit code 2 behavior per event」表で `PermissionRequest` は「Can block? No」とされ、exit 2 は判定として読まれない。拒否するには exit 0 で `hookSpecificOutput.decision.behavior: "deny"` を返す。`PreToolUse` 用に書いた「stderr + exit 2」のガードを `PermissionRequest` に流用すると、要求は拒否されずに通常の許可フローへ進む。`PreToolUse` は承認の要否に関係なく全ツール呼び出しで発火し、`PermissionRequest` は許可を求める直前だけ発火するので、必ず止めたい操作は `PreToolUse` 側に置く
+- **`claude -p` でも hooks は動く前提で設計する**: 公式 docs によると、`--bare` を付けない `claude -p` は対話セッションと同じ hooks を読み込む。許可を求めるはずの呼び出しは拒否されるが、`PermissionRequest` hook が許可を返せば通るので、対話用に書いた自動承認の hook を CI に持ち込まない。`SessionEnd` hook の既定のタイムアウトは 1.5 秒なので、ログ送信などは hook 側の `timeout` を延ばす。2.1.326 / Windows 11 で 6 回測った記事では、拒否された Write でも `PermissionRequest` が発火し、`--include-hook-events` の出力には `InstructionsLoaded` と `SessionEnd` が出なかった（どちらも実際には発火していた）。発火の確認は stream だけに頼らず、hook 自身にログを書かせる
 
 **フック層の分担**:
 | 層 | イベント | 目的 | 同期実行時の `exit 2` | `async: true` |
@@ -1678,10 +1686,19 @@ sys.exit(0)  # 問題がなければ何も返さず終了を許す
   > "知らせるだけのフックをasyncにする、が基本の処置です。"
   > (セクション "手元で分かったこと")
 - [Hooks reference — Run hooks in the background](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background) (Claude Code 公式 docs、`async` は `type: "command"` のみ・バックグラウンドフックは判定を返せない) ※2026-12-13に実際にfetch成功
+- [Hooks reference — PermissionRequest / SessionEnd](https://code.claude.com/docs/en/hooks#permissionrequest) (Claude Code 公式 docs、`-p` で許可待ちになる呼び出しの扱いと `SessionEnd` の既定タイムアウト) ※2026-12-24に実際にfetch成功
+  > "A call that would prompt you is denied there unless something approves it, such as a PermissionRequest hook."
+  > (セクション "PermissionRequest")
+  > "SessionEnd hooks have a default timeout of 1.5 seconds."
+  > (セクション "SessionEnd input")
+- [Run Claude Code programmatically](https://code.claude.com/docs/en/headless) (Claude Code 公式 docs、`--bare` なしの `-p` は対話セッションと同じ hooks を読み込む) ※2026-12-24に実際にfetch成功
+- [Claude Code の hooks を claude -p で実測: PermissionRequest・SessionEnd も発火](https://zenn.dev/yorusuzu/articles/claude-code-p-hooks-events) (Zenn yorusuzu、19 イベントを登録した 6 回の実測) ※2026-12-24に実際にfetch成功
+  > "stream だけで hook の発火を数えると、数え落とす場合があります"
+  > (セクション "8. -p で hooks を使うときのチェックリスト")
 
 **バージョン**: Claude Code（全バージョン共通。`onFailure` は v2.1.295+）
 **確信度**: 高
-**最終更新**: 2026-12-13
+**最終更新**: 2026-12-24
 
 ---
 
