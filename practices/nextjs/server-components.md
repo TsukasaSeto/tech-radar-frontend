@@ -113,6 +113,7 @@ Server Components から Client Components への props は、React がシリア
 **根拠**:
 - Server と Client の境界を越えるデータは React によってシリアライズされる
 - シリアライズできない値を渡すとエラーになる
+- 渡せる値でも、渡した量がそのまま転送量になる。Next.js 公式 docs によると props は RSC Payload にシリアライズされ、初回はページの HTML に埋め込まれる。Client Component の中で `.slice(0, 10)` しても表示が減るだけで、props に渡した全件は届く。3,265 件の一覧を Next.js 15.5 で比べた記事では、全件を渡して Client 側で `slice` すると RSC Payload は約 1.9MB のまま、Server 側で 10 件に絞って残りを API で取ると約 14KB になったと報告されている。大きな一覧は、初期表示分と集計だけを props で渡し、絞り込み・検索・追加読み込みはサーバーに問い合わせる
 - **よくある誤解**: `Event handlers cannot be passed to Client Component props` エラーが出た際、受け取り側の Client Component に既に `'use client'` を付けているのに直らないケースがある。原因はコンポーネントではなく、渡している**関数がどこで生成されたか**。Server Component の中で定義したインライン関数（`onClick={() => ...}`）はその時点で「サーバー側の値」であり、`'use client'` は境界を越えた後の話でしかない。「文字に書き起こせる値だけが渡せる」と覚え、関数は Client Component 側で定義するか Server Actions（`'use server'`）にする
 
 **コード例**:
@@ -137,6 +138,18 @@ export default async function Page() {
     </form>
   );
 }
+```
+
+```tsx
+// Bad: 全件を渡して Client 側で絞る（表示は 10 件でも、全件が HTML に埋め込まれる）
+<SchoolList items={allSchools} /> // 中で items.slice(0, 10)
+
+// Good: Server 側で絞り、選択肢に必要な集計だけを添える
+<SchoolList
+  initialItems={allSchools.slice(0, 10)}
+  totalCount={allSchools.length}
+  prefectureCounts={countByPrefecture(allSchools)}
+/>
 ```
 
 **境界を越えられる値・越えられない値（React 公式の一覧）**:
@@ -205,10 +218,15 @@ async function ProductPage({ id }: { id: string }) {
 - [React Docs: Server Components - Serialization](https://react.dev/reference/rsc/server-components#serializable-types) (React公式)
 - [React Docs: 'use client' — Serializable types returned by Server Components](https://react.dev/reference/rsc/use-client#serializable-types) (React 公式、Server から Client へ渡せる型と渡せない型の一覧) ※2026-10-25 確認
 - [「Event handlers cannot be passed to Client Component props」は 'use client' を付けても直らない](https://qiita.com/kai_kou/items/31edab0b35b2ce93f1e1) (Qiita、'use client' を付けても直らない理由と2つの修正方法の実機検証) ※2026-08-19 fetch
+- [Server and Client Components](https://nextjs.org/docs/app/getting-started/server-and-client-components) (Next.js 公式、props は RSC Payload として HTML に埋め込まれるため、使うフィールドだけを渡す) ※2026-12-24に実際にfetch成功
+  > "Pass Client Components only the fields they use"
+- [Next.js App Routerで3,265件のリストを「初期10件表示」にしたらHTMLが4.9MBになった話](https://zenn.dev/anycode/articles/1ac204b1bb1f33) (Zenn Anycode、CSS で隠す / Client 側で `slice` / Server 側で絞る の 3 通りの実測と再現コード) ※2026-12-24に実際にfetch成功
+  > "JSX側で .slice(0, 10) しただけでは通信量はほとんど減りません。"
+  > (セクション "はじめに")
 
 **バージョン**: Next.js 13+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-24
 
 ---
 

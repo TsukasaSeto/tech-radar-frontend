@@ -11,6 +11,7 @@ Next.js の App Router、Server Components、Server Actions、ルーティング
 - `server-actions.md` - Server Actions の活用
 - `middleware.md` - Proxy（旧 Middleware、v16 の `proxy.ts`）の運用
 - `security-headers.md` - `headers()` API による静的セキュリティヘッダー設定（静的ヘッダーの値の正本。CSP は `../security/csp.md`）と Route Handler の CORS
+- `self-hosting.md` - Vercel 以外で動かすときのサーバープロセスの設定（keep-alive など）
 - `../architecture/data-access-layer.md` - DAL（データアクセスの単一出入り口）
 
 ## 設計判断の優先順位

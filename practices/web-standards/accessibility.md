@@ -206,6 +206,7 @@ DOM を変えずに読み上げだけ起こしたい通知には `ariaNotify()` 
 - ライブリージョンはページ初期読み込み時から DOM に存在させ、後から追加しない（追加されたリージョンは無視するブラウザがある）
 - AIチャットのようなトークンストリーミングUIでは、生成中に逐次通知すると読み上げが連続で中断される。ストリーミング中は `aria-live` の通知を抑制し、生成完了時にまとめて1回だけ知らせる設計にする（`role="log"` も長い会話ログの継続的更新に有効）
 - DOM を変えずに読み上げだけ起こしたい通知（保存完了など）は `Element.ariaNotify()` / `Document.ariaNotify()` を使える（2026-09-14 に Baseline Newly available。Chrome / Edge 141・Firefox 150・Safari 27）。`priority: 'high'` は `assertive`、既定の `'normal'` は `polite` に相当するが、`aria-live` の通知のほうが優先され、複数の通知が順に読まれる保証はなく、`aria-notify` Permissions Policy で止められると黙って失敗する。Baseline 以前のブラウザも対象なら機能検出して、常設のライブリージョンにフォールバックする
+- 一覧の絞り込みでは、件数の通知とあわせてフォーカスの行き先も決める。絞り込みボタンを、差し替える一覧の外側に置けば、一覧を再描画してもフォーカスは `<body>` に落ちない。「条件をクリア」のように押すと消えるボタンは、消す前に残る要素へフォーカスを移す。操作していた要素が残るなら、結果の一覧へフォーカスを動かさず通知だけにする（続けて条件を変える人を操作の途中で連れ出してしまうため）
 
 **コード例**:
 ```tsx
@@ -292,6 +293,9 @@ function EmailField() {
 - [Making AI Chatbots Accessible for Screen Reader Users: A Developer Guide](https://medium.com/@marketing_58999/making-ai-chatbots-accessible-for-screen-reader-users-a-developer-guide-8f77a92407d5) (Medium、`role="log"` ライブリージョン・ストリーミング中の通知抑制と完了時の一括通知・NVDA/JAWS/VoiceOverでの実機検証) ※2026-07-29に実際にfetch成功
 - [Element: ariaNotify() method](https://developer.mozilla.org/en-US/docs/Web/API/Element/ariaNotify) (MDN、ライブリージョンとの違い・priority の対応・Baseline 2026-09-14・Permissions Policy) ※2026-11-11 fetch
 - [Bye, live regions. Hello, ariaNotify()](https://dev.to/micaavigliano/bye-live-regions-hello-arianotify-3843) (DEV Community、ライブリージョンとの対応表と使い分け。ライブリージョンを置き換える段階ではないとの指摘) ※2026-11-11 fetch
+- [Focus Management After Filtering: Announcing Results Without Losing the User's Place](https://dev.to/jadeitenotes/focus-management-after-filtering-announcing-results-without-losing-the-users-place-3gp8) (dev.to Ryan Harvey、絞り込み後の件数通知とフォーカスの扱い) ※2026-12-24に実際にfetch成功
+  > "Move focus only when the control the user was operating is going away; otherwise leave it alone and use the live region."
+  > (セクション "Do not steal focus on every update")
 
 > "An ARIA live region tells the browser to announce dynamic content changes to assistive technology."
 > ([Making AI Chatbots Accessible for Screen Reader Users: A Developer Guide](https://medium.com/@marketing_58999/making-ai-chatbots-accessible-for-screen-reader-users-a-developer-guide-8f77a92407d5), セクション "ARIA Live Regions") ※2026-07-29に実際にfetch成功
@@ -304,7 +308,7 @@ function EmailField() {
 
 **バージョン**: ARIA 1.2 / すべてのモダンブラウザ（`ariaNotify()` は Baseline 2026: Chrome / Edge 141+, Firefox 150+, Safari 27+）
 **確信度**: 高
-**最終更新**: 2026-11-11
+**最終更新**: 2026-12-24
 
 ---
 
