@@ -452,7 +452,8 @@ Cache Poisoning を利用して本番環境を汚染される（「PR を出し�
 - CI cache はワークフロー間で共有されるため、悪意あるコードがキャッシュを汚染→後続ビルドに混入
 - npm supply chain 攻撃解説（Zenn 2026-05-15）でも「GitHub Actions の `pull_request_target` を避けるべき」と明記
 - OWASP GitHub Actions Security Cheat Sheet でも同パターンを危険と指摘
-- 2026-12-02 から、Actions のイベントポリシーを持たない公開リポジトリでは GitHub の既定ポリシーが `pull_request_target` のワークフローをブロックする（公式 docs。GA 前から既定ポリシーの対象だったリポジトリで enforce。private / internal は対象外と報告されている）。ブロックされた run はジョブが始まらず Startup failure になると報告されている。`pull_request` へ書き換える前に、本当に `pull_request_target` が必要か（ラベル付け・コメントなどフォークのコードを実行しない用途か）を判断し、残すなら明示的に許可するイベントポリシーを作る。policy insights で影響する run を確認できる。同イベントの run はデフォルトブランチのキャッシュを読み取り専用で扱う（公式）
+- 2026-12-02 から、Actions のイベントポリシーを持たない公開リポジトリでは GitHub の既定ポリシーが `pull_request_target` のワークフローをブロックする（公式 docs。GA 前から既定ポリシーの対象だったリポジトリで enforce。private / internal は対象外と報告されている）。ブロックされた run はジョブが始まらず Startup failure になると報告されている。`pull_request` へ書き換える前に、本当に `pull_request_target` が必要か（ラベル付け・コメントなどフォークのコードを実行しない用途か）を判断し、残すなら明示的に許可するイベントポリシーを作る。policy insights で影響する run を確認できる。許可するときは `pull_request_target` をリポジトリ全体に開けず、ポリシーの対象を監査済みのワークフローファイルだけに絞る（公式: ポリシーは特定のワークフローのパスに限定できる）。同イベントの run はデフォルトブランチのキャッシュを読み取り専用で扱う（公式）
+- `actions/checkout` v7 が既定で拒否するのは、フォーク PR の ref を `actions/checkout` で取得する場合だけ。`run:` の `git fetch` / `gh pr checkout` や、フォークの run が上げた artifact の実行は対象外（公式）。`pull_request_target`・`workflow_run`・`issue_comment` のワークフローは `run:` の中身もレビューする
 - Grafana Labs の実インシデント（2026-05）では単一のアクセストークン奪取からリポジトリ全体が流出した。攻撃者が狙うのは「コード本体」ではなく「コードに触れる権限を持ったトークン」であり、`GITHUB_TOKEN` の過剰な権限付与・長期間有効な PAT・サードパーティ Action の未ピン留めが複合的な侵害経路になる
 
 **危険なパターン（避けること）**:
@@ -592,6 +593,7 @@ jobs:
 
 **チェックリスト**:
 - [ ] `pull_request_target` を使っている場合、フォーク checkout をしていないか確認
+- [ ] 特権を持つワークフローの `run:` で `gh pr checkout` / `git fetch origin pull/...` を使っていないか
 - [ ] secrets を使う処理は `workflow_run` トリガーで artifact 経由にしているか
 - [ ] Renovate/Dependabot の PR ワークフローは `pull_request` トリガーか
 - [ ] `GITHUB_TOKEN` のデフォルト権限をリポジトリ設定で `read-only` に制限しているか
@@ -631,10 +633,16 @@ jobs:
 - [【期限あり】年末年始までに確認したい GitHub の変更 12 件：pull_request_target・code review 課金・モデルルール廃止ほか](https://qiita.com/shahin0809/items/5a80b542d256cc2f0bae) (Qiita shahin0809、公開リポジトリでの Startup failure の再現と、`pull_request` に書き換えず許可ポリシーで残した OSS の判断例) ※2026-12-06 fetch
   > "GitHub restricts pull_request_target on public repositories by default. To allow the event trigger, configure an Actions policy."
   > (セクション "実際に何が起きているのか（OSS の現場）")
+- [Governing execution of GitHub Actions workflows](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution) (GitHub 公式 docs、ポリシーを特定のワークフローのパスに限定できること) ※2026-12-25に実際にfetch成功
+  > "You can scope policies to specific workflow paths or required workflows."
+  > (セクション "Preparing to add protections")
+- [How to Migrate Off GitHub Actions pull_request_target Now That Public Repos Block It](https://dev.to/mango7777/how-to-migrate-off-github-actions-pullrequesttarget-now-that-public-repos-block-it-3ebp) (dev.to Mango Developer、用途別の移行先・ファイル単位の許可・`actions/checkout` v7 が拒否しない経路) ※2026-12-25に実際にfetch成功
+  > "actions/checkout cannot intercept it"
+  > (セクション "Step 5: Understand actions/checkout v7 and the Remaining Escape Hatches")
 
 **バージョン**: GitHub Actions / actions/checkout v7 / anthropics/claude-code-action v1
 **確信度**: 高
-**最終更新**: 2026-12-06
+**最終更新**: 2026-12-25
 
 ---
 

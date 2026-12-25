@@ -514,7 +514,7 @@ MDN が示すとおり、非推奨の `keyCode` が `229` であることも合�
 
 **根拠**:
 - MDN: `compositionend` が `keydown` より前に発火する場合があり、そのとき `isComposing` は `false` だが `keyCode` は `229` のままなので、非推奨でも `keyCode` も確認するのがよいとされている
-- macOS の Safari（WebKit）では確定の Enter の `keydown` が `compositionend` の後に `isComposing: false` で届くと報告されている。WebKit で順序を直す修正が一度入った後に既定で無効へ戻されたとされ、修正済みの Safari が出ても古い Safari の利用者は残る
+- macOS の Safari（WebKit）では確定の Enter の `keydown` が `compositionend` の後に `isComposing: false` で届くと報告されている。WebKit で順序を直す修正が一度入った後に既定で無効へ戻されたとされ、修正済みの Safari が出ても古い Safari の利用者は残る。Safari 27.3 での実測（2026-12、macOS 標準の日本語入力と Meltype）でも、`isComposing` だけの判定では確定の Enter で送信され、`keyCode === 229` を併用すると送信されなかった
 - 古いコードが `event.keyCode === 13` で Enter を判定していた場合、IME の Enter は `229` になるため結果的に誤送信していなかった。`event.key === "Enter"` へリファクタリングするときに IME 判定を足さないと退行する、と報告されている
 
 **コード例**:
@@ -562,10 +562,13 @@ textarea.addEventListener("keydown", (event) => {
 **出典**:
 - [Element: keydown event - MDN](https://developer.mozilla.org/en-US/docs/Web/API/Element/keydown_event) (MDN、IME 合成中の `keydown` を無視する `event.isComposing || event.keyCode === 229` の例) ※2026-12-07 fetch
 - [Safariで日本語変換を確定するEnterが送信になるので、isComposingに加えてkeyCode 229で止める](https://zenn.dev/nadarakainc/articles/aa194aef79516e) (Zenn、Safari のイベント順序と WebKit Bugzilla の経緯、`keyCode === 13` からのリファクタリングでの退行、`compositionend` 時刻による代替判定) ※2026-12-07 fetch
+- [Modern Web Guidance を入れても、Claude Code が作るページの動きは変わらなかった](https://zenn.dev/annrie/articles/modern-web-guidance-claude-code) (Zenn annrie、Chrome 159 と Safari 27.3 でのイベント順の実測。WebKit の修正は 2026-06 に取り消されたと報告) ※2026-12-25に実際にfetch成功
+  > "手元の Safari 27.3 では isComposing を見るだけでは防げませんでした"
+  > (冒頭)
 
 **バージョン**: 全モダンブラウザ（`KeyboardEvent.isComposing` / `keyCode`。`keyCode` は非推奨だが IME 判定のために残す）
-**確信度**: 高（判定方法は MDN。Safari の順序と WebKit の修正状況は単一記事の報告）
-**最終更新**: 2026-12-07
+**確信度**: 高（判定方法は MDN。Safari の順序は 2 記事の報告、WebKit の修正状況は記事の報告）
+**最終更新**: 2026-12-25
 
 ---
 

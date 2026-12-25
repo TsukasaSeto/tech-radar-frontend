@@ -631,3 +631,59 @@ new Intl.DurationFormat('en').format({ hours: -1, minutes: 30 }); // 符号が�
 **バージョン**: Baseline Newly available（2025-03-04。Chrome / Edge 129+、Firefox 136+、Safari 16.4+）、サーバー側は Node.js 23+、TypeScript 6.0+（`lib: es2025` 以降）
 **確信度**: 高（API の仕様・対応状況は MDN と browser-compat-data、型定義は TypeScript 公式リポジトリ。単位名の誤り・小数・符号混在の具体的な挙動は個人記事の検証）
 **最終更新**: 2026-11-28
+
+---
+
+### 7. 電話番号などの数字入力は `replace(/\D/g, '')` で消す前に ASCII の数字へ変換し、空になったら値なしとして扱う
+
+JavaScript の `\d` は `[0-9]` だけに一致する。アラビア文字圏の数字（`٠١٢` / `۰۱۲`）や全角数字（`０１２`）は `\D` 側に入るため、「数字以外を消す」処理で番号ごと消え、例外も出ない。
+数字を ASCII に変換してから記号を取り除き、空文字になった場合は保存・送信・ハッシュ化をしない。
+
+**根拠**:
+- MDN: `\d` は `[0-9]` と同じ。`\D` はその補集合なので、ASCII 以外の数字はすべて取り除かれる
+- 空文字の SHA-256 は形の正しい値（`e3b0c442…`）になる。確かめずにハッシュ化すると、別々の利用者に同じ値が付く（記事は広告のコンバージョン送信を例に挙げている）
+- 全角数字は `normalize('NFKC')` で ASCII になるが、アラビア文字圏の数字は変わらないので、対応する言語の範囲を個別に変換する（Node.js 22 で確認）
+- 言語によって壊れ方が違う。Python の `\d` は Unicode の数字にも一致するため、空にはならず元の数字のまま残ると記事は説明している。サーバー側と同じ正規表現でも結果が揃うとは限らない
+
+**コード例**:
+```ts
+// アラビア・インド数字（U+0660〜0669）と拡張アラビア・インド数字（U+06F0〜06F9）は、
+// コードポイントの下位 4 ビットが 0〜9 の値になる
+function toAsciiDigits(input: string): string {
+  return input
+    .normalize('NFKC') // 全角数字 → ASCII
+    .replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) & 0xf));
+}
+
+// Good: 変換してから記号を取り除き、数字が残らなければ null を返す
+export function extractDigits(input: string): string | null {
+  const digits = toAsciiDigits(input).replace(/\D/g, '');
+  return digits === '' ? null : digits;
+}
+
+extractDigits('٠١٠٠١٢٣٤٥٦٧');   // '01001234567'
+extractDigits('０９０-１２３４-５６７８'); // '09012345678'
+
+// Bad: 全桁が消えて '' になり、エラーにもならない
+// '٠١٠٠١٢٣٤٥٦٧'.replace(/\D/g, '');
+```
+
+国番号や先頭の 0 の扱いは国ごとに違う。E.164 への変換は自作せず電話番号用のライブラリに任せ、アラビア文字圏の数字を渡したテストを足す。
+
+**アンチパターン**:
+- テストデータが ASCII の数字だけで、対応ロケールのキーボードで打った数字を試していない
+
+**出典引用**:
+> "Matches any digit character. Equivalent to [0-9]."
+> ([Character class escape - MDN](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Regular_expressions/Character_class_escape), セクション "Description") ※2026-12-25に実際にfetch成功
+
+> "In JavaScript, \d means [0-9] and nothing else, so \D treats every Arabic digit as junk and removes it."
+> ([Why replace(/\D/g, '') erases Arabic phone numbers, and how to hash them for Meta and Google](https://dev.to/ahmed-abdelhamed/why-replacedg-erases-arabic-phone-numbers-and-how-to-hash-them-for-meta-and-google-299), 冒頭) ※2026-12-25に実際にfetch成功
+
+**出典**:
+- [Character class escape - MDN](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Regular_expressions/Character_class_escape) (MDN、`\d` / `\D` の範囲) ※2026-12-25に実際にfetch成功
+- [Why replace(/\D/g, '') erases Arabic phone numbers, and how to hash them for Meta and Google](https://dev.to/ahmed-abdelhamed/why-replacedg-erases-arabic-phone-numbers-and-how-to-hash-them-for-meta-and-google-299) (dev.to AHMED Abd Elhamed、空文字のハッシュが混ざる問題・言語ごとの違い・テストケース) ※2026-12-25に実際にfetch成功
+
+**バージョン**: ECMAScript（全モダンブラウザ / Node.js）
+**確信度**: 中（`\d` の範囲は MDN。変換と空文字の扱いは 1 記事が出典で、コード例は Node.js 22 で確認）
+**最終更新**: 2026-12-25

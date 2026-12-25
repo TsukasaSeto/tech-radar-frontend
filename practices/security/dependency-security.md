@@ -1402,7 +1402,8 @@ Claude Code などの Agent Skills（`SKILL.md` と同梱スクリプト・リ�
 - Claude Code 公式 docs も、プロジェクトのスキルの `allowed-tools` は信頼していないフォルダでの `-p` 実行でも適用され、スキルは自分に広いツール権限を与えうるため、リポジトリに入っているスキルの `allowed-tools` を Claude Code 実行前にレビューするよう求めている（`allowed-tools` の設計は `ai-agent/claude-code.md` #3）
 - ハッシュ一致は「レビュー時から変わっていない」ことしか示さず、レビュー時に安全だったことは保証しない。最小権限での実行と組み合わせる（OWASP）
 - レジストリの掲載順位・インストール数・スキャン評価は安全の根拠にならない。2026-12-21 に JFrog が公表した LeaderboardCoup（Snyk の記事による紹介）では、約 1 万件の偽スキルが公開され、一部は skills.sh のランキング上位に並び、Windows で実行されると情報窃取マルウェアを入れていた。評価はその時点で渡されたファイルへの判定なので、エージェントが実行するマシン上で、実行するファイルそのものを確認する
-- `SKILL.md` は短くもっともらしいまま、同梱の `node_modules` に悪意のあるコードを隠す手口が使われた。正規のスキルが依存を同梱することはほとんどないため、`node_modules` を含むスキルは中身を読むまで導入しない。導入済みの分は `~/.claude/skills`・`.claude/skills`・`.agents/skills`・`.cursor/skills` を棚卸しする。配布元が削除されても、リポジトリにコミットしたコピーは残る（Snyk）
+- `SKILL.md` は短くもっともらしいまま、同梱の `node_modules` に悪意のあるコードを隠す手口が使われた。正規のスキルが依存を同梱することはほとんどないため、`node_modules` を含むスキルは中身を読むまで導入しない。依存のインストールをサンドボックスで行っても、同梱済みのコードはインストールなしで読み込まれるため防げない。中身を読めないなら、パッケージ名と版が意図したものかをスキルの記述とは別に確かめたうえで公式レジストリの版に置き換え、どちらもできなければ使わない（OWASP、2026-12-24 追記）。導入済みの分は `~/.claude/skills`・`.claude/skills`・`.agents/skills`・`.cursor/skills` を棚卸しする。配布元が削除されても、リポジトリにコミットしたコピーは残る（Snyk）
+- レビューは、エージェントが読み込める場所（`.claude/skills` など）に置く前に終える。`SKILL.md` に埋め込まれたコマンドを読み込み時に実行するエージェントがあり、LeaderboardCoup ではマルウェアが実行後に自分のローダーを無害な版で上書きしたため、初回実行の後に見ても見つからない（OWASP）
 
 **コード例**:
 ```bash
@@ -1432,6 +1433,7 @@ curl -fsSL https://example.com/setup.sh | bash
 ```
 
 **アンチパターン**:
+- レビュー前のスキルを `.claude/skills` に直接 clone し、置いた後で中身を確認する
 - スキルを「ただの Markdown」とみなしてレビューせずに導入する（同梱スクリプトや `allowed-tools` がそのまま権限を持つ）
 - スキルをバージョン範囲・ブランチで参照し、更新をレビューなしで取り込む
 - スキル本体だけ固定し、スキルが実行時に取得させる文書やスクリプトを固定・照合しない
@@ -1451,10 +1453,12 @@ curl -fsSL https://example.com/setup.sh | bash
   > (セクション "What you should do now")
   > "A rating on a registry page tells you what a scanner saw in the files it was given at one moment."
   > (セクション "A registry rating is a snapshot")
+- [Add bundled skill dependency guidance to AI Agent Security Cheat Sheet (#3332)](https://github.com/OWASP/CheatSheetSeries/commit/2fc6f8d4ef5a93828c7b89e0d156f3bfcd909682) (OWASP、同梱された依存の扱いとレビューを終える時点。フィードの説明と更新後の本文で確認) ※2026-12-25に実際にfetch成功
+  > "Finish the review before you put the skill where an agent can load it, even if `SKILL.md` calls its scripts a required setup step or a routine check."
 
 **バージョン**: Agent Skills（Claude Code ほか `SKILL.md` 形式のスキル全般）
 **確信度**: 高（OWASP Cheat Sheet。`allowed-tools` の挙動は Claude Code 公式 docs。ハッシュ照合スクリプトは本リポジトリでの実装例）
-**最終更新**: 2026-12-22
+**最終更新**: 2026-12-25
 
 ---
 

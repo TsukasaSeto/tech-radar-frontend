@@ -2022,3 +2022,58 @@ CSS の型付き演算（typed arithmetic）では、`calc(100cqw / 480px)` の�
 **最終更新**: 2026-12-24
 
 ---
+
+### 33. 1 つのルールの宣言だけを取り消して下のルールに任せるときは、値を書き写さず `revert-rule` を使う — `if()` の `else` に書くなら `@supports (color: revert-rule)` で囲む
+
+条件に合わないときに「通常ルールと同じ値」を書き写すと、片方だけ変えて食い違う。`revert-rule` は、今のスタイルルールが無かった場合の値にするので、値を 1 か所に保てる。
+取り消す範囲は `revert-rule`（ルール）< `revert-layer`（レイヤー）< `revert`（オリジン）の順に広い。同じレイヤーの通常ルールを残したいなら `revert-rule` を選ぶ。
+
+**根拠**:
+- MDN: `revert-rule` は現在のスタイルルールの宣言だけを取り除き、同じカスケードレイヤーの他のルールはそのまま効く。結果は、残った宣言によって別のルール・別のレイヤー・ブラウザの標準スタイル・継承値や初期値のどれにもなる
+- 1 つ前の宣言に戻す機能ではない。同じルールに `background: yellow; background-color: revert-rule;` と書いても黄色にはならない（Chromium 159 で確認）
+- `if()` の宣言は条件に合わなくても無視されないため、合わないときの値が要る（#28）。`else: revert-rule` なら通常ルールの値がそのまま使われる
+- `if()` に対応し `revert-rule` に未対応のブラウザ（Chrome / Edge 137〜147）では、`else` の値を解釈できず計算値の時点で無効になり、背景は `transparent` になると記事は説明している。Chromium 159 で `revert-rule` を存在しないキーワードに置き換えると、同じく `transparent` になった
+- 値が通常ルールに戻るのは指定したプロパティだけ。ルール全体を取り消すなら `all: revert-rule` を最後に書く（`all` はカスタムプロパティと `direction` / `unicode-bidi` を含まない）
+
+**コード例**:
+```css
+@layer components {
+  .button { background-color: #ddd0f0; }
+  .button.is-special { border-radius: 24px; }
+
+  /* Good: 条件に合わなければ .button の背景色に任せる。両方に対応するブラウザだけに適用する */
+  @supports (color: revert-rule) {
+    .button.is-special {
+      background-color: if(style(--emphasis: on): #ffe2ad; else: revert-rule);
+    }
+  }
+}
+
+/* Bad: 通常ルールの色を書き写しているので、.button を変えると食い違う */
+.button.is-special {
+  background-color: if(style(--emphasis: on): #ffe2ad; else: #ddd0f0);
+}
+```
+
+**アンチパターン**:
+- 同じレイヤーの通常ルールを残したいのに `revert-layer` を使う（レイヤー全体の指定が外れる）
+- `if()` の `else` を省く（条件に合わないと継承値か初期値になる。#28）
+- `style` 属性に書いた `revert-rule` に依存する。MDN は属性全体が無かったものとして扱うと説明しているが、記事は CSSWG で議論が続いていると報告している
+
+**出典引用**:
+> "revert-rule removes only the declarations from the current style rule. Other rules in the same cascade layer still apply."
+> ([revert-rule - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/revert-rule), セクション "Revert-rule vs. revert-layer vs. revert") ※2026-12-25に実際にfetch成功
+
+> "else に #ddd0f0 と書いても同じ見た目になりますが、通常ルールの色を変えたときに2か所を直す必要があります。"
+> ([CSSのrevert-ruleで、今のスタイルルールがなかったものとして値を決める](https://zenn.dev/hiro_ghap1/articles/css-revert-rule-guide), セクション "elseに書く値による違い") ※2026-12-25に実際にfetch成功
+
+**出典**:
+- [revert-rule - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/revert-rule) (MDN、取り除く範囲と `style` 属性での扱い) ※2026-12-25に実際にfetch成功
+- [browser-compat-data: global_keywords.json](https://github.com/mdn/browser-compat-data/blob/main/css/types/global_keywords.json) (MDN BCD、対応ブラウザ) ※2026-12-25に実際にfetch成功
+- [CSSのrevert-ruleで、今のスタイルルールがなかったものとして値を決める](https://zenn.dev/hiro_ghap1/articles/css-revert-rule-guide) (Zenn HASEGAWA Yoshihiro、5 つのキーワードの比較・`if()` との組み合わせ・未対応時の表示) ※2026-12-25に実際にfetch成功
+
+**バージョン**: `revert-rule` は Chrome / Edge 148+、Firefox 150+、Safari 27+（Baseline 2026）。`if()` は Firefox 未対応（#28）
+**確信度**: 高（意味と対応状況は MDN / BCD。コード例は Chromium 159 で確認）
+**最終更新**: 2026-12-25
+
+---

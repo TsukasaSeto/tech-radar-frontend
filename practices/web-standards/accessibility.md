@@ -977,3 +977,66 @@ await expect(page.locator('#checkout-cta')).toMatchAriaSnapshot(`
 **最終更新**: 2026-12-19
 
 ---
+
+### 13. 見えているテキストや `<label>` がある要素に `aria-label` を足さない — 足すのではなく置き換わり、中の価格などが読み上げから消える
+
+`aria-label` は補足ではなく、アクセシブルネームの上書きになる。リンクやボタンのように中身から名前が決まる要素に付けると、中のテキストは支援技術に伝わらなくなる。
+名前には見えているテキストを使い、`aria-label` はアイコンだけのボタンのように、参照できるテキストが画面に無い場合に限る。
+
+**根拠**:
+- W3C の APG は、中身から名前が決まるロールの要素に `aria-label` を付けると子孫の内容が支援技術の利用者から隠れるとし、まれな場合を除いて避けるよう強く勧めている
+- MDN は、見えるテキストがあるなら `aria-labelledby` を使うよう案内し、`div` / `span` などの generic・段落・強調などを、名前を付けられないロールとして挙げている
+- `<label>` のある入力欄に別の文言の `aria-label` を足すと、名前は `aria-label` の側になる。画面の文言を声に出して操作する利用者には反応せず、WCAG 2.5.3 Label in Name（レベル A）に反する
+- 画面に出ない文字列なので、表示側の文言を変えたときに取り残される（記事が紹介する監査の実例: 壊れた変数、別の言語、古い文言）
+- 商品カード全体を `<a>` で囲み、長すぎる名前を `aria-label` で短くすると、価格や割引が読まれなくなる。リンクの中身を商品名だけにし、クリック範囲は疑似要素で広げる
+
+**コード例**:
+```html
+<!-- Good: 名前は見えているテキスト。クリック範囲は疑似要素でカード全体に広げる -->
+<article class="card">
+  <h3><a class="card-link" href="/products/42">リネンシャツ</a></h3>
+  <p>4,980円 <span>5%オフ</span></p>
+</article>
+
+<!-- Good: 見えるテキストが無いボタンだけ aria-label で名前を付ける -->
+<button type="button" aria-label="閉じる"><svg aria-hidden="true"><!-- ... --></svg></button>
+
+<!-- Bad: リンクの名前が「リネンシャツ」だけになり、価格と割引が伝わらない -->
+<a href="/products/42" aria-label="リネンシャツ">
+  <h3>リネンシャツ</h3>
+  <p>4,980円 <span>5%オフ</span></p>
+</a>
+
+<!-- Bad: 画面は「氏名」なのに、名前は「お名前」になる -->
+<label for="name">氏名</label>
+<input id="name" aria-label="お名前">
+```
+
+```css
+.card { position: relative; }
+.card-link::after { content: ""; position: absolute; inset: 0; }
+```
+
+**アンチパターン**:
+- ロールの無い `<div>` / `<span>` に `aria-label` を付ける。開発者ツールのツリーに名前が出ても、読み上げられるとは限らない（記事の説明）
+
+**出典引用**:
+> "It is strongly recommended to avoid using aria-label to override content of one of these elements except in rare circumstances where hiding content from assistive technology users is beneficial."
+> ([Providing Accessible Names and Descriptions](https://www.w3.org/WAI/ARIA/apg/practices/names-and-descriptions/), セクション "Naming with a String Attribute Via aria-label"。w3.org に接続できないため公式リポジトリの原稿を取得) ※2026-12-25に実際にfetch成功
+
+> "If there is visible text that labels an element, use aria-labelledby instead."
+> ([aria-label - MDN](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-label), セクション "Description") ※2026-12-25に実際にfetch成功
+
+**出典**:
+- [Providing Accessible Names and Descriptions](https://github.com/w3c/aria-practices/blob/main/content/practices/names-and-descriptions/names-and-descriptions-practice.html) (W3C WAI APG の原稿、`aria-label` が子孫の内容を隠すこと) ※2026-12-25に実際にfetch成功
+- [aria-label - MDN](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-label) (MDN、使ってよい要素と名前を付けられないロール) ※2026-12-25に実際にfetch成功
+- [Understanding Label in Name](https://github.com/w3c/wcag/blob/main/understanding/21/label-in-name.html) (W3C、WCAG 2.5.3 の解説の原稿) ※2026-12-25に実際にfetch成功
+- [aria-label doesn't add a label. It replaces the one you had](https://dev.to/leobaniak/aria-label-doesnt-add-a-label-it-replaces-the-one-you-had-20ef) (dev.to Leo、HTMHell Advent Calendar の Heather Migliorisi の記事の紹介。商品カードの例と監査で見つかった中身) ※2026-12-25に実際にfetch成功
+  > "the label now overrides everything inside the link"
+  > (セクション "The card that ate its own content")
+
+**バージョン**: WAI-ARIA 1.2 / WCAG 2.1+
+**確信度**: 高（W3C APG と MDN。上の入力欄とリンクの名前は Chromium 159 の ARIA スナップショットで確認。スクリーンリーダーでは試していない）
+**最終更新**: 2026-12-25
+
+---

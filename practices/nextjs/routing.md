@@ -948,13 +948,15 @@ export function HEAD() {
 ### 16. Webhook を受ける Route Handler では、`request.text()` で受けた本文のまま署名を検証し、検証が通ってから `JSON.parse` する
 
 署名は送信側が送った本文から計算される。`request.json()` で受けて `JSON.stringify` し直すと、空白・数値の表記・エスケープが変わり、正しい Webhook でも署名が一致しない。本文は一度しか読めないので、最初に `request.text()` で受け、検証後に `JSON.parse` する。
-検証が通るまで DB の更新や外部 API の呼び出しをしない。401 が続くときは鍵を作り直す前に、署名ヘッダーが届いているか、本文を加工していないかを順に確かめる。
+検証が通るまで DB の更新や外部 API の呼び出しをしない。署名が正しくても同じ配信がもう一度届くことはあるので、課金やメール送信の前に配信 ID を一意制約付きで記録し、処理済みなら何もせず 2xx を返す。401 が続くときは鍵を作り直す前に、署名ヘッダーが届いているか、本文を加工していないかを順に確かめる。
 
 **根拠**:
 - Next.js 公式 docs の Webhook の例は `request.text()` で本文を受けている。Pages Router の API Routes と違い、`bodyParser` の設定は要らない
 - GitHub 公式 docs: 署名は webhook の secret と本文から計算される。比較に `==` を使わず `crypto.timingSafeEqual` などの定数時間の比較を使う。プロキシやロードバランサーが本文とヘッダーを変えないことも確認する
 - MDN: 本文が既に読まれていると `text()` は `TypeError` になる。`{"a": 1.0}` を `JSON.parse` → `JSON.stringify` した文字列では HMAC が一致しないことも Node.js 22 で確認した
 - ローカルへの転送ツールがカスタムヘッダーを落とすと、鍵が正しくても必ず 401 になる。Waffo の記事は localtunnel をその例に挙げ、ngrok か cloudflared を勧めている
+- 署名の検証だけでは再送（リプレイ）を防げない。GitHub 公式は `X-GitHub-Delivery` で配信の重複を見分けるよう案内しており、手動の再配信でも同じ値が届く。ただし GitHub の署名は本文だけから計算され、このヘッダーは署名の対象外なので、書き換えた再送までは防げない。署名対象に時刻を含む形式（Standard Webhooks など）では、古い時刻の配信も拒否する
+- 処理の途中で失敗したときの応答は、費用が発生したかで分ける。発生前なら記録を消して 5xx を返し再送させ、発生後は失敗を記録して 2xx を返す（受信メールを LLM で処理する記事の実装例）
 
 **コード例**:
 ```ts
@@ -980,6 +982,11 @@ export async function POST(request: Request) {
     return new Response('Invalid signature', { status: 401 });
   }
 
+  // 同じ配信を 2 回処理しない（delivery_id の一意制約に INSERT し、重複なら false を返す関数を用意する）
+  const deliveryId = request.headers.get('x-github-delivery');
+  if (!deliveryId) return new Response('Missing delivery id', { status: 400 });
+  if (!(await claimDelivery(deliveryId))) return new Response('OK');
+
   const event = JSON.parse(rawBody);
   await enqueue(event); // 重い処理はキューに渡し、すぐに 2xx を返す
   return new Response('OK');
@@ -990,11 +997,12 @@ export async function POST(request: Request) {
 // isValidSignature(JSON.stringify(body), signature, secret);
 ```
 
-`enqueue` は利用するキューに合わせて実装する。Stripe など公式 SDK に検証関数があるサービスでは、自前の HMAC ではなく SDK に `rawBody` を渡す。
+`enqueue` と `claimDelivery` は利用するキューと DB に合わせて実装する。`enqueue` が失敗したら記録を消して 5xx を返し、再配信で処理できるようにする（消さないと、その配信は二度と処理されない）。Stripe など公式 SDK に検証関数があるサービスでは、自前の HMAC ではなく SDK に `rawBody` を渡す。
 
 **アンチパターン**:
 - 署名の不一致を調べるために、secret や署名の値をログに出す（ヘッダーの有無だけを出す）
 - 検証の前に DB へ書き込む・外部 API を呼ぶ
+- 「SELECT で無ければ INSERT」で重複を判定する（同時に届いた 2 件が両方通る。一意制約で判定する）
 
 **出典引用**:
 > "Make sure that the payload and headers are not modified before verification."
@@ -1008,10 +1016,16 @@ export async function POST(request: Request) {
 - [Validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) (GitHub 公式 docs、`X-Hub-Signature-256` の検証・定数時間の比較・検証前に本文を変えない) ※2026-12-23に実際にfetch成功
 - [Request: text() method - MDN](https://developer.mozilla.org/en-US/docs/Web/API/Request/text) (MDN、本文が既に読まれている場合の `TypeError`) ※2026-12-23に実際にfetch成功
 - [Webhook の署名検証が 401 になるときに先に疑うところ（Next.js / Express）](https://zenn.dev/linqingwang/articles/f327efaec97b40) (Zenn Waffo Pancake、401 のとき見る順と、ヘッダーを落とす転送ツール。決済サービス提供者による記事) ※2026-12-23に実際にfetch成功
+- [Best practices for using webhooks](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks) (GitHub 公式 docs、`X-GitHub-Delivery` によるリプレイ対策と再配信時の値) ※2026-12-25に実際にfetch成功
+  > "To protect against replay attacks, you can use the X-GitHub-Delivery header to ensure that each delivery is unique per event."
+  > (セクション "Use the X-GitHub-Delivery header")
+- [Receiving email in a Next.js app: check the signature, survive retries, read the envelope](https://dev.to/faizydroid/receiving-email-in-a-nextjs-app-check-the-signature-survive-retries-read-the-envelope-f3o) (dev.to Faizan Ahmad、一意制約での重複防止と、費用の発生前後での応答の使い分け) ※2026-12-25に実際にfetch成功
+  > "Once credits are spent, never ask for a retry."
+  > (セクション "3. Delivery is at least once, so claim before you spend")
 
 **バージョン**: Next.js App Router（Route Handlers）。署名の形式はサービスごとに異なる（コード例は GitHub）
 **確信度**: 高（本文の受け方は Next.js 公式、検証の要件は GitHub 公式）
-**最終更新**: 2026-12-23
+**最終更新**: 2026-12-25
 
 ---
 

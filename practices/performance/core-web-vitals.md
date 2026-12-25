@@ -199,12 +199,14 @@ function SearchResults({ items }: { items: Item[] }) {
 
 RUM（Real User Monitoring）として `web-vitals` ライブラリを使い、実ユーザー環境での
 LCP・INP・CLS を継続的に収集する。ラボデータ（Lighthouse）だけでは現実の問題を捉えられない。
-計測と送信の実装（`onCLS` / `onINP` / `onLCP` の登録、送信、App Router への組み込み）は `practices/observability/rum.md` #1、遅い原因の診断（attribution ビルド）は同 #4 を正本とする。このルールでは良否を判定する閾値だけを扱う。
+計測と送信の実装（`onCLS` / `onINP` / `onLCP` の登録、送信、App Router への組み込み）は `practices/observability/rum.md` #1、遅い原因の診断（attribution ビルド）は同 #4 を正本とする。このルールでは良否を判定する閾値と、Lighthouse のスコアの読み方だけを扱う。
 
 **根拠**:
 - Lighthouse はシミュレーション環境での計測であり、実ユーザーの環境差異を反映しない
 - 閾値は `web-vitals` から `LCPThresholds` / `INPThresholds` / `CLSThresholds` としてエクスポートされており、自前で数値を持たずに済む。各配列は `[good の上限, needs-improvement の上限]` で、これを超えると poor になる
 - 評価はページロード単位の平均ではなく p75 で行う（`practices/observability/rum.md` #3）
+- Lighthouse のパフォーマンススコアは改善の目標にせず、指標の値で進み具合を見る。スコアは 5 つの指標の点数の加重平均（TBT 30・LCP 25・CLS 25・FCP 10・SI 10。INP は重み 0）なので、どの指標が悪いかが消える。点数は 0 で止まるため、LCP を 31.9 秒から 20 秒に縮めても 0 点のままだと記事は説明している
+- 原因はスコアや指摘の一覧ではなく、開発者ツールの Performance パネルで、時間を使っているスクリプトから探す（表示速度の改善を手がける会社の記事）
 
 **コード例**:
 ```ts
@@ -220,10 +222,14 @@ console.log(CLSThresholds); // [0.1, 0.25]
 **出典**:
 - [GoogleChrome/web-vitals README](https://github.com/GoogleChrome/web-vitals) (Google Chrome、"Rating Thresholds" の節) ※2026-10-25 確認
 - [web.dev: Measuring performance in the field](https://web.dev/articles/vitals-measurement-getting-started) (web.dev)
+- [Lighthouse default-config.js](https://github.com/GoogleChrome/lighthouse/blob/main/core/config/default-config.js) (Google Chrome 公式リポジトリ、パフォーマンススコアの重み) ※2026-12-25に実際にfetch成功
+- [Lighthouseのパフォーマンススコアが改善の手がかりにならない理由 加重平均と0点の床](https://zenn.dev/miyanaga/articles/zenn-2026-12-25) (Zenn miyanaga / アイデアマンズ、スコアで失われる情報と Performance パネルでの調べ方) ※2026-12-25に実際にfetch成功
+  > "スコアは指標を改善した結果であって、改善の手がかりにはならない"
+  > (セクション "まとめ")
 
 **バージョン**: web-vitals 4+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-25
 
 ---
 
