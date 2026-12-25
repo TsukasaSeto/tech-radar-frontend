@@ -2158,6 +2158,13 @@ CLAUDE.md は**スコープ別に複数配置できる**: `~/.claude/CLAUDE.md`�
 | **project** | 現在のゴール・タイムライン |
 | **reference** | 外部システムの場所・アクセス方法 |
 
+自動メモリの読み込みと保存場所には、次の性質がある:
+- 起動時に読まれるのは `MEMORY.md` の先頭 200 行か 25KB まで（公式）。2.1.353 の検証では、250 行のうち 205 行目、約 32KB・100 行のうち 90 行目はリクエストに入らなかった。詳細はトピックファイルに分け、索引を短く保つ
+- `MEMORY.md` に書かれた文字列は、次のセッションのリクエストにそのまま入る（同検証ではダミーのキーも入った）。キーや個人情報が保存されていないか定期的に見る
+- 無効にしても保存済みのファイルは消えない。消したい内容は自分で削除する
+- 同じリポジトリの worktree とサブディレクトリは 1 つのメモリを共有する（公式）
+- `autoMemoryDirectory` は絶対パスか `~/` で始まる値だけが有効（公式）。相対パスを書くと既定の場所が使われた。リポジトリ内を指すと `MEMORY.md` が未追跡ファイルとして現れるので、`.gitignore` に入れるかリポジトリの外に置く
+
 自動メモリはチーム共有の CLAUDE.md と異なり個人が蓄積する文脈。コード場所・関数名はリファクタリングで腐りやすいので定期的に棚卸しする。
 
 **1ファイル1事実＋インデックス方式（スケールする記憶設計）**:
@@ -2327,6 +2334,12 @@ CLAUDE.local.md
 - **`/compact` で消えるのは会話の中だけで伝えた指示**: 公式ドキュメントでは、プロジェクトルートの CLAUDE.md は compaction 後にディスクから読み直されてセッションへ再注入される。圧縮で失われうるのは、会話中にだけ伝えた指示、まだ再ロードされていないサブディレクトリの CLAUDE.md、まだ対象ファイルにマッチしていない `paths:` 付きルールである。残したい指示は会話ではなくルートの CLAUDE.md に書き、確実に止めたい操作は hooks で強制する
 
 **出典**:
+- [How Claude remembers your project — Auto memory](https://code.claude.com/docs/en/memory) (Claude Code 公式 docs、読み込み上限・worktree での共有・`autoMemoryDirectory` の値) ※2026-12-25に実際にfetch成功
+  > "The value must be an absolute path or start with `~/`."
+  > (セクション "Storage location")
+- [Claude Code の auto memory は MEMORY.md の先頭だけを次のセッションに載せる](https://qiita.com/supportapp3/items/73b6ee008f21894e1657) (Qiita SupportApp3 Lab、2.1.353 の `claude -p` をモックの API で検証。上限・無効化後のファイル・保存場所の変更) ※2026-12-25に実際にfetch成功
+  > "オフにしてもファイル自体は消えずに残っていました。"
+  > (セクション "結論")
 - [How Claude remembers your project](https://code.claude.com/docs/en/memory) (Claude Code 公式 docs、"Instructions seem lost after `/compact`" 節: ルートの CLAUDE.md は compaction 後に再注入される) ※2026-10-25 確認（routine-followup マージ時の修正）
 - [Best practices for Claude Code — What you can stop doing](https://code.claude.com/docs/en/best-practices) (Claude Code 公式 docs、IMPORTANT / ALL CAPS の強調は不要で、曲げられないルールは hook か deny ルールへ) ※2026-12-07 fetch
   > "Current ones follow a plainly worded line, and piling on emphasis mostly makes Claude over-apply the rule. If it's a rule that can't bend, turn it into a hook or a deny rule."
@@ -2383,7 +2396,7 @@ CLAUDE.local.md
 
 **バージョン**: Claude Code（全バージョン共通）
 **確信度**: 中
-**最終更新**: 2026-12-07
+**最終更新**: 2026-12-25
 
 ---
 
@@ -5633,6 +5646,8 @@ Modern Web Guidance は Google Chrome が公開するコーディングエージ
 - 公式 README によると、Anthropic は 10/12 に組み込みマーケットプレイス `claude-plugins-official` のサードパーティプラグイン更新を止めており、そこから入れた Modern Web Guidance は `v0.0.194` で止まっている。`googlechrome` マーケットプレイスへ入れ替える。Claude Code ではサードパーティのマーケットプレイスは auto-update が既定で off なので、入れ替えたら `/plugin` の Marketplaces タブで `googlechrome` の auto-update を有効にする（README の手順も同じ）
 - Claude Code での追試では、日本語 1 行の依頼でも 20 回中 17 回スキルが起動し、対応ブラウザが限られる新しい機能を使う回が 0/20 から 19/20 に増えた一方、1 回あたりの費用は中央値で 2.2 倍・時間は 16 秒増えたと報告されている。同じ記事は、`claude -p` で回す場合はスキルの `npx` コマンドの許可を足さないとガイドが読まれないと報告している。スキル本体は、許可するなら `npx -y modern-web-guidance@latest *` を名指しし、bare の `npx *` は許可しないよう指示している
 - 同じ追試では、スキルが代替を付けるため JavaScript の行数は減らず（中央値 17.5 → 20 行）、20 回中 7 回はポリフィルを外部 CDN から読み込むコードが入った。スキル本体は、CLAUDE.md / AGENTS.md にブラウザ対応方針（`Baseline YYYY` の目標や「ポリフィルを入れない」など）があれば代替を省くとしているが、記事の追試では `Baseline 2024` を書いても CDN からの読み込みは残った。生成コードの外部スクリプト読み込みはレビューで確認する（外部 CDN のリスクは `practices/security/dependency-security.md` #9）
+- 動作の正しさが上がるとは限らない。入力欄やダイアログなど 4 つの依頼を各 3 回試した別の比較（Claude Opus 5.6 / スキル 1.0.5）では、スキルの有無にかかわらず 17 項目の検査に全部合格し、違いは `field-sizing` や `closedby` を代替付きで使うかどうかだった。導入の目的は、新しい標準機能を代替付きで書かせることに置く
+- ガイドを読まないまま作業を終えることがある。同じ比較の最初の試行では、`dontAsk` で許可を絞っていたため、検索を 1 つのコマンドにつなげた回などが拒否され、3 回中 2 回がガイドを読まずに完了した。成果物だけでは気づけないので、無人実行ではスキルの検索コマンドが実行されたかをログで確かめる
 
 **コード例**:
 ```bash
@@ -5689,11 +5704,14 @@ npx modern-web-guidance@latest legacy-scan .
   > "When requesting tool permissions, allowlist `npx -y modern-web-guidance@latest *` (or `pnpx modern-web-guidance@latest *`) specifically, never bare `npx *` or `pnpx *`."（セクション "Using npx / pnpx"）
 - [Install plugins — Keep plugins updated](https://code.claude.com/docs/en/plugins/install#keep-plugins-updated) (Claude Code 公式 docs、auto-update は `claude-plugins-official` などの公式マーケットプレイスでは既定で on、サードパーティのマーケットプレイスでは既定で off。`/plugin` の Marketplaces タブで切り替える) ※2026-11-22 確認
   > "Off by default: every other marketplace, including the community marketplace, third-party marketplaces, and local development marketplaces."
+- [Modern Web Guidance を入れても、Claude Code が作るページの動きは変わらなかった](https://zenn.dev/annrie/articles/modern-web-guidance-claude-code) (Zenn annrie、スキルあり・なし各 3 回の比較と、ガイドが読まれなかった回の原因) ※2026-12-25に実際にfetch成功
+  > "動きの検査では 6 回とも満点で、差はありませんでした。"
+  > (冒頭)
 - CSS の書き方そのもの（論理プロパティ・`:focus-visible`・opacity / transform）は `practices/web-standards/css.md` #10 を参照
 
 **バージョン**: modern-web-guidance 1.0.0+（Node.js 22+）
 **確信度**: 中（導入・更新の手順と許可の範囲は提供元の README / スキル本体と Claude Code 公式 docs で確認。導入効果は 1 記事の実測で、新しい機能の採用は増えたが JavaScript は減らなかった）
-**最終更新**: 2026-11-17
+**最終更新**: 2026-12-25
 
 ---
 
@@ -6436,5 +6454,120 @@ Claude Code v2.1.341 から、サンドボックス内のコマンドは `~/.ssh
 **バージョン**: Claude Code v2.1.341+（macOS / Linux / WSL2。一部の Claude Desktop セッションでは既定の一覧が効かない）
 **確信度**: 高（一覧・対象外・Read ツールとの関係・ENV_SCRUB 時の不適用は公式 docs。読み取り可否の網羅的な結果は検証記事）
 **最終更新**: 2026-12-10
+
+---
+
+### 75. インストールせずにプラグインを試すときは `--plugin-dir`、CI に配るときは `--plugin-url` を使い、CI では `plugin list --json` で読み込みを確かめてから `claude -p` を動かす
+
+どちらのフラグも、そのセッションだけプラグインを読み込み、インストールの記録を残さない。手元のディレクトリや zip は `--plugin-dir`、URL に置いた zip は `--plugin-url` で渡す。
+取得に失敗しても Claude Code はプラグイン無しで起動する。無人実行ではスキルや hook が無いまま処理が進むため、本番のステップの前に読み込みの成否を判定する。
+
+**根拠**:
+- 公式 docs: アーカイブを取得できない・壊れている場合、プラグイン無しで起動し、エラーは `/plugin` の Errors タブに記録される。ガードを hook で配っている場合は、そのガードも無い状態で動くことになる
+- 2.1.358 で存在しない URL を渡して `claude --plugin-url <url> plugin list --json` を実行すると、終了コードは 0 のまま、`enabled: false` と `errors` を持つ項目が返った。終了コードでは判定できない
+- 読み込めたプラグインの ID は `<name>@inline`、`scope` は `session` になる。一覧に出るのは、同じフラグをサブコマンドの前に付けたときだけ（公式）
+- インストール済みのプラグインと名前が同じだと、セッション用の側が優先される（公式）。開発版だけを止めるには `enabledPlugins` で `"<name>@inline": false` にする
+- プラグインの hook や MCP サーバーは自分の権限で動く。公式は、自分が管理しているか信頼できるアーカイブだけを指定するよう求めている。`--plugin-url` には内容のハッシュを指定する項目が見当たらないため、固定したいならダウンロードして照合し、`--plugin-dir` に渡す
+- 組織で禁止するなら managed settings の `disableSideloadFlags`。フラグを付けた起動は終了コード 1 で止まる（公式）
+
+**コード例**:
+```bash
+# 開発中: ディレクトリを直接読む。編集したら /reload-plugins
+claude plugin validate --strict ./hello-plugin
+claude --plugin-dir ./hello-plugin
+
+# Good: CI では照合した zip を渡し、読み込めたことを確かめてから実行する
+set -euo pipefail
+curl -fsSL "$PLUGIN_URL" -o plugin.zip
+echo "$PLUGIN_SHA256  plugin.zip" | sha256sum -c -
+claude --plugin-dir ./plugin.zip plugin list --json \
+  | jq -e 'any(.[]; .id == "hello-plugin@inline" and .enabled)' > /dev/null
+claude -p --plugin-dir ./plugin.zip "/hello-plugin:hello"
+
+# Bad: 取得に失敗しても、プラグイン無しのまま処理が進む
+# claude -p --plugin-url "$PLUGIN_URL" "/hello-plugin:hello"
+```
+
+**アンチパターン**:
+- `skills/` を `.claude-plugin/` の中に置く（置くのは `plugin.json` だけ。スキルはプラグインの直下に置く）
+- 既存の `.claude/skills/` をプラグインに移し、スキルが相対パスで参照していた元リポジトリのファイルを同梱しない
+
+**出典引用**:
+> "If Claude Code can't fetch the archive, or the archive is invalid, it starts without the plugin and records a plugin load error"
+> ([Create a Claude Code plugin](https://code.claude.com/docs/en/plugins/create), セクション "Load a plugin from a URL") ※2026-12-25に実際にfetch成功
+
+> "取得に失敗したり zip が壊れていたりしても、Claude Code はプラグインなしで起動し"
+> ([Claude Code --plugin-dir と --plugin-url の違いと使い分け — インストールせずに試す・CIで配る](https://zenn.dev/joinclass/articles/plugin-dir-plugin-url-ci-20261111220324-27049), セクション "4. --plugin-url の取得に失敗しても起動してしまう") ※2026-12-25に実際にfetch成功
+
+**出典**:
+- [Create a Claude Code plugin](https://code.claude.com/docs/en/plugins/create) (Claude Code 公式 docs、1 セッションだけの読み込みと取得失敗時の挙動) ※2026-12-25に実際にfetch成功
+- [Plugin commands reference](https://code.claude.com/docs/en/plugins/cli-reference) (Claude Code 公式 docs、`@inline`・`scope: session`・同名時の優先・`disableSideloadFlags`) ※2026-12-25に実際にfetch成功
+- [Claude Code --plugin-dir と --plugin-url の違いと使い分け — インストールせずに試す・CIで配る](https://zenn.dev/joinclass/articles/plugin-dir-plugin-url-ci-20261111220324-27049) (Zenn JOINCLASS、CI での確認手順と落とし穴。書籍の宣伝を含む) ※2026-12-25に実際にfetch成功
+
+**バージョン**: Claude Code（フォルダ単位の読み込みは v2.1.265+、`CLAUDE_CODE_PLUGIN_DIRS` は v2.1.280+）
+**確信度**: 高（公式 docs。一覧の出力は 2.1.358 で確認。`claude -p` の行は動かしていない）
+**最終更新**: 2026-12-25
+
+---
+
+### 76. `sandbox.filesystem.ask` は手元の対話で「たまに開けたい」フォルダに使い、CI の `claude -p` と秘密の保護には `permissions.deny` と `sandbox.filesystem.denyRead` を使う
+
+`sandbox.filesystem.ask`（v2.1.354+）に書いたパスは、許可するまでサンドボックス内のコマンドから開けない。ただし「開く前に聞く」設定ではなく、閉じておいて、失敗した後に確認を出す設定である。
+対象はサンドボックス内のコマンドだけで、Read / Edit などのファイルツールとサンドボックス外のコマンドは止めない。守りたいだけのパスには deny を書く（deny の書き方は #36）。
+
+**根拠**:
+- 公式 docs: 確認が出るのは、ブロックされたコマンドのエラーにそのパスが含まれる場合で、Claude の返答が終わった後。`claude -p` では確認なしでブロックされる
+- 公式 docs: ファイルツール、サンドボックス外のコマンド、同じパスに効いている `allowRead` による読み取りはブロックの対象外
+- `claude -p` で閉じられても終了コードは 0・`permission_denials` は 0 件だったと検証記事は報告している（Linux / 2.1.354）。無人実行の成否は成果物で確かめる（#53）
+- 同じ記事では、リンク経由の `cat`・例外を握りつぶす Python・親からの `grep -r` は、閉じられても確認が出なかった。確認が出なかったことを「触られていない」とは読めない
+- 2.1.353 に同じ設定を書くと `ask` だけが警告なしで無視され、中身を読めたと報告されている。設定を配る前に全員の版を揃える
+
+**コード例**:
+```jsonc
+// Good: ~/.claude/settings.json（手元の対話用）— ファイルツールの側にも確認を書く
+{
+  "permissions": { "ask": ["Read(~/Notes/**)", "Edit(~/Notes/**)"] },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": { "ask": ["~/Notes"] }
+  }
+}
+```
+
+```jsonc
+// Good: CI の claude -p 用 — 答える人がいないので deny で閉じる
+{
+  "permissions": { "deny": ["Read(~/secrets/**)", "Edit(~/secrets/**)"] },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": { "denyRead": ["~/secrets"], "denyWrite": ["~/secrets"] }
+  }
+}
+
+// Bad: ask だけでは Read ツールが止まらず、v2.1.353 以前では無視される
+// { "sandbox": { "enabled": true, "filesystem": { "ask": ["~/secrets"] } } }
+```
+
+**アンチパターン**:
+- 許可している間に作業フォルダへコピーしたファイルを残す（次のセッションでも読めたと報告されている）
+
+**出典引用**:
+> "If a blocked command's error names the path, you see a permission prompt after Claude finishes responding."
+> ([All settings](https://code.claude.com/docs/en/settings-reference), セクション "`sandbox.filesystem.ask`") ※2026-12-25に実際にfetch成功
+
+> "守りたいだけなら deny のほうが素直や。"
+> ([Claude Code の sandbox.filesystem.ask は CI で使える？ deny と分ける判断ポイント](https://zenn.dev/nabeyan_dev/articles/fsfn-claude-code-sandbox-fs-ask), セクション "まとめ") ※2026-12-25に実際にfetch成功
+
+**出典**:
+- [All settings](https://code.claude.com/docs/en/settings-reference) (Claude Code 公式 docs、確認が出る条件・ブロックの対象外・`claude -p` での扱い) ※2026-12-25に実際にfetch成功
+- [Claude Code の sandbox.filesystem.ask は CI で使える？ deny と分ける判断ポイント](https://zenn.dev/nabeyan_dev/articles/fsfn-claude-code-sandbox-fs-ask) (Zenn ナベやん、2.1.353〜2.1.355 をモックの API で比較。macOS・Windows・本物の auto mode の分類器は未検証) ※2026-12-25に実際にfetch成功
+
+**バージョン**: Claude Code v2.1.354+
+**確信度**: 高（仕組みは公式 docs。終了コード・確認が出ない経路・旧版での無視は 1 記事の検証）
+**最終更新**: 2026-12-25
 
 ---

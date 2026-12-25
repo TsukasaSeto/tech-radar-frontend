@@ -459,3 +459,56 @@ export function proxy(request: NextRequest) {
 **バージョン**: パターン（`proxy.ts` は Next.js 16+）
 **確信度**: 高
 **最終更新**: 2026-10-25
+
+---
+
+### 5. 外から戻ってくる URL（OAuth の callback・決済の戻り先・メールのリンク）を `VERCEL_URL` で組み立てず、`https://` を付けた本番ドメインを使う
+
+`VERCEL_URL` は「サイトの URL」ではなく、そのデプロイだけに割り当てられたドメイン名で、`https://` も付かない。ローカルでは使われない経路なので、デプロイして初めて壊れる。
+利用者や外部サービスが戻ってくる URL には自分で設定した `NEXT_PUBLIC_SITE_URL` か `VERCEL_PROJECT_PRODUCTION_URL` を使い、`VERCEL_URL` は「このデプロイ自身」を指したい場合に限る。
+
+**根拠**:
+- Vercel 公式 docs では、`VERCEL_URL`・`VERCEL_BRANCH_URL`・`VERCEL_PROJECT_PRODUCTION_URL` のどれも値に `https://` を含まない
+- スキームの無い値を `new URL(path, base)` の base に渡すと `ERR_INVALID_URL` になる。文字列で連結した場合は例外にならず、ブラウザが相対パスとして解決して `https://shop.com/my-app-abc123.vercel.app/pay/done` のような自サイトの存在しない URL になる（どちらも Node.js 22 で確認）
+- `VERCEL_URL` はデプロイごとに変わるため、事前登録した URL しか受け付けない OAuth プロバイダーでは、`https://` を付けても `redirect_uri_mismatch` になると記事は説明している。メールに入れたリンクも、送信した時点のデプロイを指し続ける
+- `VERCEL_PROJECT_PRODUCTION_URL` はプレビューでも常に設定される（公式）。プレビューで始めたログインも本番に戻るので、プレビューでログインを試すなら、ブランチごとに固定の `VERCEL_BRANCH_URL` を長く使うブランチ（`staging` など）に限って登録する
+- `VERCEL_URL` は Standard Deployment Protection と併用できない（公式）
+
+**コード例**:
+```ts
+// lib/site-url.ts
+const withScheme = (host: string) => (host.startsWith('http') ? host : `https://${host}`);
+
+// Good: 利用者・OAuth プロバイダー・決済サービスが戻ってくる URL
+const productionHost =
+  process.env.NEXT_PUBLIC_SITE_URL ?? process.env.VERCEL_PROJECT_PRODUCTION_URL;
+export const siteUrl = productionHost ? withScheme(productionHost) : 'http://localhost:3000';
+
+// Good: このデプロイ自身を指したいときだけ（プレビューから自分の API を呼ぶなど）
+export const deploymentUrl = process.env.VERCEL_URL
+  ? `https://${process.env.VERCEL_URL}`
+  : 'http://localhost:3000';
+
+export const oauthCallbackUrl = new URL('/auth/callback', siteUrl);
+
+// Bad: スキームが無いので例外になり、https:// を付けてもデプロイごとに変わる
+// new URL('/auth/callback', process.env.VERCEL_URL);
+```
+
+**アンチパターン**:
+- `git grep -n "VERCEL_URL"` で見つけた箇所に `https://` だけを足して直ったことにする（その URL を開くのが誰かを 1 件ずつ確かめる）
+
+**出典引用**:
+> "The domain name of the generated deployment URL. Example: *.vercel.app. The value does not include the protocol scheme https://."
+> ([System environment variables](https://vercel.com/docs/environment-variables/system-environment-variables), セクション "VERCEL_URL") ※2026-12-25に実際にfetch成功
+
+> "VERCEL_URL belongs to one deployment, so the next deploy has a different one."
+> ([Login works on localhost and breaks after deploy? Check VERCEL_URL](https://dev.to/bedirhandev/login-works-on-localhost-and-breaks-after-deploy-check-vercelurl-1caa), セクション "Problem 2: it changes with every deployment") ※2026-12-25に実際にfetch成功
+
+**出典**:
+- [System environment variables](https://vercel.com/docs/environment-variables/system-environment-variables) (Vercel 公式、3 つの変数の意味・スキームの有無・Deployment Protection との関係) ※2026-12-25に実際にfetch成功
+- [Login works on localhost and breaks after deploy? Check VERCEL_URL](https://dev.to/bedirhandev/login-works-on-localhost-and-breaks-after-deploy-check-vercelurl-1caa) (dev.to Bedirhan Elibol、ログインと決済の戻り先が壊れる仕組みと使い分け。`VERCEL_URL` の指摘機能を持つ製品の開発者による記事) ※2026-12-25に実際にfetch成功
+
+**バージョン**: Vercel（システム環境変数）
+**確信度**: 高（変数の意味は Vercel 公式。OAuth 側のエラーは記事の説明で、手元では試していない）
+**最終更新**: 2026-12-25

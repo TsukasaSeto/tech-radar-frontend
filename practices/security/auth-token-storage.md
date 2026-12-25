@@ -885,7 +885,10 @@ export async function fetchWithRefresh(input: RequestInfo | URL, init?: RequestI
 
 Rotation（Rule #3）が使えないステートレスな JWT（サードパーティ発行・rotation非対応の既存トークン等）を失効させる場合、denylist（失効リスト）のキー設計を誤ると JWT malleability によってバイパスされうる。生の JWT やその単純ハッシュをキーにせず、`jti`（JWT ID）と `iss`（発行者）クレームの組み合わせをキーにする。
 
+そもそも通常の Web アプリの利用者セッションには、失効・ログアウト・権限変更をすぐ反映できるサーバー側のセッション（推測できないランダムな ID）を先に検討し、JWT は構成上の必要がある場合に選ぶ。
+
 **根拠**:
+- OWASP は 2026-12-24 の更新で、ステートレスな JWT セッションは失効・ログアウト・権限変更が難しく、denylist や Token Status List で補うとサーバー側の状態が要り、ステートレスの利点が減ると整理した
 - ヘッダーとクレームは署名対象なので、順序や空白を変えれば署名検証は失敗する。表現差が生じるのは、OWASP が挙げる 2 つのケース: 実装が JWT を厳密にパースしない場合と、ECDSA 署名の malleability（ES256 では署名値 (r, s) を (r, n−s) に変えても検証が通る）。どちらも、同じ内容のトークンが別の文字列のまま検証を通るので、生の JWT やその単純ハッシュをキーにすると denylist をすり抜ける
 - `jti` + `iss` はトークンの表現差異に影響されない安定した識別子であり、denylist のキーとして安全
 - OWASP は Token Status List（TSL）のような集約的失効の仕組みも新たに正式ガイダンスとして追記している
@@ -915,10 +918,12 @@ await denylist.add(JSON.stringify([payload.iss, payload.jti]));
 
 **出典**:
 - [OWASP: JSON Web Token Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html) (OWASP、JWT denylist の節。malleability の原因として非厳密なパースと ECDSA 署名の malleability を挙げる) ※2026-10-25 確認
+- [docs: clarify stateless JWT session guidance (#3309)](https://github.com/OWASP/CheatSheetSeries/commit/9a875467566d27787a6f8a07b7860ca0a375eb87) (OWASP、JWT をセッションに使うかどうかの判断。更新後の本文で確認) ※2026-12-25に実際にfetch成功
+  > "For traditional web applications, prefer server-side session management using opaque, cryptographically random session identifiers"
 
 **バージョン**: JWT（RFC 7519）全般
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-25
 
 ---
 
@@ -961,5 +966,78 @@ const nestedJwt = await new CompactEncrypt(new TextEncoder().encode(signedJwt))
 **バージョン**: JWT（RFC 7519）/ JWE（RFC 7516）全般
 **確信度**: 高
 **最終更新**: 2026-09-27
+
+---
+
+### 10. OAuth / OIDC のログインは Authorization Code + PKCE（`S256`）で行い、`code_verifier` と `state` を開始したブラウザに結び付ける — Implicit Grant は使わない
+
+ブラウザで動く OAuth クライアント（SPA）は PKCE が必須で、サーバー側に secret を持つ Web アプリ（BFF）でも使う。認可コードを盗まれたり差し込まれたりしても、開始時に作った `code_verifier` が無ければトークンに交換できない。
+`code_verifier` と `state` は 1 回のログインごとに作り、開始したブラウザの HttpOnly Cookie に置いて、callback で照合したら消す。
+
+**根拠**:
+- OWASP の OAuth 2.0 Cheat Sheet は 2026-12-24 の更新で RFC 9700 に合わせ、public client（SPA・多くのネイティブアプリ）は PKCE 必須、confidential client にも推奨とした
+- `code_challenge_method` は `S256` を使い、`plain` に落とさない。`plain` は認可リクエストに verifier がそのまま出る
+- PKCE だけで CSRF 対策を済ませてよいのは、認可サーバーの PKCE 対応を確かめた場合に限る。それ以外は、使い捨ての `state` をブラウザに結び付ける（OIDC では `nonce` も CSRF 対策になる）
+- `redirect_uri` は事前登録したものとの完全一致で照合される。例外はネイティブアプリの loopback のポート番号だけなので、プレビュー用にワイルドカードで登録できる前提にしない（URL の作り方は `ci-cd/preview-deploy.md` #5）
+- Implicit Grant（`response_type=token`）はアクセストークンが URL フラグメントに載り、履歴やページ上のスクリプトから読める。既存のアプリも移行する
+- PKCE が守るのは認可コードで、発行後のトークンは守らない。トークンの保存と署名は #1・#6 で扱う
+
+**コード例**:
+```ts
+// app/auth/login/route.ts（Next.js 15+）
+import { createHash, randomBytes } from 'node:crypto';
+import { cookies } from 'next/headers';
+import { NextResponse } from 'next/server';
+
+const oneTimeCookie = {
+  httpOnly: true,
+  secure: true,
+  sameSite: 'lax', // 認可サーバーからの戻り（別サイト発の GET 遷移）で送られるように strict にしない
+  path: '/',
+  maxAge: 600,
+} as const;
+
+export async function GET() {
+  const verifier = randomBytes(32).toString('base64url');
+  const state = randomBytes(32).toString('base64url');
+
+  const jar = await cookies();
+  jar.set('__Host-oauth_verifier', verifier, oneTimeCookie);
+  jar.set('__Host-oauth_state', state, oneTimeCookie);
+
+  const url = new URL(process.env.OAUTH_AUTHORIZATION_ENDPOINT!);
+  url.search = new URLSearchParams({
+    response_type: 'code', // Bad: 'token'（Implicit Grant）
+    client_id: process.env.OAUTH_CLIENT_ID!,
+    redirect_uri: process.env.OAUTH_REDIRECT_URI!, // 登録した値と完全一致させる
+    scope: 'openid profile',
+    state,
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256', // Bad: 'plain'
+  }).toString();
+  return NextResponse.redirect(url);
+}
+```
+
+callback では、Cookie の `state` が無い場合と一致しない場合を先に拒否し、`code_verifier` を付けてトークンエンドポイントに送る。ID Token の検証まで含めると手順が多いので、本番では OIDC 認定のクライアントライブラリか認証ライブラリに任せ、上の設定になっているかを確かめる。
+
+**アンチパターン**:
+- `state` を固定値にする、または callback で照合しない
+- PKCE を付けたことを理由に、アクセストークンを `localStorage` に置く（#1）
+
+**出典引用**:
+> "Public clients, including most native applications and single-page applications that run the OAuth client in the browser, must use PKCE."
+> ([OAuth 2.0 Protocol Cheatsheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/OAuth2_Cheat_Sheet.md), セクション "PKCE - Proof Key for Code Exchange Mechanism"。リンクの記法は省略) ※2026-12-25に実際にfetch成功
+
+> "Use `S256` for PKCE. Never fall back to `plain`, which exposes the verifier in the authorization request"
+> (同, セクション "PKCE - Proof Key for Code Exchange Mechanism") ※2026-12-25に実際にfetch成功
+
+**出典**:
+- [docs: align OAuth2 redirect and PKCE guidance with RFC 9700 (#3325)](https://github.com/OWASP/CheatSheetSeries/commit/d815ee3f4a366c384fc1eea0d0cc4871e68a18d4) (OWASP、2026-12-24 の更新。フィードの説明と更新後の本文で確認) ※2026-12-25に実際にfetch成功
+- [OAuth 2.0 Protocol Cheatsheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/OAuth2_Cheat_Sheet.md) (OWASP、`redirect_uri` の完全一致・PKCE・Implicit Grant の廃止) ※2026-12-25に実際にfetch成功
+
+**バージョン**: OAuth 2.0（RFC 9700）。コード例は Next.js 15+
+**確信度**: 高（OWASP Cheat Sheet。コード例は本リポジトリの実装例で、`S256` の計算だけ RFC 7636 の例と一致することを確認。認可サーバーとの通しの動作は試していない）
+**最終更新**: 2026-12-25
 
 ---
