@@ -2231,6 +2231,8 @@ CLAUDE.local.md
 @~/.claude/my-project-private.md
 ```
 
+プロジェクトの CLAUDE.md から作業フォルダの外を指す `@` import は、対話セッションの確認画面で許可するまで読み込まれない。2.1.353 の実測では、一度も許可していない環境の `claude -p` では読み込まれず、許可した後の `claude -p` では読み込まれた。確認画面で断ると、その後は再表示されない（公式 docs）。CI や定期実行で必要な指示はリポジトリ内に置く。個人用の指示を確認なしで読み込ませたいなら、`~/.claude/CLAUDE.md` から import する（Cowork のデスクトップのセッションを除く）。信頼していないリポジトリの外部 import は許可しない。
+
 **JSONL + supersede 方式（1ファイル1事実方式の代替）**:
 「1ファイル1事実＋インデックス」はファイル数が増えると索引の保守コストが上がる。代替として、単一の追記専用 JSONL ログに `id` / `ts` / `type`（decision/knowledge/lesson/summary）/ `content`（+`tags`）の4フィールドで1行1レコードを記録し、古い記録は削除せず新しいレコードの `supersedes` フィールドに旧 `id` を列挙して無効化する方式もある。過去の意思決定が「なぜ覆ったか」ごと検索可能なまま残るのが利点。埋め込み検索ではなく grep ベースの取得を前提に設計する:
 
@@ -2393,10 +2395,15 @@ CLAUDE.local.md
 - [君のルールは。〜Claude Codeがcompactで忘れたと思ったルールは、最初から読まれていなかった〜](https://zenn.dev/murzim/articles/66cdfb591618ef) (Zenn murzim、`@` 直後が日本語の import が読み込まれない条件と `InstructionsLoaded` フックでの読み込み記録) ※2026-12-06 fetch
   > "@の直後の文字が日本語（漢字やカタカナ）だと、読み込まれませんでした。"
   > (セクション "どんな書き方だと、読み込まれないのか")
+- [Claude Code の CLAUDE.md の @import は作業フォルダの外を指すと claude -p では読み込まれなかった](https://qiita.com/supportapp3/items/d7c31e66919d6886d810) (Qiita supportapp3、2.1.353 で送信内容を記録し、許可の有無による読み込みの違いを確認) ※2026-12-26に実際にfetch成功
+  > "一度も確認していない状態の claude -p では、この2つのファイルはリクエストに入っていませんでした。"
+  > (セクション "結論")
+- [How Claude remembers your project — Import additional files](https://code.claude.com/docs/en/memory#import-additional-files) (Claude Code 公式 docs、外部 import の確認画面とユーザー設定からの import の扱い) ※2026-12-26に実際にfetch成功
+  > "If you decline, the imports stay disabled and the dialog doesn't appear again."
 
 **バージョン**: Claude Code（全バージョン共通）
 **確信度**: 中
-**最終更新**: 2026-12-25
+**最終更新**: 2026-12-26
 
 ---
 
@@ -6569,5 +6576,64 @@ claude -p --plugin-dir ./plugin.zip "/hello-plugin:hello"
 **バージョン**: Claude Code v2.1.354+
 **確信度**: 高（仕組みは公式 docs。終了コード・確認が出ない経路・旧版での無視は 1 記事の検証）
 **最終更新**: 2026-12-25
+
+---
+
+### 77. モデルの版が上がったら effort と auto-compact 幅の保存値は引き継がれない前提で確認し、チームと CI の effort はプロジェクト設定か `--effort` で明示する
+
+`/effort` や `/autocompact` で保存した値は、`modelSettings` にモデルごとに入る。そのため Opus 5.5 / Sonnet 5.5 用に保存した値は 5.6 に引き継がれず、effort は `medium` から始まる。
+`opus` / `sonnet` の別名を使っていると、設定を変えなくてもモデルが替わる。
+チームや CI で同じ effort を使いたいなら、個人の保存値に頼らず、プロジェクト設定の `effortLevel` か起動時の `--effort` で指定する。
+
+**根拠**:
+- v2.1.354 の CHANGELOG は、5.5 用に保存した effort と auto-compact 幅が 5.6 に引き継がれないと明記している。設定に書いたモデル ID はそのまま残る
+- 別名の `opus` / `sonnet` は、v2.1.354 から 5.6 を指す（公式 docs。Enterprise は管理者が許可するまで 5.6 を使えないなどの例外がある）
+- 最上位の `effortLevel` は、プロジェクト・ローカル・管理設定と `--settings` では全モデルの既定になる。ユーザー設定に書いたものは、5.5 世代以降（Opus / Sonnet / Haiku 5.5、Fable 5.2 とそれより新しいモデル）では無視される（公式 docs）
+- 設定ファイルの間では、優先度の高いファイルの指定が勝つ。個人がユーザー設定に保存したモデル別の値より、プロジェクト設定の `effortLevel` が先に決まる（公式 docs）
+- `-p` の実行で使った `/effort` は、そのセッションにしか効かない（公式 docs）。スクリプトでは `--effort` を付ける。環境変数 `CLAUDE_CODE_EFFORT_LEVEL` があると、`--effort` よりそちらが優先される
+
+**コード例**:
+```jsonc
+// Good: .claude/settings.json（コミットする）— モデルが替わっても全モデルの既定として効く
+{ "effortLevel": "high" }
+```
+
+```bash
+# Good: CI・定期実行では起動時に明示する
+claude -p "lint の警告を直して" --effort high
+
+# モデルを上げた後の確認（対話セッションで実行）
+# /model          使っているモデル
+# /effort status  現在の effort
+# /autocompact    現在の auto-compact 幅
+```
+
+```jsonc
+// Bad: ~/.claude/settings.json の最上位に書く（5.5 世代以降のモデルでは無視される）
+{ "effortLevel": "high" }
+```
+
+個人のモデル別の値を手で書くなら、`modelSettings` に新しいモデルの項目を足す。前のモデルの値をそのまま写さず、まず既定の `medium` で普段の作業を試し、足りなければ上げる。
+
+**アンチパターン**:
+- モデルの更新後に出力の質や消費量が変わった原因を、effort とモデル ID を確認せずにプロンプトのせいにする
+- 長時間のセッションの途中で effort を切り替えて合わせる（#38）
+
+**出典引用**:
+> "a level or auto-compact window you saved for Opus 5.5 or Sonnet 5.5 doesn't carry over."
+> ([Claude Code CHANGELOG](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md), セクション "2.1.354") ※2026-12-26に実際にfetch成功
+
+> "In your user settings file, Claude Code ignores a top-level `effortLevel` key for Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, and newer models."
+> ([Model configuration](https://code.claude.com/docs/en/model-config#adjust-effort-level), セクション "Adjust effort level") ※2026-12-26に実際にfetch成功
+
+**出典**:
+- [Claude Code CHANGELOG](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md) (Claude Code 公式、v2.1.354 の変更) ※2026-12-26に実際にfetch成功
+- [Model configuration](https://code.claude.com/docs/en/model-config) (Claude Code 公式 docs、別名の指すモデル・effort の決まる順・`-p` での `/effort`) ※2026-12-26に実際にfetch成功
+- [Settings reference — modelSettings](https://code.claude.com/docs/en/settings-reference#modelsettings) (Claude Code 公式 docs、設定ファイル間の優先順位) ※2026-12-26に実際にfetch成功
+- [Claude Code 2.1.354：5.5 で保存した effort は 5.6 に届かない。書く場所で扱いが違う](https://zenn.dev/handa_lab/articles/22-effort-not-carried-over) (Zenn HandaLab、値を書いた場所ごとの扱いの整理) ※2026-12-26に実際にfetch成功
+
+**バージョン**: Claude Code v2.1.354+（Opus 5.6 / Sonnet 5.6）
+**確信度**: 高
+**最終更新**: 2026-12-26
 
 ---

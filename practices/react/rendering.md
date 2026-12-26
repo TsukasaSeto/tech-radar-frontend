@@ -148,10 +148,14 @@ const newItem = { id: crypto.randomUUID(), name: '...' }; // 追加時に一度�
 ### 4. 状態更新はできるだけバッチ処理される（React 18以降）
 
 React 18 では、全ての状態更新が自動的にバッチ処理される（Automatic Batching）。
+次の行で更新後の DOM が必要なときだけ `flushSync` で同期反映し、イベントハンドラーかブラウザのイベントのコールバックから呼ぶ。公式 docs は最後の手段としている。
 
 **根拠**:
 - 複数の `setState` 呼び出しが一回のレンダリングにまとめられる
 - React 17以前は非同期コールバック内の更新はバッチされなかった
+- `flushSync` が要るのは、`beforeprint` のように、コールバックが終わるまでに DOM が書き換わっている必要があるブラウザ API や外部ライブラリとの連携。React の API だけで作るアプリなら不要なはずだと公式 docs は書いている
+- レンダー中・`useEffect` / `useLayoutEffect`・クラスのライフサイクルメソッドの中で呼ぶと、同期反映されず警告が出る
+- 保留中の Suspense がフォールバック表示に戻ることがあり、コールバックの外の更新や保留中の Effect も一緒に処理されうる
 
 **コード例**:
 ```tsx
@@ -161,18 +165,46 @@ function handleClick() {
   setFlag(f => !f); // ここでまとめて1回再レンダリング
 }
 
-// 強制同期が必要な場合
+// Good: 表示した直後の input にフォーカスする（イベントハンドラーから呼ぶ）
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-flushSync(() => setCount(c => c + 1));
-const height = divRef.current!.offsetHeight;
+
+function InlineEdit() {
+  const [editing, setEditing] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  function handleEdit() {
+    flushSync(() => setEditing(true)); // この行の後では input が DOM にある
+    inputRef.current?.focus();
+  }
+
+  return editing
+    ? <input ref={inputRef} aria-label="名前" />
+    : <button type="button" onClick={handleEdit}>編集</button>;
+}
+
+// Bad: Effect の中で呼ぶ（同期反映されず警告が出る）
+function Bad({ value }: { value: string }) {
+  const [text, setText] = useState('');
+  useEffect(() => {
+    flushSync(() => setText(value));
+  }, [value]);
+  return <p>{text}</p>;
+}
 ```
 
 **出典**:
 - [React 18 Automatic Batching](https://react.dev/blog/2022/03/29/react-v18#new-feature-automatic-batching) (React公式ブログ)
+- [flushSync](https://react.dev/reference/react-dom/flushSync) (React 公式リファレンス、用途・副作用・呼べない場所) ※2026-12-26に実際にfetch成功
+  > "If your app only uses React APIs, and does not integrate with third-party libraries, `flushSync` should be unnecessary."
+  > (セクション "Flushing updates for third-party integrations")
+- [React `flushSync`: The Rare Cases That Justify Forcing a Synchronous Render](https://dev.to/jsmanifest/react-flushsync-the-rare-cases-that-justify-forcing-a-synchronous-render-2e4a) (dev.to jsmanifest、条件付きで表示する要素へのフォーカスの例と代替手段) ※2026-12-26に実際にfetch成功
+  > "Focus management on elements that are always mounted (just conditionally visible via CSS or opacity) avoids the problem entirely."
+  > (セクション "Before You Reach for flushSync: Alternatives Worth Trying First")
 
 **バージョン**: React 18+
 **確信度**: 高
-**最終更新**: 2026-05-05
+**最終更新**: 2026-12-26
 
 ---
 

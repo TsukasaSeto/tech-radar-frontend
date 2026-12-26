@@ -158,13 +158,16 @@ const inter = Inter({
 
 Web フォントとフォールバックフォントは字幅・行高が異なるため、差し替え時に CLS が発生する。
 `@font-face` の `size-adjust` `ascent-override` `descent-override` `line-gap-override` でフォールバックを Web フォントの寸法に合わせる。
+`line-height: normal` のままなら 4 つとも、`line-height` を数値で指定しているなら `size-adjust` を先に合わせる。
 
 **根拠**:
 - フォント差し替え時の CLS が Core Web Vitals の主要悪化要因の 1 つ
 - フォールバックフォントを「Web フォントの形に近づけて」表示することで差し替え時の位置ずれをゼロに近づけられる
 - Next.js の `next/font` は `adjustFontFallback` で自動的にこの計算を行う
 - 手動計算は [Fontaine](https://github.com/unjs/fontaine) や [Capsize](https://seek-oss.github.io/capsize/) で支援できる
-- Safari は `size-adjust` には 17 から対応しているが、`ascent-override` / `descent-override` / `line-gap-override` には未対応（2026-10 時点）。Safari では縦方向の補正が効かないので、効果は幅の調整に限られる
+- Safari は `size-adjust` に 17 から、`ascent-override` / `descent-override` / `line-gap-override` に 27.3 から対応した（MDN の互換性データ。`ascent-override` のページは Baseline 2026 Newly available の表示）。Safari 17〜27.2 では縦方向の補正が効かず、幅の調整だけになる
+- ずれの原因は「文字幅の差による折り返しの変化」と「行の高さの差」の 2 つに分かれる。Arial → Manrope で、幅 280〜640px の 91 通りを Chrome 159 で測った報告では、`line-height: normal` のとき調整なしで最大 59px、`size-adjust` だけで最大 21px、4 つとも指定で 0px だった。`line-height: 1.5` のときは `size-adjust` だけで 0px になった
+- 代替フォントの `src` には `url()` ではなく `local()` を使う。`url()` の代替フォントはそれ自体の読み込みが終わるまで使われず、応答を 5 秒遅らせた実測では補正が効かなかったと報告されている。`local()` は 1 つのフォントフェイスを指すので、太字は別の `@font-face` に分ける
 
 **コード例**:
 ```css
@@ -214,7 +217,7 @@ const { fontFamily, fontFaces } = createFontStack([inter, arial]);
 ```
 
 **判定基準**:
-- 主に **本文用フォント** で効果が大きい（見出しは行数が少なく影響軽微）
+- 値は、折り返しが変わると影響の大きい見出しと、ファーストビューの本文で測る。`size-adjust` は書体全体に掛かる 1 つの倍率なので、大文字だけの文字列や数字、和文に欧文が混ざる文では合わせた値からずれる。ほかの文章と画面幅でも確認する
 - 計算は 1 度だけ行えば良いため、ビルド時生成が望ましい
 - 完璧な一致は困難でも、CLS を 0.05 → 0.001 等に劇的に改善できる
 
@@ -223,11 +226,14 @@ const { fontFamily, fontFaces } = createFontStack([inter, arial]);
 - [MDN: ascent-override](https://developer.mozilla.org/en-US/docs/Web/CSS/@font-face/ascent-override) (MDN Web Docs)
 - [web.dev: Improved font fallbacks](https://developer.chrome.com/blog/font-fallbacks) (Chrome for Developers)
 - [Capsize](https://seek-oss.github.io/capsize/) (SEEK OSS)
-- [MDN browser-compat-data: css/at-rules/font-face.json](https://github.com/mdn/browser-compat-data/blob/main/css/at-rules/font-face.json) (MDN、`size-adjust` は Chrome 92 / Firefox 92 / Safari 17、override 系は Chrome 87 / Firefox 89 で Safari は未対応) ※2026-10-25 確認
+- [MDN browser-compat-data: css/at-rules/font-face.json](https://github.com/mdn/browser-compat-data/blob/main/css/at-rules/font-face.json) (MDN、`size-adjust` は Chrome 92 / Firefox 92 / Safari 17、override 系は Chrome 87 / Firefox 89 / Safari 27.3) ※2026-12-26に実際にfetch成功
+- [Webフォントの切り替えで起きるレイアウトのずれを、代替フォントの寸法調整で減らす](https://zenn.dev/hiro_ghap1/articles/css-font-fallback-metrics-guide) (Zenn HASEGAWA Yoshihiro、4 つの値の測り方と調整前後の実測) ※2026-12-26に実際にfetch成功
+  > "幅を合わせるだけでは足りず、行の寸法も合わせる必要があります。"
+  > (セクション "ずれの原因は、折り返しの変化と行の高さの差")
 
-**バージョン**: `size-adjust` は Chrome 92+ / Firefox 92+ / Safari 17+、`ascent-override` / `descent-override` / `line-gap-override` は Chrome 87+ / Firefox 89+（Safari 未対応）
+**バージョン**: `size-adjust` は Chrome 92+ / Firefox 92+ / Safari 17+、`ascent-override` / `descent-override` / `line-gap-override` は Chrome 87+ / Firefox 89+ / Safari 27.3+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-26
 
 ---
 

@@ -504,3 +504,77 @@ test('年齢を読み取れる', () => {
 **最終更新**: 2026-12-22
 
 ---
+
+### 8. Vitest の `isolate: false` は `projects` で分けて段階的に入れ、`vi.mock` を使うファイルは隔離を残す — 導入時はファイル順をシャッフルして状態の漏れを探す
+
+Vitest は既定でテストファイルごとに隔離した環境を作るため、ファイル数が多いと準備とモジュールの読み込みに時間がかかる。
+副作用に頼らず後片付けができているテストなら、`isolate: false` で短縮できる。
+ただしファイル間でグローバルな状態が共有されるので、一括で無効にせず、`projects` で隔離を残すファイルを分ける。
+
+**根拠**:
+- Vitest 公式 docs は、隔離がテスト時間を大きく増やすこと、副作用に頼らず状態を片付けているプロジェクトなら無効化で速くなること、`projects` で一部のファイルだけ無効にできることを説明している。`vmThreads` / `vmForks` プールでは `isolate` は効かない
+- 共通 UI パッケージ（179 ファイル・821 テスト）で `threads` + `isolate: false` にし、`vi.mock` を使う 5 ファイルだけ隔離を残すと、Vitest の Duration が 45.07 秒から 6.75 秒になったと報告されている（各 1 回の計測。プールの変更と同時なので、`isolate` だけの効果ではない）
+- 同じ報告では、`--sequence.shuffle.files` で順番を変えて流すと 3 ファイルで問題が出た。`Object.defineProperty(globalThis, ...)` で定義した `localStorage` などが、同じスレッドで後に動くファイルへ残っていた
+- 単体テストに実ブラウザの起動が混ざっていないかも確認する。同じ報告の別パッケージでは、ブラウザを使うテストを `*.browser.test.*` に分けて単体テストから外し、`isolate: false` も入れて 125.27 秒から 12.53 秒になった（内訳は未計測）
+- 時間は減っても、メモリの最大使用量は 4 アプリ中 2 つで増えた。並列数を上げる根拠にはしない
+
+**コード例**:
+```ts
+// vitest.config.ts
+import { defineConfig } from 'vitest/config';
+
+// vi.mock を使うファイル（隔離を残す）
+const mocked = ['src/a.test.tsx', 'src/b.test.tsx'];
+const browser = '**/*.browser.test.*'; // 実ブラウザを使うテストは別のジョブで動かす
+
+// Good: 隔離の有無を projects で分ける
+export default defineConfig({
+  test: {
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          pool: 'threads',
+          isolate: false,
+          exclude: ['**/node_modules/**', browser, ...mocked],
+        },
+      },
+      {
+        extends: true,
+        test: { name: 'unit-isolated', pool: 'threads', isolate: true, include: mocked },
+      },
+    ],
+  },
+});
+
+// Bad: 全ファイルで一括して無効にし、いつもの順番で通ったことだけを確認する
+// export default defineConfig({ test: { isolate: false } });
+```
+
+```bash
+# 導入する変更の中で、ファイル順を変えて何度か流す
+npx vitest run --sequence.shuffle.files
+```
+
+**アンチパターン**:
+- シャッフルで落ちたテストを、順番を固定して通す（状態を残しているテストの側を直す）
+- どこに時間がかかっているかを見ずに設定を変える（先に `Duration` の内訳を確認する。`tests` が大半なら設定変更の効果は小さい）
+
+**出典引用**:
+> "In this case disabling isolation will improve the speed of your tests."
+> ([Improving Performance - Vitest docs](https://github.com/vitest-dev/vitest/blob/main/docs/guide/improving-performance.md), セクション "Test Isolation") ※2026-12-26に実際にfetch成功
+
+> "isolate:false を入れるなら、シャッフル実行を同じ変更の中で必ず流す、というのがこの日の学びである。"
+> ([Vitest単体テストに隠れたChromium｜125秒が12.5秒に](https://zenn.dev/torcheees/articles/vitest-hidden-chromium-unit-test), セクション "2. isolate:false で壊れたテストと、隔離を残した5本") ※2026-12-26に実際にfetch成功
+
+**出典**:
+- [Improving Performance - Vitest docs](https://github.com/vitest-dev/vitest/blob/main/docs/guide/improving-performance.md) (Vitest 公式 docs のソース、隔離のコスト・`projects` での分割・`Duration` の読み方) ※2026-12-26に実際にfetch成功
+- [isolate - Vitest docs](https://github.com/vitest-dev/vitest/blob/main/docs/config/isolate.md) (Vitest 公式 docs のソース、既定値と効かないプール) ※2026-12-26に実際にfetch成功
+- [Vitest単体テストに隠れたChromium｜125秒が12.5秒に](https://zenn.dev/torcheees/articles/vitest-hidden-chromium-unit-test) (Zenn torcheees株式会社、短縮の実測・壊れたテストの原因・メモリが増えた例) ※2026-12-26に実際にfetch成功
+
+**バージョン**: Vitest（`projects` に対応した版）
+**確信度**: 高（隔離の仕組みと `projects` は公式 docs。`vi.mock` のファイルだけ隔離を残す分け方と計測値は単一記事の報告）
+**最終更新**: 2026-12-26
+
+---

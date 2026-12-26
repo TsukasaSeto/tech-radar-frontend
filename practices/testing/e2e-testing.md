@@ -958,6 +958,7 @@ CI で `retries` を有効にすると、1 回目に失敗してリトライで�
 - Playwright 公式 docs は、1 回目に失敗しリトライで通ったテストを "flaky"、全リトライで失敗したテストを "failed" に分類すると説明している。CLI には `--repeat-each <N>` と `--fail-on-flaky-tests`（既定 false）がある
 - Playwright 1.65.1 で、`waitForTimeout(800)` の後に `isVisible()` で判定するテストを `--repeat-each=20 --retries=0` で回すと 9/20 成功（失敗率 55%）だったが、同じテストを `--retries=2` で回すと `unexpected: 0`・`flaky: 7` となりパイプラインは緑だったと報告されている
 - 同じ報告では、web-first アサーション（`await expect(locator).toBeVisible()`）は 20/20 で成功した。flaky の原因が固定時間の待機であれば、リトライではなく待ち方を直す
+- 失敗の原因が環境ではなくコードのとき、リトライはバグを隠す。約 19% の確率で壊れる値を返す関数（0 埋め忘れ）を 1 万回検査した報告では、再実行なしの緑が 8,156 回、2 回まで再実行すると 9,922 回になった。乱数・時刻・並び順が原因なら、リトライせず値を固定する（時刻は #12。乱数は生成関数を引数で受け取り、最小と最大を直接渡す）
 
 **コード例**:
 ```yaml
@@ -1000,9 +1001,67 @@ jobs:
 - [Retries - Playwright docs](https://github.com/microsoft/playwright/blob/main/docs/src/test-retries-js.md) (Playwright 公式 docs のソース、passed / flaky / failed の分類) ※2026-11-25 fetch
 - [Command line - Playwright docs](https://github.com/microsoft/playwright/blob/main/docs/src/test-cli-js.md) (Playwright 公式 docs のソース、`--repeat-each` / `--fail-on-flaky-tests`) ※2026-11-25 fetch
 - [retries=2 は失敗率55%のテストを「緑」にする ― Playwrightのフレーキーを数字で測る](https://zenn.dev/qingshanfeihu/articles/pw-ai-e2e-02-56oxe8) (Zenn qingshanfeihu、Playwright 1.65.1 でリトライが flaky を隠す実測と flake-hunt ジョブ) ※2026-11-25 fetch
+- [【検証】5回に1回落ちるテストを「2回まで再実行」にしたら、1万回中9,922回が緑になった](https://qiita.com/hashito/items/a3e65ebbd5cbfee796e5) (Qiita hashito、再実行がコードのバグを隠す確率の実測と、乱数を固定するテスト) ※2026-12-26に実際にfetch成功
+  > "再実行は、この2つを区別してくれません。"
+  > (セクション "再実行は、落ちる確率を掛け算で小さくする")
 
 **バージョン**: Playwright Test（実測は 1.65.1）
 **確信度**: 中（分類と CLI オプションは公式 docs。リトライで失敗率 55% のテストが緑になる実測は単一記事の報告）
-**最終更新**: 2026-11-25
+**最終更新**: 2026-12-26
+
+---
+
+### 14. Playwright 1.66 以降の `retries` はエラー別のルールで書き、クラッシュだけを多めに再試行する — アサーション失敗の回数は増やさない
+
+`retries` を一律に増やすと、ブラウザのクラッシュを吸収できる一方で、アサーションの失敗まで何度も再実行される。
+1.66 からは `retries` にルールの配列を書けるので、通常の失敗は少なく、環境要因の失敗だけを多くする。
+`flaky` 件数の集計（#13）は、この設定にしても続ける。
+
+**根拠**:
+- 各ルールは `count` と、省略できる `condition`（エラーメッセージに対する正規表現）を持つ。一致したルールのうち最大の `count` が使われ、`condition` の無いルールは常に一致する（公式 docs）
+- 回数を決めるのは直近の失敗。クラッシュの後にアサーションで落ちたテストには、アサーション失敗側の回数だけが適用される（公式 docs）
+- `condition` 付きのルールだけを書くと、一致しない失敗は再試行されない（1.66.1 での実測報告）
+- `retryStrategy` で再試行の順番も選べる。`'deferred'` は未実行のテストの後ろに回すので、CI に時間制限があるとき全テストの初回結果を先にそろえられる。並列実行の負荷が失敗の原因なら、最後に 1 件ずつ動かす `'isolated'` を使う（公式 docs）
+- 1.66 には破壊的変更もある。`locator.waitForFunction()` は非同期の述語の結果を待つようになった。1.65.2 では待たずに完了していたと報告されているので、更新後にここでタイムアウトしたら、待機時間を延ばす前に条件が満たされるかを確認する。先に 1.66 へ上げてテストを通し、その後で新しい設定を入れると原因を切り分けやすい
+
+**コード例**:
+```ts
+// playwright.config.ts
+import { defineConfig } from '@playwright/test';
+
+// Good: 通常の失敗は 1 回、ブラウザやワーカーのクラッシュは 3 回まで
+export default defineConfig({
+  retries: process.env.CI
+    ? [
+        { count: 1 },
+        { count: 3, condition: /Target crashed|worker process exited unexpectedly/ },
+      ]
+    : 0,
+  retryStrategy: 'deferred', // 全テストの初回結果を先に出す
+});
+
+// Bad: クラッシュ対策として一律に増やす（アサーションの失敗も 3 回まで再実行される）
+// export default defineConfig({ retries: 3 });
+```
+
+**アンチパターン**:
+- `condition` にアサーションのエラー文や広すぎる正規表現（`/Error/` など）を書き、本物の不具合まで多く再試行する
+- 1.65 以前が残る環境に同じ設定を配る（1.65.2 では `retries` の配列も `'deferred'` も設定エラーで止まると報告されている）
+
+**出典引用**:
+> "The latest failed attempt decides: a test that first crashes and then fails on an assertion only gets the retries of the assertion failure."
+> ([Retries - Playwright docs](https://github.com/microsoft/playwright/blob/main/docs/src/test-retries-js.md), セクション "Conditional retries") ※2026-12-26に実際にfetch成功
+
+> "回数を決めているのは初回ではなく直近の失敗です。"
+> ([Playwright 1.66入門、エラー別リトライの設定と移行で変わる4つの挙動](https://qiita.com/kai_kou/items/0d3dfd93b0164276e80f), セクション "途中でエラーの種類が変わる場合") ※2026-12-26に実際にfetch成功
+
+**出典**:
+- [Retries - Playwright docs](https://github.com/microsoft/playwright/blob/main/docs/src/test-retries-js.md) (Playwright 公式 docs のソース、エラー別の再試行と `retryStrategy`) ※2026-12-26に実際にfetch成功
+- [Release notes - Playwright docs: Version 1.66](https://github.com/microsoft/playwright/blob/main/docs/src/release-notes-js.md) (Playwright 公式 docs のソース、追加された設定と破壊的変更) ※2026-12-26に実際にfetch成功
+- [Playwright 1.66入門、エラー別リトライの設定と移行で変わる4つの挙動](https://qiita.com/kai_kou/items/0d3dfd93b0164276e80f) (Qiita kai_kou、1.66.1 と 1.65.2 の対照実行) ※2026-12-26に実際にfetch成功
+
+**バージョン**: Playwright Test 1.66+（`retryStrategy` は 1.62+、`'deferred'` は 1.66+）
+**確信度**: 高
+**最終更新**: 2026-12-26
 
 ---

@@ -1404,6 +1404,8 @@ Claude Code などの Agent Skills（`SKILL.md` と同梱スクリプト・リ�
 - レジストリの掲載順位・インストール数・スキャン評価は安全の根拠にならない。2026-12-21 に JFrog が公表した LeaderboardCoup（Snyk の記事による紹介）では、約 1 万件の偽スキルが公開され、一部は skills.sh のランキング上位に並び、Windows で実行されると情報窃取マルウェアを入れていた。評価はその時点で渡されたファイルへの判定なので、エージェントが実行するマシン上で、実行するファイルそのものを確認する
 - `SKILL.md` は短くもっともらしいまま、同梱の `node_modules` に悪意のあるコードを隠す手口が使われた。正規のスキルが依存を同梱することはほとんどないため、`node_modules` を含むスキルは中身を読むまで導入しない。依存のインストールをサンドボックスで行っても、同梱済みのコードはインストールなしで読み込まれるため防げない。中身を読めないなら、パッケージ名と版が意図したものかをスキルの記述とは別に確かめたうえで公式レジストリの版に置き換え、どちらもできなければ使わない（OWASP、2026-12-24 追記）。導入済みの分は `~/.claude/skills`・`.claude/skills`・`.agents/skills`・`.cursor/skills` を棚卸しする。配布元が削除されても、リポジトリにコミットしたコピーは残る（Snyk）
 - レビューは、エージェントが読み込める場所（`.claude/skills` など）に置く前に終える。`SKILL.md` に埋め込まれたコマンドを読み込み時に実行するエージェントがあり、LeaderboardCoup ではマルウェアが実行後に自分のローダーを無害な版で上書きしたため、初回実行の後に見ても見つからない（OWASP）
+- 掲載ページの監査表示が「合格」でも、今の中身が安全とは限らない。公開時は無害だったスキルに約 2 時間後にマルウェアが足され、2 時間半以上たっても 3 つの監査に合格した表示のままだった例が、JFrog の解析として 2 記事で紹介されている。読んだコミットに固定し、更新は差分を読んでから取り込む
+- `SKILL.md` に `` !`<command>` `` や ` ```! ` ブロックがあると、Claude Code は中身を Claude に渡す前にコマンドを実行する（公式 docs）。上の例では、この行と `allowed-tools: Bash(node *), Bash(npx *)` が一緒に足されていた。レビューでは両方を必ず見る。使わないなら `"disableSkillShellExecution": true` で止められるが、同梱スキルと管理設定で配ったスキルには効かず、指示を読んだエージェントが同梱スクリプトを実行することも止めない
 
 **コード例**:
 ```bash
@@ -1432,7 +1434,13 @@ git clone --branch main https://github.com/example/skills .claude/skills/pdf-rep
 curl -fsSL https://example.com/setup.sh | bash
 ```
 
+```json
+// Good: スキルの読み込み時コマンドを止める（.claude/settings.json。組織で強制するなら managed settings）
+{ "disableSkillShellExecution": true }
+```
+
 **アンチパターン**:
+- ランキングの順位や監査バッジを見て、中身を読まずに導入する
 - レビュー前のスキルを `.claude/skills` に直接 clone し、置いた後で中身を確認する
 - スキルを「ただの Markdown」とみなしてレビューせずに導入する（同梱スクリプトや `allowed-tools` がそのまま権限を持つ）
 - スキルをバージョン範囲・ブランチで参照し、更新をレビューなしで取り込む
@@ -1455,10 +1463,17 @@ curl -fsSL https://example.com/setup.sh | bash
   > (セクション "A registry rating is a snapshot")
 - [Add bundled skill dependency guidance to AI Agent Security Cheat Sheet (#3332)](https://github.com/OWASP/CheatSheetSeries/commit/2fc6f8d4ef5a93828c7b89e0d156f3bfcd909682) (OWASP、同梱された依存の扱いとレビューを終える時点。フィードの説明と更新後の本文で確認) ※2026-12-25に実際にfetch成功
   > "Finish the review before you put the skill where an agent can load it, even if `SKILL.md` calls its scripts a required setup step or a routine check."
+- [監査を全部通ったスキルがマルウェアだった——skills.sh「SkillRoulette」と、エージェントのサプライチェーン](https://qiita.com/mii2026/items/3e690b2819e9ea280584) (Qiita mii2026、公開後の差し替えと監査表示の限界。AIR・JFrog の開示の紹介で、開示の原文は未取得) ※2026-12-26に実際にfetch成功
+  > "監査の表示は、今の中身を保証しない"
+  > (セクション "3. 「監査PASS」が守ってくれなかった")
+- [skills.sh のランキングに偽スキルが約1万個。LeaderboardCoup の手口とコード、入れる前に見るところ](https://zenn.dev/kaz_hira/articles/leaderboardcoup-fake-agent-skills) (Zenn Kaz.H、`!` 行と `allowed-tools` の組み合わせ、手元のスキルの確認コマンド) ※2026-12-26に実際にfetch成功
+  > "allowed-tools はその許可をスキルの側から出す設定なので、2つがそろうと、確認なしで動く条件ができてしまいます。"
+  > (セクション "検査が「Safe」でも偽物があった")
+- [Extend Claude with skills — Inject dynamic context](https://code.claude.com/docs/en/skills#inject-dynamic-context) (Claude Code 公式 docs、読み込み時コマンドの実行タイミングと `disableSkillShellExecution` の対象) ※2026-12-26に実際にfetch成功
 
 **バージョン**: Agent Skills（Claude Code ほか `SKILL.md` 形式のスキル全般）
 **確信度**: 高（OWASP Cheat Sheet。`allowed-tools` の挙動は Claude Code 公式 docs。ハッシュ照合スクリプトは本リポジトリでの実装例）
-**最終更新**: 2026-12-25
+**最終更新**: 2026-12-26
 
 ---
 
@@ -1521,5 +1536,80 @@ export default defineConfig({
 **バージョン**: Next.js（`next dev`）、Vite（`server.allowedHosts` を持つ版）
 **確信度**: 高（既定の待ち受けと `allowedHosts` は公式。CVE の内容は 1 記事による）
 **最終更新**: 2026-12-24
+
+---
+
+### 15. 他人のリポジトリで `pnpm install` する前に pnpm を修正版へ上げ、install を動かす環境に秘密を置かない — `userAgent` の環境変数展開で、スクリプトを止めても送信される
+
+`pnpm-workspace.yaml` の `userAgent` に `${NPM_TOKEN}` のような参照を書くと、修正前の pnpm は値を展開し、レジストリへのリクエストの `User-Agent` ヘッダーで送る。
+接続先のレジストリもリポジトリ側で指定できるため、clone したリポジトリで `pnpm install` しただけで環境変数が外部に送られうる。
+pnpm を修正版（10.34.10 / 11.28.0 / 12.7.0 以降）に上げ、CI では publish 用トークンをジョブ全体ではなく publish のステップにだけ渡す。
+
+**根拠**:
+- pnpm 公式 docs は、`${...}` を含む `userAgent` を `pnpm-workspace.yaml` に書いても v12.7.0 からは無視すると説明している。`User-Agent` は設定されたレジストリへの全リクエストに付くため
+- 記事によると、該当する勧告は GHSA-288g-9q44-phgg（CVSS 7.4、2026-12-22 公開）で、修正版は 10.34.10・11.28.0・12.7.0。勧告の原文は取得できていない
+- 送信は依存のバージョンを解決する段階で起き、パッケージのコードは動かない。そのため `--ignore-scripts` やビルドスクリプトの許可リスト（#4）では防げない。本リポジトリで pnpm 10.28.0 とローカルのサーバー、ダミーの環境変数で試すと、`--ignore-scripts` を付けても展開後の値が `User-Agent` で届いた
+- 使われる pnpm は、`package.json` の `packageManager` で固定した版に切り替わることがある。手元の版ではなく、プロジェクトのフォルダで `pnpm --version` を確認する
+
+**コード例**:
+```yaml
+# 危険な pnpm-workspace.yaml の例（他人のリポジトリにあったら install しない）
+userAgent: "ua-${NPM_TOKEN}"
+```
+
+```bash
+# Good: install の前に、設定ファイルの環境変数参照と接続先を確認する
+pnpm --version
+grep -nE 'userAgent|registr|\$\{' pnpm-workspace.yaml .npmrc 2>/dev/null
+
+# Good: シェルに載っている秘密の「名前」だけを確認する（値は表示しない）
+env | cut -d= -f1 | grep -iE 'token|key|secret'
+```
+
+```yaml
+# Good: トークンは publish のステップにだけ渡す
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: pnpm/setup@v3            # 実運用では SHA でピン留めする（ci-cd/github-actions.md #9）
+        with: { install: false }
+      - run: pnpm install --frozen-lockfile
+      - env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          # シングルクォートのまま書き、値ではなく参照だけを残す（展開は publish のとき）
+          printf '%s\n' '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' >> ~/.npmrc
+          pnpm publish --no-git-checks
+
+# Bad: ジョブ全体の env に置く（install からも読める）
+# jobs:
+#   release:
+#     env:
+#       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+```
+
+**アンチパターン**:
+- `--ignore-scripts` を付けたので、知らないリポジトリの install は安全だと考える
+- `pnpm-workspace.yaml` / `.npmrc` の変更を、コードと同じ基準でレビューしない
+- `.zshrc` / `.bashrc` でトークンを export したまま、他人のリポジトリで install する（コーディングエージェントに clone と起動を任せる場合も同じ）
+- 修正前の版で該当する設定のあるリポジトリを install したのに、参照されていたトークンを作り直さない
+
+**出典引用**:
+> "a `userAgent` in `pnpm-workspace.yaml` that contains a `${...}` placeholder is ignored, because the user agent is sent to the configured registry with every request."
+> ([pnpm.io docs/settings.md](https://github.com/pnpm/pnpm.io/blob/main/docs/settings.md), 環境変数の展開の説明) ※2026-12-26に実際にfetch成功
+
+> "The secret leaves while pnpm is still working out which versions to download."
+> ([pnpm flaw: a cloned repo can send your NPM_TOKEN to a stranger](https://dev.to/eric_culus/pnpm-flaw-a-cloned-repo-can-send-your-npmtoken-to-a-stranger-2kjd), セクション "How does a config file leak a token?") ※2026-12-26に実際にfetch成功
+
+**出典**:
+- [pnpm.io docs/settings.md](https://github.com/pnpm/pnpm.io/blob/main/docs/settings.md) (pnpm 公式 docs のソース、`userAgent` とレジストリ URL で環境変数を展開しない理由) ※2026-12-26に実際にfetch成功
+- [pnpm flaw: a cloned repo can send your NPM_TOKEN to a stranger](https://dev.to/eric_culus/pnpm-flaw-a-cloned-repo-can-send-your-npmtoken-to-a-stranger-2kjd) (dev.to Eric Culus、影響する版・確認手順・CI での権限の絞り方) ※2026-12-26に実際にfetch成功
+
+**バージョン**: pnpm（修正は 10.34.10 / 11.28.0 / 12.7.0。10 系・11 系の修正版は記事による）
+**確信度**: 高（展開の無効化は pnpm 公式 docs。勧告番号と 10 系・11 系の修正版は単一記事の記述）
+**最終更新**: 2026-12-26
 
 ---

@@ -344,13 +344,14 @@ React の外（メール本文・OGP・ログビューア・自前テンプレ�
 
 **根拠**:
 - JSX 内 `{searchParam}` のテキスト埋め込みと通常の属性値は安全（React がエスケープするので、`?q=" onerror="alert(1)` のような属性ブレイクアウトは JSX では成立しない）
-- コンテキスト別の対策: URL を受ける属性（`href` / `src` / `action` / `formAction`）はスキーム検証（Rule 2）、`style` は値の検証（`url(...)` や任意の CSS を入れない）、React 外のテンプレート（メール本文・OGP・自前 HTML 生成）は手動エスケープ（下記）
+- コンテキスト別の対策: URL を受ける属性（`href` / `src` / `action` / `formAction`）はスキーム検証（Rule 2）、`style` はプロパティ名を固定し、値をそのプロパティ用の許可リストで絞る（`url(...)` や任意の CSS を入れない）、React 外のテンプレート（メール本文・OGP・自前 HTML 生成）は手動エスケープ（下記）
 - 属性ブレイクアウトは、React の外で HTML 文字列を組み立てる場合に起きる
 - Reflected XSS は OWASP Top 10 で最も多い XSS 種別
 - （手動エスケープの例外条件）HTML エスケープの対象は `& < > " '` の5文字。すべてのエンティティが `&` で始まるため、`&` を最初に置換しないと `&lt;` が `&amp;lt;` になる二重エスケープが起きる。アンエスケープは逆順で、`&amp;` を最後に戻す
 - （エンティティ選択）シングルクォートは名前付き参照の `&apos;` ではなく数値参照の `&#39;` を使う。`&apos;` は XML / HTML5 で定義されたエンティティで、HTML4 等の古い仕様では未定義のため、レガシーパーサでは復元されない
 - （URL を組み立てる側）JavaScript で URL を構築するときは、信頼できないクエリパラメータの**値ごとに** `encodeURIComponent()` を適用する。これは URL の構成要素をエンコードするだけで、組み立てた URL 全体の安全性（スキームの検証＝Rule 2）は保証しない。さらに `<a href>` に入れる場面では「URL エンコード → HTML 属性エンコード」の2段階が必要になる（OWASP XSS Prevention Cheat Sheet）
 - （属性・インラインスクリプト側）属性値のエンコードは「全ての非英数字を `&#xHH;` 化する」方式ではなく、フレームワーク／ライブラリのエンコーダで引用符付き属性に対して行う（値は必ず `"` か `'` で囲む）。`onclick` 等のイベントハンドラ属性は HTML パーサが文字参照をデコードしてから JavaScript として解釈されるため、HTML 属性エンコードだけでは守れない。信頼できる関数を `addEventListener()` で登録し、ユーザー値はデータとして渡す
+- （CSS 側）信頼できない値を、セレクター・プロパティ名・宣言ブロックを含む CSS のソースに直接埋め込まない。プロパティの値に置いただけでは安全にならない。動的なスタイルが必要なら、固定したプロパティ名と許可リストの値で `element.style.setProperty()` を使う。この API は値が適切かどうかを検証せず、`background-image` のように外部を読み込むプロパティではスキームと接続先の検証も要る。CSS エンコードも値が妥当かを確かめないので、`width` などの値の対策にはならない（OWASP、2026-12-25 改訂）
 
 **コード例**:
 ```tsx
@@ -369,6 +370,9 @@ function SearchPage() {
 
       {/* Bad: スタイル属性に展開（CSS injection） */}
       <div style={{ background: `url(${q})` }}>...</div>
+
+      {/* Good: プロパティ名は固定し、値は許可リストから選ぶ */}
+      <div style={{ textAlign: q === 'center' || q === 'right' ? q : 'left' }}>...</div>
 
       {/* Bad: 属性に展開せざるを得ない場合のあり方 */}
       <a href={q}>戻る</a>
@@ -411,7 +415,8 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
 
 **チェックポイント**:
 - URL パラメータを `<a href>` / `<img src>` に渡す → スキーム検証（Rule 2）
-- URL パラメータを `style` / `className` / `data-*` に渡す → 値の文字種を validate
+- URL パラメータを `style` に渡す → プロパティ名を固定し、値は許可リストから選ぶ
+- URL パラメータを `className` / `data-*` に渡す → 値の文字種を validate
 - URL パラメータを SQL / API クエリに渡す → そちらでも別途エスケープ（サーバー責務）
 - URL パラメータをエラーメッセージ等で reflect する → React の `{}` 経由のみ
 - React 外で自前エスケープ関数を書く → `&` を最初に置換しているか、シングルクォートが `&#39;` かを確認する
@@ -459,10 +464,13 @@ function unescapeHtml(text: string): string {
 
 > "HTML attribute encoding alone does not protect JavaScript in an event-handler attribute: the HTML parser decodes character references before the JavaScript is interpreted."
 > ([Cross Site Scripting Prevention Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.md), セクション `Output Encoding for "HTML Attribute Contexts"`) ※2026-10-03に実際にfetch成功
+- [Fix the CSS advice and a missing appendix in the XSS cheat sheet (#3348)](https://github.com/OWASP/CheatSheetSeries/commit/46b98ebb964aaa15ac3cd72276e6c1ef88d0eb85) (OWASP、CSS に値を入れるときの対策を「固定プロパティ + 許可リスト」に統一。フィードの説明と更新後の本文で確認) ※2026-12-26に実際にfetch成功
+  > "Placing data inside a CSS property value does not by itself make arbitrary input safe, because the input may alter the intended CSS syntax."
+  > (セクション "Output Encoding for “CSS Contexts”")
 
 **バージョン**: Next.js 13+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-26
 
 ---
 

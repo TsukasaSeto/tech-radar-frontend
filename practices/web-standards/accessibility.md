@@ -207,6 +207,7 @@ DOM を変えずに読み上げだけ起こしたい通知には `ariaNotify()` 
 - AIチャットのようなトークンストリーミングUIでは、生成中に逐次通知すると読み上げが連続で中断される。ストリーミング中は `aria-live` の通知を抑制し、生成完了時にまとめて1回だけ知らせる設計にする（`role="log"` も長い会話ログの継続的更新に有効）
 - DOM を変えずに読み上げだけ起こしたい通知（保存完了など）は `Element.ariaNotify()` / `Document.ariaNotify()` を使える（2026-09-14 に Baseline Newly available。Chrome / Edge 141・Firefox 150・Safari 27）。`priority: 'high'` は `assertive`、既定の `'normal'` は `polite` に相当するが、`aria-live` の通知のほうが優先され、複数の通知が順に読まれる保証はなく、`aria-notify` Permissions Policy で止められると黙って失敗する。Baseline 以前のブラウザも対象なら機能検出して、常設のライブリージョンにフォールバックする
 - 一覧の絞り込みでは、件数の通知とあわせてフォーカスの行き先も決める。絞り込みボタンを、差し替える一覧の外側に置けば、一覧を再描画してもフォーカスは `<body>` に落ちない。「条件をクリア」のように押すと消えるボタンは、消す前に残る要素へフォーカスを移す。操作していた要素が残るなら、結果の一覧へフォーカスを動かさず通知だけにする（続けて条件を変える人を操作の途中で連れ出してしまうため）
+- 「保存中」のトーストを書き換えて結果を伝える方式は、書き換える通知がもう無いと失敗が伝わらない。Nuxt UI 4.13.3 の `toast.promise()` では、保存中の通知を閉じた場合と、6 件以上続けて保存して上限（5 件）で押し出された場合に、失敗しても何も表示されなかったと報告されている。同じ記事では、通知の中身を書き換えても VoiceOver で失敗が読まれず、Reka UI 2.12.0 に上げたうえで結果を新しい通知として出すと読まれた。結果は新しい通知で出し、失敗は自動で消さず、画面内（入力欄のそばなど）にも残す
 
 **コード例**:
 ```tsx
@@ -296,6 +297,9 @@ function EmailField() {
 - [Focus Management After Filtering: Announcing Results Without Losing the User's Place](https://dev.to/jadeitenotes/focus-management-after-filtering-announcing-results-without-losing-the-users-place-3gp8) (dev.to Ryan Harvey、絞り込み後の件数通知とフォーカスの扱い) ※2026-12-24に実際にfetch成功
   > "Move focus only when the control the user was operating is going away; otherwise leave it alone and use the live region."
   > (セクション "Do not steal focus on every update")
+- [Nuxt UI の toast.promise() で、保存の失敗に気づけない 3 つの場合と直し方](https://zenn.dev/annrie/articles/nuxt-ui-toast-promise) (Zenn annrie、進行中の通知を書き換える方式で失敗が伝わらない条件と VoiceOver での確認) ※2026-12-26に実際にfetch成功
+  > "書き換える通知がもう無ければ、失敗しても何も出ません。"
+  > (セクション "はじめに")
 
 > "An ARIA live region tells the browser to announce dynamic content changes to assistive technology."
 > ([Making AI Chatbots Accessible for Screen Reader Users: A Developer Guide](https://medium.com/@marketing_58999/making-ai-chatbots-accessible-for-screen-reader-users-a-developer-guide-8f77a92407d5), セクション "ARIA Live Regions") ※2026-07-29に実際にfetch成功
@@ -308,7 +312,7 @@ function EmailField() {
 
 **バージョン**: ARIA 1.2 / すべてのモダンブラウザ（`ariaNotify()` は Baseline 2026: Chrome / Edge 141+, Firefox 150+, Safari 27+）
 **確信度**: 高
-**最終更新**: 2026-12-24
+**最終更新**: 2026-12-26
 
 ---
 
