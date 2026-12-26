@@ -17,6 +17,7 @@ Next.js では、`.env` や実行環境から読み込む環境変数のうち `
 - Vite・Remix にも同等の規約（`VITE_*` / `PUBLIC_*` ）がある
 - スキーマ検証（下記の `@t3-oss/env-nextjs` や Zod）で起動時に設定漏れ・型の誤りを検出する。自前の Zod で書く場合は、サーバー用スキーマの parse をサーバー専用モジュール（`import 'server-only'`）に置き、Client Component が import するモジュールのトップレベルで `process.env` 全体を parse しない（クライアントでは非公開の変数が `undefined` になるため、import しただけで検証エラーになる）
 - ビルド時インライン化の帰結として、値のローテーション（ライセンスキー更新等）は環境変数更新だけでは反映されず、**Production・Preview 双方の明示的な再デプロイ**が必要（例: Vercel の `vercel redeploy <deployment-url>`）。複数アプリで同じ `NEXT_PUBLIC_*` を共有している場合、1 つだけ再デプロイを忘れると古い値のまま本番稼働し続ける事故につながる
+- Docker でビルドする場合、`NEXT_PUBLIC_*` は `docker build --build-arg` と Dockerfile の `ARG` / `ENV` の両方で `next build` に渡す。ECS などの実行時の環境変数に書いても、ブラウザ側の値は変わらない。`ARG` の宣言を忘れると、ビルドはエラーにならず画面で値が `undefined` になったと報告されている。1 つのイメージを複数の環境で使い回すと、値はビルド時のもので固定される（Next.js 公式）。環境ごとに変えたい値は、サーバー側で実行時に読んで渡す
 
 **コード例**:
 ```bash
@@ -75,6 +76,15 @@ declare namespace NodeJS {
 # 古い値がバンドルに焼き込まれたまま配信され続ける
 vercel redeploy <最新のデプロイURL>
 # Production / Preview は別ビルドなので、両方を再デプロイする必要がある
+```
+
+```dockerfile
+# Good: ARG で受けて ENV で next build に渡す（公開してよい値だけ。秘密は build-arg に入れない）
+ARG NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+# 渡し忘れをビルドの失敗にする
+RUN test -n "$NEXT_PUBLIC_API_URL" || { echo "NEXT_PUBLIC_API_URL is empty"; exit 1; }
+RUN npm run build
 ```
 
 **`@t3-oss/env-nextjs` を使う場合**（推奨）:
@@ -186,6 +196,10 @@ export async function generateAction(input: string) {
 - [Next.js Docs: env（next.config.js）](https://nextjs.org/docs/app/api-reference/config/next-config-js/env) (Next.js 公式、"environment variables specified in this way will always be included in the JavaScript bundle") ※2026-10-25 確認
 - [upstash/ratelimit-js](https://github.com/upstash/ratelimit-js) (Upstash 公式、`Ratelimit.slidingWindow` と `limit()` の使い方) ※2026-10-25 確認
 - [NEXT_PUBLIC_* を更新したのに古いキーが動き続ける（ビルド時に焼き込まれる）](https://zenn.dev/y3chi5z/articles/next-public-env-baked-at-build) (Zenn y3chi5z、Vercel でのローテーション事故と `vercel redeploy` による対処) ※2026-09-15に実際にfetch成功
+- [Next.js Docs: Environment Variables — Runtime Environment Variables](https://nextjs.org/docs/app/guides/environment-variables) (Next.js 公式、1 つの Docker イメージを複数環境で使うときの固定と実行時の読み取り) ※2026-12-26に実際にfetch成功
+- [ECS の環境変数は Terraform と CI の build-args だけで持つ（NEXT_PUBLIC_* はタスク定義を変えても効かない）](https://qiita.com/hasegawa--2025/items/92a54c9bc8f8e4a21010) (Qiita hasegawa--2025、Dockerfile の `ARG` 漏れで値が空になった事例) ※2026-12-26に実際にfetch成功
+  > "ビルドは通り、画面では値が undefined になりました。"
+  > (セクション "(3) frontend の Dockerfile")
 
 **出典引用**:
 > "「隠す」のではなく「縛る」ことで守るからだ"
@@ -196,7 +210,7 @@ export async function generateAction(input: string) {
 
 **バージョン**: Next.js 13+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-26
 
 ---
 

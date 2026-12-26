@@ -1890,3 +1890,71 @@ gh api "repos/OWNER/REPO/commits/<SHA>/check-runs" --jq '.check_runs[] | [.name,
 **最終更新**: 2026-12-24
 
 ---
+
+### 22. リリース・デプロイのジョブは `ubuntu-latest` ではなく `ubuntu-26.04` のように OS の版を指定し、使うツールは `setup-*` で入れる
+
+`ubuntu-latest` は版の固定ではなく、GitHub が指し先を変えるラベルで、いまは Ubuntu 26.04 を指す。
+切り替えは 1〜2 か月かけて段階的に進むため、その間は同じコミットを再実行しても別のイメージに当たりうる。
+環境が変わると困るジョブは OS の版を指定し、Node.js などはイメージの既定に頼らず `setup-node` などで明示する。
+
+**根拠**:
+- runner-images の README では `ubuntu-latest` と `ubuntu-26.04` が同じイメージを指し、`-latest` の移行は 1〜2 か月かけて段階的に行うと説明されている。意図しない移行を避けるには OS の版を指定するよう案内している
+- 24.04 から 26.04 で、イメージの既定は Node.js 22 → 24、npm 10 → 11、Python 3.12 → 3.14、Docker Client 28 → 29 に変わった（2026-12-26 時点の各イメージの一覧）。Mercurial・Pulumi・Miniconda・Julia・Fastlane・Lerna・Newman・Parcel は 26.04 の一覧に無い
+- 記事は、切り替えの期間を 2026-10-19〜11-19 と紹介している。移行中に「再実行したら通った」のは、前のイメージに当たっただけの可能性がある。どのイメージで動いたかは、実行ログの "Set up job" で確かめる
+- 版を指定しても中身は固定されない。イメージのソフトウェアは毎週更新される。GA のイメージは最大 2 世代までの提供なので、指定した版も定期的に上げる
+
+**コード例**:
+```yaml
+jobs:
+  # Good: 環境が変わると困るジョブは OS の版とツールの版を両方指定する
+  release:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: '24' }
+      - run: npm ci && npm run build
+
+  # Good: 早めに気づきたいジョブは -latest のままにする（必須チェックにしない）
+  canary:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: '24' }
+      - run: npm ci && npm test
+
+  # Bad: -latest と、イメージに入っている Node.js の既定に頼る
+  # （ラベルの移行で Node.js のメジャーバージョンが変わる）
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci && npm run build
+```
+
+**アンチパターン**:
+- 差分が無いのに落ちたジョブを、再実行で通ったからと「不安定なテスト」として片付ける
+- イメージに入っていた CLI を、インストールせずに使い続ける
+- matrix の `[ubuntu-latest, windows-latest, macos-latest]` を、版を固定した構成だと考える
+
+**出典引用**:
+> "To avoid unwanted migration, users can specify a specific OS version in the yaml file"
+> ([actions/runner-images README](https://github.com/actions/runner-images/blob/main/README.md), セクション "Latest Migration Process") ※2026-12-26に実際にfetch成功
+
+> "It looks like a version pin. It is not one"
+> ([GitHub Actions ubuntu-latest: What the Ubuntu 26 Migration Breaks](https://dev.to/parsajiravand/github-actions-ubuntu-latest-what-the-ubuntu-26-migration-breaks-lfl), 冒頭) ※2026-12-26に実際にfetch成功
+
+**出典**:
+- [actions/runner-images README](https://github.com/actions/runner-images/blob/main/README.md) (GitHub 公式、ラベルとイメージの対応・`-latest` の移行の進め方・サポート方針) ※2026-12-26に実際にfetch成功
+- [Ubuntu 26.04](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md) / [Ubuntu 24.04](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md) のイメージ一覧 (GitHub 公式、入っているツールと版の比較) ※2026-12-26に実際にfetch成功
+- [GitHub Actions ubuntu-latest: What the Ubuntu 26 Migration Breaks](https://dev.to/parsajiravand/github-actions-ubuntu-latest-what-the-ubuntu-26-migration-breaks-lfl) (dev.to Parsa J、移行期間と、固定するジョブ・しないジョブの分け方) ※2026-12-26に実際にfetch成功
+
+**バージョン**: GitHub ホストランナー（`ubuntu-latest` = Ubuntu 26.04、2026-12 時点）
+**確信度**: 高
+**最終更新**: 2026-12-26
+
+---
