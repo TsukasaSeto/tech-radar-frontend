@@ -211,6 +211,8 @@ MPA のページ間遷移（Cross-Document）は `@view-transition { navigation:
 - CSS の `view-transition-name` で要素ごとにヒーローアニメーションが実現できる
 - Same-Document は Chrome 111+、Safari 18+、Firefox 144+ でサポート済み（Baseline Newly available: 2025-10）。Cross-Document は Chrome 126+、Safari 18.2+、Firefox 162+（2026-12-08 リリースで `@view-transition`・`types` 記述子・`pageswap` / `pagereveal` に対応。MDN の Firefox 162 リリースノート）
 - Cross-Document の遷移は、遷移元と遷移先の両方が `@view-transition` で opt-in したときだけ動く（MDN）。同一オリジンで、クロスオリジンのリダイレクトを含まない traverse / push / replace のナビゲーションが対象で、push / replace はページ内のユーザー操作で始まった場合に限る。Firefox 対応で既存の opt-in が新たに動き出すため、テンプレートごとの opt-in の有無、無条件の opt-in に `prefers-reduced-motion` の分岐が無いこと、遷移中に同じ `view-transition-name` が重複していないこと（重複すると遷移がスキップされる）を見直すよう 1 記事が勧めている
+- 一覧の絞り込みなど画面の一部だけを動かすなら `element.startViewTransition()` を使う。遷移中に操作できなくなるのは対象の要素だけで、`document.startViewTransition()` はページ全体が操作できなくなる（MDN）。対応は Chrome 147+ のみで Firefox / Safari は未対応のため、分岐なしで呼ぶと例外になり、更新そのものが行われない
+- 分岐を何か所も書くなら、Chrome チームの `view-transitions-mock` で API だけを補える（アニメーションは付かず、更新だけが行われる）。引数なしの `register()` は types 対応も条件にするため、types 未対応の Firefox 144〜146 などでは、動いていた `document.startViewTransition()` まで置き換えて動きが消える。types を使わないなら `register({ requireTypes: false })` にする（README）。1〜2 か所なら下の短い関数で足りる
 - React の状態更新で DOM を変える場合は、コールバックの中で `flushSync` を使う。`startViewTransition` は新しい状態のスナップショットをコールバック完了直後に取るが、`setState` だけでは React がその時点までに DOM を更新する保証がない
 - React 19.3+ で React が管理する DOM を動かすなら、`document.startViewTransition()` を自分で呼ばず `<ViewTransition>` + `startTransition` に寄せる。公式リファレンスは、React が内部で `startViewTransition` を呼ぶので自分では呼ばないこと、ページ上で別の View Transition が走っていると React がそれを中断することを明記し、既存の独自トリガーは組み込みの方法へ移行するよう勧めている。また Transition として扱われない更新（`startTransition` / `<Suspense>` の表示 / `useDeferredValue` 以外）ではアニメーションしない（React 公式ブログ）。下の `flushSync` の例は React 19.2 以前か、React の外で DOM を変える場合に限る
 
@@ -264,6 +266,20 @@ function TabPanel({ tabs }: { tabs: Tab[] }) {
     </div>
   );
 }
+```
+
+```ts
+// Good: 一部だけを切り替える。未対応ブラウザでも update() は必ず実行する
+function updateWithTransition(element: Element, update: () => void) {
+  if ('startViewTransition' in element) {
+    element.startViewTransition(update);
+    return;
+  }
+  update();
+}
+
+// Bad: Firefox / Safari では TypeError になり、絞り込み自体が行われない
+// list.startViewTransition(() => applyFilter(kind));
 ```
 
 ```css
@@ -329,10 +345,16 @@ React は `<ViewTransition>` コンポーネントで `document.startViewTransit
 
 > "<ViewTransition />: Adds <ViewTransition /> and addTransitionType APIs to power View Transition animations in React"
 > ([CHANGELOG.md (React 19.3.0, 2026-09-09)](https://github.com/facebook/react/blob/main/CHANGELOG.md), セクション "19.3.0 (September 9, 2026)") ※2026-09-25に実際にfetch成功
+- [Element: startViewTransition() method](https://developer.mozilla.org/en-US/docs/Web/API/Element/startViewTransition) (MDN、要素単位の遷移と操作できなくなる範囲) ※2026-12-27に実際にfetch成功
+  > "When running, only the view transition's scope ceases to be interactive until the transition is finished; the rest of the page continues to be interactive."
+- [view-transitions-mock](https://github.com/GoogleChromeLabs/view-transitions-mock) (GoogleChromeLabs の README、補う API の範囲と `requireTypes`) ※2026-12-27に実際にfetch成功
+- [View Transitions の分岐を view-transitions-mock で消す: 動きは付かない、消える場合もある](https://zenn.dev/annrie/articles/view-transitions-mock) (Zenn annrie、3 ブラウザでの比較と、短い関数との使い分け) ※2026-12-27に実際にfetch成功
+  > "分岐を書かなくても、Firefox や Safari で画面が更新される"
+  > (冒頭)
 
-**バージョン**: Same-Document は Chrome 111+, Safari 18+, Firefox 144+ / Cross-Document は Chrome 126+, Safari 18.2+, Firefox 162+；React `<ViewTransition>` は React 19.3+ で stable（2026-09-09リリース、canary限定ではない）
+**バージョン**: Same-Document は Chrome 111+, Safari 18+, Firefox 144+ / 要素単位（`element.startViewTransition()`）は Chrome 147+ のみ（2026-12 時点）/ Cross-Document は Chrome 126+, Safari 18.2+, Firefox 162+；React `<ViewTransition>` は React 19.3+ で stable（2026-09-09リリース、canary限定ではない）
 **確信度**: 高
-**最終更新**: 2026-12-11
+**最終更新**: 2026-12-27
 
 ---
 
@@ -515,6 +537,9 @@ MDN が示すとおり、非推奨の `keyCode` が `229` であることも合�
 **根拠**:
 - MDN: `compositionend` が `keydown` より前に発火する場合があり、そのとき `isComposing` は `false` だが `keyCode` は `229` のままなので、非推奨でも `keyCode` も確認するのがよいとされている
 - macOS の Safari（WebKit）では確定の Enter の `keydown` が `compositionend` の後に `isComposing: false` で届くと報告されている。WebKit で順序を直す修正が一度入った後に既定で無効へ戻されたとされ、修正済みの Safari が出ても古い Safari の利用者は残る。Safari 27.3 での実測（2026-12、macOS 標準の日本語入力と Meltype）でも、`isComposing` だけの判定では確定の Enter で送信され、`keyCode === 229` を併用すると送信されなかった
+- Windows と Linux では、IME が処理したキーの `key` は `Process` になるため、`event.key === "Enter"` だけの誤った判定でも誤送信が起きないと報告されている（Windows の Edge・Firefox、Linux の Chrome・Firefox で実測）。手元で再現しないことを、対策不要の根拠にしない
+- Enter は `keyup` で拾わない。Firefox では、確定の Enter を離したときの `keyup` が `key: "Enter"` / `keyCode: 13` / `isComposing: false` で届き、普通の Enter と区別できなかったと報告されている
+- セルフホストできる 10 製品で変換確定の Enter を検証した記事では、5 製品で送信・検索・編集終了などが意図せず起きた。うち 4 製品は `compositionend` が先に届く順序でだけ起きている（Chromium でイベント順を再現した結果で、Safari 実機の確認ではない）
 - 古いコードが `event.keyCode === 13` で Enter を判定していた場合、IME の Enter は `229` になるため結果的に誤送信していなかった。`event.key === "Enter"` へリファクタリングするときに IME 判定を足さないと退行する、と報告されている
 
 **コード例**:
@@ -548,6 +573,41 @@ textarea.addEventListener("keydown", (event) => {
 />
 ```
 
+```ts
+// Playwright（Chromium のみ）: CDP で変換確定の Enter を再現し、Mac が無くても回帰を検知する
+// fill() / pressSequentially() は変換を起こさないので、この不具合があっても通ってしまう
+import { test, expect } from "@playwright/test";
+
+const patterns = [
+  { name: "macOS の Chrome", key: "Enter", keydownFirst: true },
+  { name: "macOS の Safari", key: "Enter", keydownFirst: false }, // compositionend が先に届く順序
+];
+for (const { name, key, keydownFirst } of patterns) {
+  test(`変換を確定する Enter では登録しない（${name}）`, async ({ page }) => {
+    await page.goto("/");
+    const input = page.getByLabel("タグ");
+    await input.click();
+    const cdp = await page.context().newCDPSession(page);
+    const pressEnter = () =>
+      cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown", key, code: "Enter", windowsVirtualKeyCode: 229,
+      });
+    const commit = () => cdp.send("Input.insertText", { text: "平和" });
+
+    await cdp.send("Input.imeSetComposition", { text: "平和", selectionStart: 2, selectionEnd: 2 });
+    if (keydownFirst) { await pressEnter(); await commit(); }
+    else { await commit(); await pressEnter(); }
+    await expect(page.getByRole("listitem")).toHaveCount(0);
+
+    // 確定後の普通の Enter では登録される（Enter に反応しないだけの実装を通さない）
+    await input.press("Enter");
+    await expect(page.getByRole("listitem")).toHaveText(["平和"]);
+  });
+}
+```
+
+このテストは Chromium の上で届く順序をまねたもので、Safari そのものの確認にはならない。送るのは `keydown` だけなので、`<form>` の暗黙の submit の確認にも使えない。
+
 **アンチパターン**:
 - リンターの「`keyCode` は非推奨」の指摘に従って `keyCode` の判定だけを消し、代わりの判定（`compositionend` の直後の Enter を無視する等）を置かない
 - 英字入力だけで動作確認し、IME をオンにした状態の Enter を試さない
@@ -565,10 +625,16 @@ textarea.addEventListener("keydown", (event) => {
 - [Modern Web Guidance を入れても、Claude Code が作るページの動きは変わらなかった](https://zenn.dev/annrie/articles/modern-web-guidance-claude-code) (Zenn annrie、Chrome 159 と Safari 27.3 でのイベント順の実測。WebKit の修正は 2026-06 に取り消されたと報告) ※2026-12-25に実際にfetch成功
   > "手元の Safari 27.3 では isComposing を見るだけでは防げませんでした"
   > (冒頭)
+- [日本語の変換を確定する Enter の誤動作を、Mac が無くても Playwright で見つける](https://qiita.com/akivajp/items/1fc620b2c4f1b529e218) (Qiita akivajp、Windows / Linux で再現しない理由・`keyup` の落とし穴・CDP を使った回帰テスト) ※2026-12-27に実際にfetch成功
+  > "Windows と Linux では、IME が処理したキーの key は Process になります。"
+  > (セクション "何が起きるのか")
+- [セルフホストツール10件の日本語入力を検証したら、5件でEnterの誤動作を再現できた](https://zenn.dev/skillmd_ja/articles/ime-enter-selfhosted-10-tools) (Zenn Momonga、2 種類のイベント順での 10 製品の検証結果) ※2026-12-27に実際にfetch成功
+  > "対象の10製品のうち5製品で、変換確定のEnterが意図しない送信・決定・検索などにつながる場面が再現されました。"
+  > (冒頭)
 
 **バージョン**: 全モダンブラウザ（`KeyboardEvent.isComposing` / `keyCode`。`keyCode` は非推奨だが IME 判定のために残す）
 **確信度**: 高（判定方法は MDN。Safari の順序は 2 記事の報告、WebKit の修正状況は記事の報告）
-**最終更新**: 2026-12-25
+**最終更新**: 2026-12-27
 
 ---
 

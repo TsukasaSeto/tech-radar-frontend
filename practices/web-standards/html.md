@@ -877,6 +877,7 @@ import Image from 'next/image';
 - `hidden`（`hidden="until-found"` 以外の値）はブラウザが `display: none` で実装してよく、描画されない要素はページ内検索やフラグメント移動の対象にならない。`until-found` の状態だけが、隠したまま「Find in page」とフラグメント移動から到達できる（MDN）
 - 一致時のブラウザの動作は「`beforematch` を発火 → `hidden` 属性を削除 → スクロール」。属性は外れたままになるので、JavaScript 側の開閉状態（`aria-expanded`）を `beforematch` で合わせないと、開いたパネルのボタンが「閉じている」と読み上げられる
 - `content-visibility: hidden` を自分で付けても検索対象にはならず、`hidden="until-found"` を付けたときだけ検索できる、と dev.to の記事（HTMHell Advent Calendar の Roy Keur 氏の解説の紹介）は述べている。同記事は、`until-found` はスクリーンリーダー向けの対策ではないこと、リーダーモードでは `hidden` の付いた要素は（`until-found` でも）表示されないことも挙げている
+- 高さ 0 で隠すだけの実装（`grid-template-rows: 0fr` と `overflow: hidden` など）は、見えなくても中のリンクに Tab で移動できる。この方式を残すなら、閉じている間は中身に `inert` を付ける。ただし `inert` の中身はページ内検索でも見つからない（MDN）ので、検索から届かせたい本文には使わず、`<details>` か `until-found` にする
 - パネルに `display: none` / `contents` / `inline` が当たっていると、`until-found` でも検索やフラグメント移動で表示されない（MDN）。CSS の `display` 上書きと組み合わせない
 - 未対応ブラウザでは通常の `hidden` として扱われ中身が見えなくなる（MDN の例）。未対応時・JavaScript 無効時にどちらを見せるかを決めておく
 
@@ -911,6 +912,26 @@ import Image from 'next/image';
 </details>
 ```
 
+```html
+<!-- 開閉の高さを 0fr → 1fr で動かす場合: 閉じている間は中身を inert にする（ページ内検索には出ない） -->
+<style>
+  .answer { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.3s ease; }
+  .answer.open { grid-template-rows: 1fr; }
+  .answer > div { overflow: hidden; min-height: 0; }
+</style>
+<h3><button type="button" aria-expanded="false" aria-controls="a1">返品できますか？</button></h3>
+<div id="a1" class="answer"><div inert><a href="/returns">返品の手順</a></div></div>
+<script>
+  const trigger = document.querySelector('[aria-controls="a1"]');
+  const answer = document.getElementById('a1');
+  trigger.addEventListener('click', () => {
+    const open = answer.classList.toggle('open');
+    trigger.setAttribute('aria-expanded', String(open));
+    answer.firstElementChild.toggleAttribute('inert', !open);
+  });
+</script>
+```
+
 **アンチパターン**:
 - アコーディオンのパネルに `hidden="until-found"` を付けつつ、CSS で `.panel { display: block | none }` を切り替える（`display: none` の間は検索で開かない）
 - `until-found` をスクリーンリーダー対応として扱う（支援技術向けの状態伝達は `aria-expanded` で行う）
@@ -926,10 +947,14 @@ import Image from 'next/image';
 - [hidden - HTML | MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/hidden) (MDN、`until-found` の状態・一致時の `beforematch` → 属性削除 → スクロール・`display` 値による無効化) ※2026-12-05 fetch
 - [Element: beforematch event - MDN](https://developer.mozilla.org/en-US/docs/Web/API/Element/beforematch_event) (MDN、Baseline 2025・未対応ブラウザでは通常の `hidden` として隠れる) ※2026-12-05 fetch
 - [Collapsed content shouldn't vanish from find-in-page. hidden="until-found" stops that](https://dev.to/leobaniak/collapsed-content-shouldnt-vanish-from-find-in-page-hiddenuntil-found-stops-that-3i4e) (dev.to、APG アコーディオンへの適用・`aria-expanded` 同期・リーダーモードでは表示されない制約) ※2026-12-05に実際にfetch成功
+- [Animating to height: auto with CSS grid, and why closed accordion panels should be inert](https://dev.to/frantisek_gejdos_052e39f7/animating-to-height-auto-with-css-grid-and-why-closed-accordion-panels-should-be-inert-4bi6) (dev.to Frantisek Gejdos、`0fr` → `1fr` の開閉と `inert`) ※2026-12-27に実際にfetch成功
+  > "A panel squeezed to zero height is invisible, but its links and buttons are still in the tab order."
+  > (セクション "Closed means inert")
+- [inert - HTML | MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/inert) (MDN、フォーカス・支援技術・ページ内検索から外れること) ※2026-12-27に実際にfetch成功
 
 **バージョン**: HTML Living Standard（`beforematch` は MDN で Baseline 2025）
 **確信度**: 高（属性の挙動は MDN。リーダーモードとスクリーンリーダーに関する制約は単一記事の報告）
-**最終更新**: 2026-12-05
+**最終更新**: 2026-12-27
 
 ---
 

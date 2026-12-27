@@ -66,3 +66,61 @@ CMD ["node", "server.js"]
 **最終更新**: 2026-12-24
 
 ---
+
+### 2. `rewrites` で別サーバーへ中継するアップロードと長い処理は、本文 10MB・応答 30 秒の既定の上限を前提に設計する
+
+Next.js の `rewrites` で外部の API サーバーへ中継すると、既定では本文が 10MB まで、応答待ちが 30 秒までに制限される。中継先の上限を上げても直らない。
+大きなファイルだけ失敗するなら `experimental.proxyClientMaxBodySize`、小さなリクエストでも処理が長いと失敗するなら `experimental.proxyTimeout` を調整する。
+どちらも実験的な設定なので、大きなファイルは Next.js を通さず直接アップロードし、数分かかる処理は `202 Accepted` を返して進捗を問い合わせる形を先に検討する。
+
+**根拠**:
+- 公式 docs は `proxyClientMaxBodySize` を「proxy を使うときだけ適用され、超えてもリクエストは失敗しない」と説明している。しかし 1 記事の検証（Next.js 16.5.3 と 15.5.31）では、`proxy.ts` が無くても `rewrites` の中継で上限が効き、10MB を 1 バイト超えると 30 秒後に 500 になった
+- 16.5.3 のソースでも、本文を複製する処理は `proxy.ts` の有無を見ずに準備され、`rewrites` の中継はその複製を送る。複製は上限で打ち切られ、`proxyTimeout` が未設定なら 30 秒が使われる
+- 記事によると、中継先には元の `Content-Length` のまま先頭の約 10MB だけが届く。中継先は残りを待ち続けるので、`proxyTimeout` だけを延ばしても失敗が遅くなるだけだった
+- 上限までの本文は Next.js のプロセスのメモリに載る。上限はリクエストごとに適用される（公式）。記事の実測では、100MB を同時に 4 本送るとプロセスのメモリが 104MB から 608MB に増えた
+
+**コード例**:
+```ts
+// Good: 中継先の上限に少し余裕を足した値にする（Next.js 16）
+import type { NextConfig } from 'next';
+
+const nextConfig: NextConfig = {
+  experimental: {
+    proxyClientMaxBodySize: '60mb', // 既定 10MB。Next.js 15 では middlewareClientMaxBodySize
+    proxyTimeout: 120_000, // ミリ秒。既定 30 秒
+  },
+  async rewrites() {
+    return [{ source: '/api/:path*', destination: 'http://127.0.0.1:8000/api/:path*' }];
+  },
+};
+
+export default nextConfig;
+```
+
+```ts
+// Bad: 上限を大きくしすぎる（同時アップロードの分だけメモリを使う）
+// experimental: { proxyClientMaxBodySize: '10gb' }
+```
+
+**切り分け**:
+- 「30 秒後に 500」は両方に共通する。小さなファイルで試し、通れば本文の上限、通らなければ応答待ちの上限を疑う
+- Next.js のログの `Request body exceeded 10MB` と `Failed to proxy ... socket hang up` を探す
+- API サーバーを直接呼ぶテストでは見つからない。大きなファイルの確認は Next.js を通して行う
+
+**出典引用**:
+> "proxy.ts を置いていないアプリでも、rewrites で外のサーバーに中継すると、この上限が効きました。"
+> ([Next.js の rewrites 経由で、10MB を超えるアップロードが 500 になるときの直し方](https://qiita.com/akivajp/items/1ecc3552599fa7102218), セクション "公式の文書だけでは気付きにくい") ※2026-12-27に実際にfetch成功
+
+> "By default, the maximum body size is **10MB**."
+> ([proxyClientMaxBodySize](https://nextjs.org/docs/app/api-reference/config/next-config-js/proxyClientMaxBodySize), 冒頭) ※2026-12-27に実際にfetch成功
+
+**出典**:
+- [Next.js の rewrites 経由で、10MB を超えるアップロードが 500 になるときの直し方](https://qiita.com/akivajp/items/1ecc3552599fa7102218) (Qiita akivajp、境目・待ち時間・メモリの実測と切り分け) ※2026-12-27に実際にfetch成功
+- [proxyClientMaxBodySize](https://nextjs.org/docs/app/api-reference/config/next-config-js/proxyClientMaxBodySize) (Next.js 公式、既定値と設定方法。実験的な設定) ※2026-12-27に実際にfetch成功
+- vercel/next.js v16.5.3 のソース: [`resolve-routes.ts`](https://github.com/vercel/next.js/blob/v16.5.3/packages/next/src/server/lib/router-utils/resolve-routes.ts) / [`body-streams.ts`](https://github.com/vercel/next.js/blob/v16.5.3/packages/next/src/server/body-streams.ts) / [`proxy-request.ts`](https://github.com/vercel/next.js/blob/v16.5.3/packages/next/src/server/lib/router-utils/proxy-request.ts) (本文の複製と 30 秒の既定値) ※2026-12-27に実際にfetch成功
+
+**バージョン**: Next.js 16（15 では `middlewareClientMaxBodySize`）
+**確信度**: 中（設定と既定値は公式とソースで確認。`rewrites` で 500 になる挙動は 1 記事の検証）
+**最終更新**: 2026-12-27
+
+---

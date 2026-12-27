@@ -11,6 +11,7 @@ JavaScript 側で if-else しない。
 
 **根拠**:
 - 複数形は言語によって規則が大きく異なる（英語: 1 / 2-many、日本語: 区別なし、アラビア語: 0/1/2/few/many/other 6 形式、ロシア語: 3 形式）
+- アラビア語の区分は数そのものではなく 100 で割った余りで決まる。3〜10 は few、11〜99 は many、100 は other、103 は再び few（`Intl.PluralRules('ar')` で確認）。3 件や 5 件だけの確認では 11 以上の誤りを見逃すので、0 / 1 / 2 / 3 / 11 / 100 / 103 を表示して確かめる。1 と 2 は名詞の形が数を含むため、数字を付けずに書く
 - if-else でロジックを組むと多言語化で必ず破綻する
 - ICU MessageFormat は Unicode CLDR の plural rules を準拠して扱う標準フォーマット
 - FormatJS / next-intl / i18next-icu などほぼ全ての主要 i18n ライブラリが対応
@@ -59,6 +60,15 @@ next-intl はキーの `.` を入れ子のアクセスに使うので、キー�
   },
   "price": {
     "format": "{price, number, ::currency/JPY}"
+  }
+}
+```
+
+```json
+// messages/ar.json — 6 区分をすべて書く。one / two は数字（#）を付けない
+{
+  "comments": {
+    "count": "{count, plural, zero {لا تعليقات} one {تعليق واحد} two {تعليقان} few {# تعليقات} many {# تعليقًا} other {# تعليق}}"
   }
 }
 ```
@@ -117,10 +127,13 @@ t('messages.unread', { count });
 - [FormatJS: ICU Message Syntax](https://formatjs.io/docs/core-concepts/icu-syntax) (FormatJS)
 - [Unicode CLDR: Plural Rules](https://cldr.unicode.org/index/cldr-spec/plural-rules) (Unicode CLDR)
 - [Zero is singular in French, and five other translation bugs that never throw](https://dev.to/catidegla/zero-is-singular-in-french-and-five-other-translation-bugs-that-never-throw-2gpi) (dev.to、ゼロの単複判定・空文字列がフォールバックを迂回する事例等、実運用で踏みやすい6つの落とし穴) ※2026-09-10 fetch
+- [Your Arabic UI says «5 طالب». Here is the grammar you are missing.](https://dev.to/yossefelnggar/your-arabic-ui-says-here-is-the-grammar-you-are-missing-3mm3) (dev.to Yossef Elnggar、11〜99 の語形と、数字を表示しない 0 / 1 / 2 の扱い) ※2026-12-27に実際にfetch成功
+  > "From 11 to 99 the counted noun is singular and accusative"
+  > (セクション "The range that broke my first version: 11 to 99")
 
 **バージョン**: ICU MessageFormat 標準, next-intl 3+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-27
 
 ---
 
