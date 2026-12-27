@@ -253,6 +253,7 @@ Web フォントの配信フォーマットは woff2 一択。レガシー対応
 - （実測）Google Fonts 配信からセルフホスト＋サブセットへ切り替えた事例で、フォント 729KB / 37 リクエスト → 219KB / 2 リクエスト、ページ総量 1,366KB / 47 リクエスト → 482KB / 9 リクエスト、FCP 548ms → 412ms
 - （運用上の落とし穴）サブセットは「表示される文字」で決まるため、記事の並べ替え・出し分け・件数変更だけでも欠字する。実例ではトップページの記事順を変えただけで必要文字が 740 → 878 字（219KB → 229.6KB）に増えた。ビルドにカバレッジ検査スクリプトを挟んで検知する
 - （キャッシュ）ファイル名を固定したサブセットに `Cache-Control: immutable` を付けると、サブセット再生成後も旧ファイルが使われ欠字が残る。ファイル名にハッシュを含めるか `immutable` を外す
+- （アイコンフォント）アイコンを 1 つ使うだけでもフォントは丸ごとダウンロードされる。Bootstrap Icons を使う 204 種類に絞り、フォントが 134KB → 15KB になった報告がある。使う名前は `bi-` の検索だけでは拾い切れず（122 / 204 種類）、部品に渡す名前や `-fill` の後付けが漏れた。足りない字形はビルドエラーにならないので、余分に拾う側へ倒し、使う名前が CSS とフォントの両方にあることをテストで確かめる。名前を拾う処理が壊れて空になると「不足 0 件」で通るため、代表的な名前を拾えることもテストする
 - 可変フォントは軸を絞ってからサブセット化すると更に小さくなる（`fontTools` の `instancer` でウェイト軸を 400-700 に限定する等）
 - （計測上の落とし穴）`font-display: swap` では代替フォントで先に描画されて LCP が早く確定するため、巨大フォントは LCP に現れず Speed Index に出る。未サブセットの日本語フォント 4 ウェイト（12.1MB・総重量の 37%）で LCP 3.1 秒・Speed Index 44.7 秒となった実測があり、LCP だけでフォント重量を判断しない。サブセット化の効果は実使用文字（310 字）で Google Fonts を読ませて `fonts.gstatic.com` の転送量を合計すれば上限値を実測できる（4 ウェイト全文字でも 1.5MB、約 1/8）
 
@@ -347,6 +348,27 @@ instancer.instantiateVariableFont(font, {"wght": WGHT}, inplace=True, updateFont
 "build": "node scripts/check-node-version.mjs && astro build && node scripts/check-font-coverage.mjs"
 ```
 
+**アイコンフォントのサブセット化**:
+```ts
+import { readFileSync } from 'node:fs';
+import subsetFont from 'subset-font';
+
+// codepoints: パッケージ同梱の bootstrap-icons.json（アイコン名 → 文字コード）
+async function buildIconFont(names: string[], codepoints: Record<string, number>) {
+  return subsetFont(
+    readFileSync('node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff2'),
+    names.map((name) => String.fromCodePoint(codepoints[name])).join(''),
+    { targetFormat: 'woff2' },
+  );
+}
+```
+```tsx
+// Good: アイコン名は文字列で丸ごと書く（検索で拾える）
+<i className={`bi bi-${isOpen ? 'chevron-up' : 'chevron-down'}`} />
+// Bad: 名前を組み立てる（拾い漏れてもテストが通ることがある）
+<i className={`bi bi-${name}-${direction}`} />
+```
+
 **出典**:
 - [MDN: @font-face - src](https://developer.mozilla.org/en-US/docs/Web/CSS/@font-face/src) (MDN Web Docs)
 - [MDN: unicode-range](https://developer.mozilla.org/en-US/docs/Web/CSS/@font-face/unicode-range) (MDN Web Docs)
@@ -354,6 +376,7 @@ instancer.instantiateVariableFont(font, {"wght": WGHT}, inplace=True, updateFont
 - [web.dev: Variable fonts](https://web.dev/articles/variable-fonts) (web.dev)
 - [日本語フォントは unicode-range が効かない — Google Fonts をやめて 729KB を 219KB にした](https://zenn.dev/ukintech/articles/japanese-font-selfhost-subset) (Zenn ukintech、日本語での `unicode-range` 分割の反例・セルフホストサブセットの実測値・カバレッジ検査とキャッシュ運用の追加観点) ※2026-08-28 fetch
 - [LCP3.1秒なのに表示完了44.7秒、原因は日本語Webフォント12.1MBだった](https://qiita.com/kusarikakemron/items/fd26062951bf946ae5ec) (Qiita、swap 下で LCP に現れない巨大フォントと Speed Index、サブセット効果の実測手順) ※2026-10-23 fetch
+- [アイコンフォントを134KBから15KBにした。難しいのは削ることより「足りない」に気付くこと](https://zenn.dev/testcode01/articles/4db22a9cd7d2d1) (Zenn tkg、アイコンフォントのサブセット化と、不足を検知するテスト) ※2026-12-27に実際にfetch成功
 
 **出典引用**:
 > "本文に使われている文字がこの 124 区画に散らばると、その数だけリクエストが飛びます"
@@ -364,10 +387,12 @@ instancer.instantiateVariableFont(font, {"wght": WGHT}, inplace=True, updateFont
 
 > "LCPは3.1秒なのに、画面が落ち着くまで44.7秒"
 > ([LCP3.1秒なのに表示完了44.7秒、原因は日本語Webフォント12.1MBだった](https://qiita.com/kusarikakemron/items/fd26062951bf946ae5ec), セクション "LCPが良いのに遅く感じる理由") ※2026-10-23に実際にfetch成功
+> "余分に拾う：フォントが少しだけ大きくなる"
+> ([アイコンフォントを134KBから15KBにした。難しいのは削ることより「足りない」に気付くこと](https://zenn.dev/testcode01/articles/4db22a9cd7d2d1), セクション "名前だけを渡す書き方") ※2026-12-27に実際にfetch成功
 
 **バージョン**: woff2 は Chrome 36+, Firefox 39+, Safari 12+ / Variable Fonts は Chrome 62+, Firefox 62+, Safari 11+
 **確信度**: 高
-**最終更新**: 2026-10-23
+**最終更新**: 2026-12-27
 
 ---
 

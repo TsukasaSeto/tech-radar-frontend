@@ -170,6 +170,7 @@ const formatted = dayjs(date).format('YYYY-MM-DD');
 - Server Components はクライアントバンドルに含まれない（JS ゼロ）
 - マークダウンパーサー・日付ライブラリなどの重いライブラリをサーバーのみで使える
 - `react-server-components` の思想に沿った設計でパフォーマンスが向上する
+- ライブラリだけでなくデータも対象になる。Client Component が巨大なマスターデータのモジュールを import すると、使う項目が少なくても全体がクライアントに入りうる。1 記事は、フィルター UI からの import で約 609KB の文章データがバンドルに入っていたと報告している。Server Component で必要な項目だけの型に詰め直して props で渡し、クライアント側はその型だけを `import type` する
 - サーバーに移しても XSS 対策は別途必要。marked は出力 HTML をサニタイズしないため、ユーザー由来の Markdown を `dangerouslySetInnerHTML` に渡すなら、変換後の HTML を DOMPurify（サーバー側では isomorphic-dompurify）に通す（`practices/security/xss.md` #1）
 - データの取得はコンポーネントから DB を直接呼ばず DAL 関数を経由する（`practices/architecture/data-access-layer.md` #1）
 
@@ -214,13 +215,45 @@ async function PriceDisplay({ productId }: { productId: string }) {
 }
 ```
 
+```tsx
+// characters-data.ts は長文の説明を含む大きなマスターデータ
+// lib/client-projections.ts
+import 'server-only'; // 値として Client Component から import するとビルドエラーになる
+import { characters } from './characters-data';
+
+export type SlimCharacter = { slug: string; name: string; role: string };
+export const getSlimCharacters = (): SlimCharacter[] =>
+  characters.map(({ slug, name, role }) => ({ slug, name, role }));
+
+// app/page.tsx（Server Component）
+import { getSlimCharacters } from '@/lib/client-projections';
+import { TeamBuilder } from './team-builder';
+
+export default function Page() {
+  return <TeamBuilder characters={getSlimCharacters()} />;
+}
+
+// app/team-builder.tsx
+'use client';
+import type { SlimCharacter } from '@/lib/client-projections'; // 型だけ。実行時の import は残らない
+
+export function TeamBuilder({ characters }: { characters: SlimCharacter[] }) {
+  return <ul>{characters.map((c) => <li key={c.slug}>{c.name}</li>)}</ul>;
+}
+
+// Bad: Client Component から import { characters } from '@/lib/characters-data' する
+```
+
 **出典**:
 - [Next.js Docs: Server and Client Composition Patterns](https://nextjs.org/docs/app/building-your-application/rendering/composition-patterns) (Next.js公式)
 - [Marked Documentation](https://marked.js.org/) (marked 公式、"Marked does not sanitize the output HTML." として DOMPurify を推奨) ※2026-10-25 確認
+- [Keeping a 609 KB Game Database Out of Next.js 16 Client Bundles](https://dev.to/jasonguo/keeping-a-609-kb-game-database-out-of-nextjs-16-client-bundles-rsc-projections-edge-hygiene-na) (dev.to Jason Guo、マスターデータの混入と、項目を絞って渡す構成) ※2026-12-27に実際にfetch成功
+  > "we banned client components from importing data files directly."
+  > (セクション "1. Server-Computed Slim Projections Across the RSC Boundary")
 
 **バージョン**: Next.js 13+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-27
 
 ---
 

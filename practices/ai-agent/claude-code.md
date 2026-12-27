@@ -1835,6 +1835,7 @@ approval_workflow {
 - [ ] deny ルールを書いたら、サンドボックス環境で実際にブロックされるかテストする（書いて安心は禁物）
 - [ ] フラグ付きの `xargs`（`xargs -n1 rm` 等）や `find ... -delete` のように deny の照合から外れる形を、`Bash(xargs *)` / `Bash(find *)` の ask や PreToolUse hook、sandbox の `denyWrite` で塞ぐ
 - [ ] `deny` で保護したファイルパスが `git diff`/`git show`/`git log -p` 等の Bash コマンドからもアクセスできないか確認する（`Read(...)` deny は Read ツールと認識される `cat` 等には効くが、git 等が中で読むものやスクリプト経由には効かない）
+- [ ] リポジトリ側の設定が個人・組織の制限を緩められないことを、テストとして残す。リポジトリの settings とサブエージェント定義に許可を書き、ユーザー設定で deny した操作が拒否されたままかを確かめる。エージェントの版を上げたときにも回す（OWASP AI Agent Security Cheat Sheet のテスト項目 "Repository loosens user rules"）
 - [ ] 外部リポジトリを clone した直後は信頼ダイアログで保留中の allow ルールと追加ディレクトリを確認する（CVE-2026-33068）。ダイアログが出ない場合は `~/.claude.json` 内の対象プロジェクトの `hasTrustDialogAccepted` が `false` で固着していないか確認する。`claude -p` では信頼ダイアログが出ないため、未信頼のリポジトリには隔離環境と `--setting-sources user` / `--bare` を使う
 - [ ] 信頼済みのリポジトリでも `git pull` / ブランチ切り替えのあとは `.claude/` と `.mcp.json` の差分を確認してから起動する（信頼はパス単位で、設定の変更では再確認されない）
 - [ ] `allowedMcpServers`/`allowManagedMcpServersOnly` で MCP サーバーを許可リスト化する際は、ローカルの MCP サーバーだけでなく claude.ai 側が提供するコネクタ（Google Drive・Gmail・Google Calendar 等）の URL パターンも明示的にワイルドカードで含める。含めないとコネクタまで巻き添えでブロックされる
@@ -1950,10 +1951,13 @@ approval_workflow {
 - [Configure permissions](https://code.claude.com/docs/en/permissions) (Claude Code 公式 docs、未信頼のリポジトリで `claude -p` を動かす前の選択肢) ※2026-12-22に実際にfetch成功
   > "Pass `--setting-sources user`, or set the SDK's `settingSources` without project settings, so Claude Code reads neither the project's settings files nor its `.mcp.json`"
   > (セクション "What runs before you trust a folder")
+- [AI Agent Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/AI_Agent_Security_Cheat_Sheet.md) (OWASP、リポジトリ側の設定で制限が緩まないことを確かめるテスト項目。[追加コミット](https://github.com/OWASP/CheatSheetSeries/commit/05bcb397a84bc97238ed43cd5b99969f09721fb8)) ※2026-12-27に実際にfetch成功
+  > "Settings and subagent definitions in a repository cannot allow an action that the user's own settings deny"
+  > (セクション "Abuse-Case Test Matrix")
 
 **バージョン**: Claude Code v2.1.53+（Workspace Trust）、v2.1.172+（ネスト型サブエージェント）、v2.1.178+（Tool(param:value) 構文）、Enterprise Managed Settings 対応環境
 **確信度**: 中
-**最終更新**: 2026-12-22
+**最終更新**: 2026-12-27
 
 ---
 
@@ -2231,7 +2235,7 @@ CLAUDE.local.md
 @~/.claude/my-project-private.md
 ```
 
-プロジェクトの CLAUDE.md から作業フォルダの外を指す `@` import は、対話セッションの確認画面で許可するまで読み込まれない。2.1.353 の実測では、一度も許可していない環境の `claude -p` では読み込まれず、許可した後の `claude -p` では読み込まれた。確認画面で断ると、その後は再表示されない（公式 docs）。CI や定期実行で必要な指示はリポジトリ内に置く。個人用の指示を確認なしで読み込ませたいなら、`~/.claude/CLAUDE.md` から import する（Cowork のデスクトップのセッションを除く）。信頼していないリポジトリの外部 import は許可しない。
+プロジェクトの CLAUDE.md から作業フォルダの外を指す `@` import は、対話セッションの確認画面で許可するまで読み込まれない。2.1.353 の実測では、一度も許可していない環境の `claude -p` では読み込まれず、許可した後の `claude -p` では読み込まれた。確認画面で断ると、その後は再表示されない（公式 docs）。リポジトリ内のファイルでも、サブフォルダから起動すると作業フォルダの外になる。2.1.353 の実測では、`repo/sub` から `claude -p` を起動すると `repo/CLAUDE.md` は読まれたが、その中の `@docs/imp.md` は読まれなかった。CI や定期実行で必要な指示はリポジトリ内に置き、リポジトリのルートで起動する。個人用の指示を確認なしで読み込ませたいなら、`~/.claude/CLAUDE.md` から import する（Cowork のデスクトップのセッションを除く）。信頼していないリポジトリの外部 import は許可しない。
 
 **JSONL + supersede 方式（1ファイル1事実方式の代替）**:
 「1ファイル1事実＋インデックス」はファイル数が増えると索引の保守コストが上がる。代替として、単一の追記専用 JSONL ログに `id` / `ts` / `type`（decision/knowledge/lesson/summary）/ `content`（+`tags`）の4フィールドで1行1レコードを記録し、古い記録は削除せず新しいレコードの `supersedes` フィールドに旧 `id` を列挙して無効化する方式もある。過去の意思決定が「なぜ覆ったか」ごと検索可能なまま残るのが利点。埋め込み検索ではなく grep ベースの取得を前提に設計する:
@@ -2400,10 +2404,13 @@ CLAUDE.local.md
   > (セクション "結論")
 - [How Claude remembers your project — Import additional files](https://code.claude.com/docs/en/memory#import-additional-files) (Claude Code 公式 docs、外部 import の確認画面とユーザー設定からの import の扱い) ※2026-12-26に実際にfetch成功
   > "If you decline, the imports stay disabled and the dialog doesn't appear again."
+- [Claude Code の起動時に読み込まれる CLAUDE.md・ルール・@インポートの早見表と確認コマンド（コピペ用）](https://qiita.com/supportapp3/items/cac9cee5968da75c8fbb) (Qiita supportapp3、2.1.353 でリポジトリ直下とサブフォルダの起動を比較) ※2026-12-27に実際にfetch成功
+  > "リポ直下から起動すると docs/imp.md の目印は入りましたが、sub/ から起動すると入りませんでした。"
+  > (セクション "実機で目立った3点")
 
 **バージョン**: Claude Code（全バージョン共通）
 **確信度**: 中
-**最終更新**: 2026-12-26
+**最終更新**: 2026-12-27
 
 ---
 
@@ -3837,6 +3844,8 @@ Claude Code の hook（`SessionStart` 等）が標準出力の JSON で返す `h
 **根拠**:
 - `SessionStart` hook は標準出力に1つの JSON を返すだけで、その中の `additionalContext` がそのまま会話コンテキストに入る仕組みのため、文字数管理はプロンプト設計そのものに直結する
 - 素朴な `text[:BUDGET]` のような末尾切り捨ては、「結びに大事なことを書く」自然な文章構成と衝突し、上限到達時に真っ先にルールが消える
+- 予算の前に、そもそも届く形で返しているかを確かめる。hook の素の stdout が Claude のコンテキストに入るのは `UserPromptSubmit` / `UserPromptExpansion` / `SessionStart` / `PostModelSwitch` の 4 つだけ（公式）。`PreToolUse` で `echo` するだけの hook は終了コード 0 で成功扱いになるが、文は届かない。1 記事は 8,110 回出した催促が 1 回も届いていなかったと報告している
+- `PreToolUse` の `additionalContext` はツールの結果の隣に入る（公式）。Claude が読む時点でそのコマンドは終わっているので、実行前に必ず確認させたいことは `permissionDecision` か permissions の設定で止める
 - 差分/優先度ベースの表示（全件列挙ではなく増分・高優先度のみ）にすることで、追跡対象が5倍以上に増えても注入サイズをほぼ横ばいに保てた（実測 約1483→1525文字）
 - 公式 hooks リファレンスによると、`additionalContext` / `systemMessage` / `initialUserMessage` の文字列と hook の素の stdout はそれぞれ 10,000 文字が上限で、超過分は切り詰めではなくファイル退避 + 先頭 2,000 文字のプレビューに置き換わる。Bash 出力の上限と違い、引き上げる設定は無い。予算（`budget`）は 10,000 文字未満で設計する
 - 1 記事は、索引と各ファイルの全文を連結して返していた `SessionStart` hook が約 31 万字（上限の約 30 倍）に達しており、会話の冒頭に内容がほぼ入っていなかったと報告している。全文をやめ「1 項目 1 行の要約 + 古い順に落として省略件数を明記」に変えて上限内に収め、`claude -p` の新しい会話に冒頭の見出しが見えるかを聞いて注入を確認している（文字数は UTF-16 単位で数えたと記事が前提を明記。公式は単位を書いていない）
@@ -3887,6 +3896,18 @@ def build_context(blocks: list[tuple[int, str]], budget: int) -> tuple[str, int]
     return "\n".join(out), dropped
 ```
 
+```bash
+# PreToolUse hook で文を届ける
+# Good: JSON の additionalContext で返す（引用符や \ を含んでもよいように jq で組み立てる）
+jq -cn --arg ctx "重いコマンドの後は所要時間を報告する" \
+  '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $ctx}}'
+
+# Bad: PreToolUse の素の stdout は Claude に届かない（エラーも出ない）
+echo "重いコマンドの後は所要時間を報告する"
+```
+
+届いたかどうかは、`claude -p ... --debug-file debug.txt` のログに `provided additionalContext` があるかで確かめられる（2.1.345 での報告）。`finished with status 0` は hook が走ったことしか示さない。
+
 **出典引用**:
 > "フックは標準出力に JSON を1つ返すだけで、その中の `additionalContext` に入れた文字列が、そのまま会話の文脈に入ります。"
 > ([additionalContext には上限がある ── あふれたとき何を捨てるかを先に決める](https://zenn.dev/radaru/articles/claude-code-additional-context-budget), セクション "前提：起動時に文字列を流し込む仕組み") ※2026-08-02に実際にfetch成功
@@ -3906,10 +3927,15 @@ def build_context(blocks: list[tuple[int, str]], budget: int) -> tuple[str, int]
 - [Claude Code の SessionStart hook で渡していた 31 万字は、会話にほぼ入っていなかった（上限は 1 万字）](https://zenn.dev/shogaku/articles/claude-code-hook-10k-cap) (Zenn、上限超過に気づかず全文注入していた事例と、1 行要約化・`claude -p` での注入確認) ※2026-11-12 fetch
 - [Claude Code のフックで「前回の続き」を差し込んでたら、1 万字を超えて頭だけになってた（設定とスクリプトつき）](https://zenn.dev/azarashi_ora/articles/ora-claude-code-hook-cap) (Zenn、上限超過時に半数のセッションが退避ファイルを読まなかった観測、transcript の `<persisted-output>` による検出と 9,000 字警告の実装) ※2026-11-27 fetch
   > "残りの 8 部屋は、全文を読みに行かなかった。"（セクション "落とし穴：フックが出す文は、1 万字まで"）
+- [Claude Codeのフックの催促が、8,110回、一度も届いていなかった](https://zenn.dev/torifo/articles/claude-code-hook-stdout-never-arrived) (Zenn zennrium、`PreToolUse` の素の stdout が届かないことの実測と、届いた跡の確認方法) ※2026-12-27に実際にfetch成功
+  > "ツールの前に走るPreToolUseのフックでは、素の標準出力はClaudeに渡りません。"
+  > (冒頭)
+- [Hooks reference](https://code.claude.com/docs/en/hooks) (Claude Code 公式 docs、素の stdout がコンテキストに入るイベントと、`additionalContext` の挿入位置) ※2026-12-27に実際にfetch成功
+  > "Claude Code adds plain-text stdout as context that Claude can see and act on."
 
 **バージョン**: Claude Code（`hookSpecificOutput.additionalContext` を持つ hook 全般）
 **確信度**: 高（上限値と超過時の挙動は公式 hooks リファレンスで確認。優先度付き truncate の実装は記事の実践）
-**最終更新**: 2026-11-27
+**最終更新**: 2026-12-27
 
 ---
 
@@ -6635,5 +6661,57 @@ claude -p "lint の警告を直して" --effort high
 **バージョン**: Claude Code v2.1.354+（Opus 5.6 / Sonnet 5.6）
 **確信度**: 高
 **最終更新**: 2026-12-26
+
+---
+
+### 78. `claude -p` を採点・レビューの判定役に使うときは、空のフォルダで `--safe-mode --tools ""` を付け、手元の前提を渡さない
+
+`claude -p` は対話セッションと同じく、CLAUDE.md・自動メモリ・フック・MCP サーバーを読み込む。
+文章や差分を「事情を知らない読み手」として判定させたつもりでも、自分のメモや方針を根拠にした評価が返りうる。
+ログインのまま使うなら空のフォルダで `--safe-mode`、API キーで動かすなら `--bare` を使い、判定に必要な文はすべてプロンプトに入れる。未信頼のリポジトリを読むときの設定は #13、終了コードの扱いは #53 を参照。
+
+**根拠**:
+- 公式 docs: `--bare` を付けない `claude -p` は、作業ディレクトリと `~/.claude` の設定を対話セッションと同じように読み込む。`--safe-mode` は CLAUDE.md・スキル・プラグイン・フック・MCP サーバー・自動メモリなどを無効にし、認証とモデルの選択は通常どおり動く
+- 1 記事では、題材を選ばせた理由の欄に、SessionStart hook で読ませていた自分の作業メモが根拠として出てきた。入力は、プロジェクトのフォルダで `--tools ""` だけのとき 27,354 トークン、空のフォルダで `--safe-mode` を足すと 2,316 トークンだった（測定日と問いの文は少し違う）
+- 同記事では点数の差は 3 回平均で 69.3 と 68.3 とわずかで、影響が見えたのは理由の欄だった。点数だけを比べても混入には気づけない
+- `--setting-sources ""` だけでは、自動メモリと git の状態が残ったと報告されている。`--safe-mode` でも、プロジェクトのフォルダで動かすと git の状態は残った
+- `--safe-mode` は壊れた設定を調べるためのモードで、managed settings のポリシーやフックは残る（公式）。組織の設定がある環境では、入力の量を測って確かめる
+
+**コード例**:
+```bash
+# Good: 空のフォルダで、カスタマイズと組み込みツールを外して判定させる
+# ask.txt に、読ませる全文と評価の観点を入れておく（ツールが無いのでファイルは開けない）
+work="$(mktemp -d)"
+( cd "$work" && claude -p --model claude-sonnet-5-6 --safe-mode --tools "" --output-format json ) \
+  < ask.txt > result.json
+rm -rf "$work"
+
+# 前提が混ざっていないかを入力の量で確かめる（同じモデル・同じ問いで比べる）
+jq '.usage | .input_tokens + .cache_creation_input_tokens + .cache_read_input_tokens' result.json
+
+# Bad: プロジェクトのフォルダでそのまま判定させる（CLAUDE.md・メモリ・フックの文が入る）
+claude -p < ask.txt
+```
+
+**アンチパターン**:
+- `--model sonnet` のような短い名前で点数を継続比較する（指すモデルが途中で変わる。版まで書く）
+- 「渡されている指示を挙げて」という自己申告だけで混入が無いと判断する。記事では、渡っていたメールアドレスをモデルが挙げないことがあった
+- 判定結果をそのまま公開する。`--safe-mode` でもメールアドレスは渡っていたと報告されている
+
+**出典引用**:
+> "Without it, `claude -p` discovers and loads them as an interactive session would, including anything configured in the working directory or `~/.claude`."
+> ([Run Claude Code programmatically](https://code.claude.com/docs/en/headless), セクション "Start faster with bare mode") ※2026-12-27に実際にfetch成功
+
+> "判定役は私の前提を読んだうえで選んでいた。"
+> ([claude -p の判定役が、私の作業メモを読んでいた](https://zenn.dev/xblacktea/articles/ebd8456e44cbc8), 冒頭) ※2026-12-27に実際にfetch成功
+
+**出典**:
+- [Run Claude Code programmatically](https://code.claude.com/docs/en/headless) (Claude Code 公式 docs、`--bare` の有無で読み込まれるもの) ※2026-12-27に実際にfetch成功
+- [Debug your configuration](https://code.claude.com/docs/en/debug-your-config) (Claude Code 公式 docs、`--safe-mode` で無効になるものと残るもの) ※2026-12-27に実際にfetch成功
+- [claude -p の判定役が、私の作業メモを読んでいた](https://zenn.dev/xblacktea/articles/ebd8456e44cbc8) (Zenn スミとエンジニア、条件ごとの入力量の実測とスクリプト) ※2026-12-27に実際にfetch成功
+
+**バージョン**: Claude Code（記事の `--safe-mode` の実測は 2.1.346〜2.1.358、macOS・Max プラン）
+**確信度**: 高（読み込まれるものと `--safe-mode` の範囲は公式。トークン数と判定への影響は 1 記事の報告）
+**最終更新**: 2026-12-27
 
 ---

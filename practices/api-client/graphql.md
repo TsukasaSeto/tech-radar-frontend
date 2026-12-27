@@ -431,6 +431,66 @@ export function useCreatePost() {
 
 ---
 
+### 5. 公開クエリを CDN でキャッシュするなら persisted query を GET で送り、利用者ごとのフィールドは `PRIVATE` にする
+
+GraphQL は既定でクエリを 1 つの URL に POST するので、CDN を前に置くだけではキャッシュされない。
+商品ページのように全員に同じ応答を返すクエリは、クエリ本文の代わりにハッシュを送る persisted query を GET で送り、フィールドのキャッシュ指定から `Cache-Control` を計算させる。
+利用者ごとに変わるフィールドは `scope: PRIVATE` にし、公開クエリに混ぜない。
+
+**根拠**:
+- Apollo 公式 docs: 多くの CDN は GET だけをキャッシュし、GraphQL のクエリは GET の URL に収めるには長すぎることが多い。`useGETForHashedQueries: true` で、短いハッシュにしたクエリだけを GET で送れる（mutation は POST のまま）
+- Apollo Server は、応答の `maxAge` を含まれるフィールドの最小値にし、1 つでも `PRIVATE` があれば応答全体を `PRIVATE` にする。`maxAge` が 0 のフィールドが混ざると応答はキャッシュされない
+- `maxAge` の既定が 0 になるのは、ルートのフィールドとオブジェクト型などを返すフィールド。スカラーのフィールドは親の `maxAge` を引き継ぐので、`isFavorite: Boolean!` のような利用者ごとの値に指定を付け忘れると、公開データと同じ扱いで共有キャッシュに載りうる
+- `@cacheControl` の `scope` は Apollo Server 4 / 5 では既定が `PUBLIC` で、`maxAge` だけを付けても同じことが起きる。6 では `scope` の指定が必須になった
+- 記事は、認証で結果が変わるクエリを共有キャッシュにクエリだけをキーにして載せると、次の利用者に前の利用者のメールアドレスが返ると注意し、2 人の利用者で同じクエリを実行するテストを勧めている
+
+**コード例**:
+```graphql
+# Good: 公開するフィールドの寿命と、利用者ごとのフィールドの範囲を明示する
+type Product @cacheControl(maxAge: 300, scope: PUBLIC) {
+  id: ID!
+  name: String!
+  price: Int! @cacheControl(maxAge: 30, scope: PUBLIC)
+  isFavorite: Boolean! @cacheControl(maxAge: 30, scope: PRIVATE)
+}
+# Bad: 指定を付けない（親の maxAge: 300 を引き継ぎ、PRIVATE にならない）
+#   isFavorite: Boolean!
+```
+
+```ts
+// Good: ハッシュ化したクエリだけを GET で送る
+import { ApolloClient, HttpLink, InMemoryCache } from '@apollo/client';
+import { createPersistedQueryLink } from '@apollo/client/link/persisted-queries';
+import { sha256 } from 'crypto-hash';
+
+const persistedQueries = createPersistedQueryLink({ sha256, useGETForHashedQueries: true });
+
+export const client = new ApolloClient({
+  cache: new InMemoryCache(),
+  link: persistedQueries.concat(new HttpLink({ uri: '/graphql' })),
+});
+```
+
+一覧に必要な公開データと `isFavorite` のような個人のデータは、別のクエリに分ける。混ぜると応答全体が `PRIVATE` になり、CDN に載らない。
+
+**出典引用**:
+> "Many CDNs only cache GET requests, but many GraphQL queries are too long to fit comfortably in a cacheable GET request."
+> ([Automatic Persisted Queries](https://github.com/apollographql/apollo-server/blob/main/docs/source/performance/apq.mdx), セクション "Using `GET` requests with APQ on a CDN") ※2026-12-27に実際にfetch成功
+
+> "One private field makes the response private."
+> ([Caching GraphQL when every request is a POST](https://dev.to/ayushwing/caching-graphql-when-every-request-is-a-post-98g), セクション "Takeaways") ※2026-12-27に実際にfetch成功
+
+**出典**:
+- [Automatic Persisted Queries](https://github.com/apollographql/apollo-server/blob/main/docs/source/performance/apq.mdx) (Apollo Server 公式 docs の原稿、GET での送信と CDN の構成) ※2026-12-27に実際にfetch成功
+- [Server-Side Caching](https://github.com/apollographql/apollo-server/blob/main/docs/source/performance/caching.md) (Apollo Server 公式 docs の原稿、`maxAge` / `scope` の計算と既定値) ※2026-12-27に実際にfetch成功
+- [Caching GraphQL when every request is a POST](https://dev.to/ayushwing/caching-graphql-when-every-request-is-a-post-98g) (dev.to Ayush Soni、キャッシュ層の分け方と、共有キャッシュでの漏えい) ※2026-12-27に実際にfetch成功
+
+**バージョン**: Apollo Server 4+（6 で `scope` が必須）、Apollo Client 4+
+**確信度**: 高
+**最終更新**: 2026-12-27
+
+---
+
 ## 関連プラクティス
 
 - [`api-client/caching.md`](./caching.md) - キャッシュ戦略全般

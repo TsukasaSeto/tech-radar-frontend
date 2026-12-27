@@ -1958,3 +1958,54 @@ jobs:
 **最終更新**: 2026-12-26
 
 ---
+
+### 23. `failure` の実行はログを読む前にジョブ数を確かめ、0 件ならコードの失敗として扱わない — フォーク PR の承認待ちは 30 日で `failure` になる
+
+実行（run）の結果が `failure` でも、ジョブが 1 つも動いていないことがある。
+フォークからの PR でメンテナーの承認を待つ実行は、30 日を過ぎると期限切れになり `failure` と記録される。ワークフローの構文エラーもジョブ 0 件の `failure` になる。
+CI の失敗率を集計するときや、失敗の調査をエージェントに任せるときは、先にジョブ数で分ける。
+
+**根拠**:
+- GitHub 公式 docs: 承認待ちが 30 日を超えた実行は期限切れになり、失敗として記録される。期限切れであることは実行ページの注釈に出る
+- 1 記事が 3 つの公開リポジトリで自分の `failure` 306 件を調べたところ、300 件はジョブが 0 件だった。`status=failure` の件数をそのまま失敗数とすると、大きく見誤る
+- 同記事によると、`gh run view` の "This run likely failed because of a workflow file issue." は、ジョブが 0 件で `failure` なら出る推測の文で、原因を調べた結果ではない
+- 作成から `failure` までの時間で見当を付けられる。すぐなら構文エラー、30 日なら承認の期限切れ、その間なら PR が先にマージ・クローズされていないかを見る（最後の動きは記事の観察で、公式の記載は見つかっていない）
+
+**コード例**:
+```bash
+# Good: ジョブ数を確かめてから調べ方を決める
+REPO=owner/repo RUN_ID=123456789
+if [ "$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --jq .total_count)" -eq 0 ]; then
+  # 時間の差と、実行ページの注釈（期限切れ / Invalid workflow file）で切り分ける
+  gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '{created_at, updated_at, html_url}'
+else
+  gh run view "$RUN_ID" --repo "$REPO" --log-failed
+fi
+
+# 期限切れになる前に、承認待ちの実行を一覧する
+gh run list --repo "$REPO" --status action_required --limit 100
+
+# Bad: failure の件数を、そのままテストやビルドの失敗数として数える
+gh api "repos/$REPO/actions/runs?status=failure" --jq .total_count
+```
+
+**アンチパターン**:
+- ジョブ 0 件の `failure` を見て、変更していないワークフローファイルを直そうとする
+- 一覧から赤い × を消すために、中身を確認せずにフォーク PR の実行を承認する（承認は外部のコードを動かす前の確認。#6 も参照）
+
+**出典引用**:
+> "Workflow runs that have been awaiting approval for more than 30 days expire and are marked as failed."
+> ([Approving workflow runs from forks](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks), 冒頭) ※2026-12-27に実際にfetch成功
+
+> "ジョブが動いて失敗したのは、6件だけです。"
+> ([GitHub Actionsの「failure」306件のうち、300件はジョブが0件だった。期限切れをAPIで見分ける](https://zenn.dev/nishi0001/articles/github-actions-failure-zero-jobs), セクション "306件のうち300件は、何も動いていなかった") ※2026-12-27に実際にfetch成功
+
+**出典**:
+- [Approving workflow runs from forks](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks) (GitHub 公式 docs、承認待ちの期限と注釈) ※2026-12-27に実際にfetch成功
+- [GitHub Actionsの「failure」306件のうち、300件はジョブが0件だった。期限切れをAPIで見分ける](https://zenn.dev/nishi0001/articles/github-actions-failure-zero-jobs) (Zenn 西原一輝、件数の内訳・時間での見分け方・`gh` の推測文) ※2026-12-27に実際にfetch成功
+
+**バージョン**: GitHub Actions 全般
+**確信度**: 高（30 日の期限切れは公式。時間での見分け方は 1 記事の観察）
+**最終更新**: 2026-12-27
+
+---
