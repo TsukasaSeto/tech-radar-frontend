@@ -438,6 +438,7 @@ UI 層では分類済みのエラーを、ユーザーが次に取る行動（�
 - `error.message` をそのまま表示するとスタックトレースや内部情報が漏洩する
 - 分類を UI 層で実装し直すと、API 層の分類（リトライ判定など）と食い違う。分類は 1 か所に置き、UI 層は変換だけを持つ
 - 変換を 1 つの関数にまとめると、画面ごとに文言がばらつかない
+- サーバー側の想定外の失敗では、固定の文言に、失敗ごとに作ったランダムな問い合わせ番号を添えて返し、同じ番号を例外と一緒にログへ残す（OWASP）。利用者は番号を伝えるだけで済み、内部情報を見せずに該当のログを探せる。文言は例外から組み立てない。ログイン・登録・パスワード再設定の検証エラーは、アカウントの有無が分かる書き方をしない
 
 **コード例**:
 ```ts
@@ -479,10 +480,13 @@ catch (e) {
 **出典**:
 - [MDN: Error handling best practices](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Control_flow_and_error_handling) (MDN Web Docs)
 - [TypeScript Handbook: Narrowing](https://www.typescriptlang.org/docs/handbook/2/narrowing.html) (TypeScript公式)
+- [OWASP Error Handling Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Error_Handling_Cheat_Sheet.md) (OWASP CheatSheetSeries 公式、応答に出す情報とログに残す情報の分け方・問い合わせ番号。[2026-12-28 の更新](https://github.com/OWASP/CheatSheetSeries/commit/b6f92c7b16e6ed56c9ea3c337bd9e686e1161042)) ※2026-12-28 fetch
+  > "Generate a random identifier for each failure and log it with the exception, so support staff can find the entry."
+  > (セクション "Keep Internal Details Out of Responses")
 
 **バージョン**: TypeScript 5+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-28
 
 ---
 

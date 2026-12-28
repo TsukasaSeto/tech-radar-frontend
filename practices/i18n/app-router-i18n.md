@@ -135,6 +135,7 @@ Next.js 16 以降は `proxy.ts`（`export function proxy`）、v15 以前は `mi
 - BCP 47 形式のパースは `@formatjs/intl-localematcher` 等のライブラリに任せる
 - Proxy でリダイレクトすれば Server Component 側の処理は単純化できる
 - Proxy は Next.js 16 で Middleware から改名された（ファイル名と関数名が変わる。codemod: `npx @next/codemod@canary middleware-to-proxy .`）。Proxy は Node.js ランタイム固定で、`runtime` を書くとエラーになる
+- 中国語は、対応していない `zh-TW` の次に並ぶ `zh` を拾って簡体字を返さない。`zh-TW,zh;q=0.9` を順に照合すると、繁体字を求めた利用者に `zh`（＝簡体字）を返してしまう。認証サーバー Herald は、繁体字の指定より重みが低いか等しい `zh` を無視し、`zh-CN` が明示されているときだけ簡体字を返す設計にしている。文字体系は `new Intl.Locale(tag).maximize().script` で判定できる（`zh-TW` は `Hant`、`zh` と `zh-CN` は `Hans`。Node.js 22 で確認）。照合ライブラリを使う場合も、`zh-TW,zh;q=0.9` の期待値をテストに固定する
 
 **Proxy の実装**:
 ```ts
@@ -245,10 +246,13 @@ export function generateStaticParams() {
 - [@formatjs/intl-localematcher](https://formatjs.io/docs/polyfills/intl-localematcher/) (FormatJS)
 - [BCP 47](https://www.rfc-editor.org/info/bcp47) (IETF)
 - [Eight locales and no server: internationalizing a static Next.js site](https://dev.to/coolnico/eight-locales-and-no-server-internationalizing-a-static-nextjs-site-54jh) (dev.to、`output: 'export'` 配下で Middleware が使えない例外の実装パターン) ※2026-08-15に実際にfetch成功
+- [Why Herald sends an English email for zh-TW,zh;q=0.9](https://dev.to/timzaak/why-herald-sends-an-english-email-for-zh-twzhq09-4ej9) (dev.to timzaak、繁体字を求める利用者に `zh` の一致で簡体字を返さない設計) ※2026-12-28 fetch
+  > "It drops a bare zh if its weight is equal to or lower than that."
+  > (セクション "How much can we infer from two letters?")
 
 **バージョン**: Next.js 16+（`proxy.ts`）/ v15 以前は `middleware.ts`（`output: 'export'` の例外は Next.js 15 で検証）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-28
 
 ---
 

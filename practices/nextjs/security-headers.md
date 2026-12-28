@@ -17,6 +17,7 @@ Next.js では `next.config.ts` の `async headers()` に `source: "/:path*"` �
 - HSTS は値をコピーするだけでは危険なので、影響を確認してから入れる。`max-age=63072000; includeSubDomains`（2 年・サブドメイン含む）を基本値にする。`includeSubDomains` は HTTP でしか配信できないサブドメインを開けなくするので、全サブドメインが HTTPS で配信できることを先に確認する。`preload` はブラウザの preload list に登録する場合だけ付ける。登録は簡単には取り消せず、削除がユーザーに届くまで数か月かかる（hstspreload.org）
 - `Referrer-Policy` はモダンブラウザの既定値（`strict-origin-when-cross-origin`）と同じ値でも、既定に頼らず明示的に設定する（OWASP HTTP Headers Cheat Sheet）
 - 実装時のチェックリスト: 未使用ブラウザ機能の確認（`Permissions-Policy` の値）、CDN によるヘッダー上書きの確認、複数ステータスコード・本番URLでのテスト
+- 埋め込みを一切許さないページでは、`frame-ancestors 'none'` に加えて、`Sec-Fetch-Dest` が `iframe` / `frame` / `object` / `embed` のリクエストをサーバー側で拒否する層を足せる（OWASP XS Leaks）。一部のオリジンに埋め込みを許すページでは、許可した相手まで止めるのでこの検査を入れない。応答を `Sec-Fetch-Dest` で変えるなら `Vary: Sec-Fetch-Dest` を付け、ヘッダーを送らないブラウザを拒否しない
 
 **コード例**:
 ```typescript
@@ -80,10 +81,13 @@ curl -sSI https://example.com/not-found   # 404 ルートでもヘッダーが�
 - [Next.js Docs: headers](https://nextjs.org/docs/app/api-reference/config/next-config-js/headers) (Next.js 公式、`headers()` の設定方法と各セキュリティヘッダーの説明) ※2026-10-25 確認
 - [HSTS Preload List Submission](https://hstspreload.org/) (preload list の登録要件と、取り消しに時間がかかる点・`preload` を既定では付けない推奨) ※2026-10-25 確認
 - [OWASP HTTP Headers Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/HTTP_Headers_Cheat_Sheet.md) (OWASP CheatSheetSeries 公式、Referrer-Policy を明示設定する推奨) ※2026-10-03 fetch
+- [OWASP XS Leaks Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/XS_Leaks_Cheat_Sheet.md) (OWASP CheatSheetSeries 公式、`frame-ancestors` と `Sec-Fetch-Dest` の使い分け。[2026-12-28 の更新](https://github.com/OWASP/CheatSheetSeries/commit/5b3bc5b040cae80d637acc537497c18e49d6a6bd)) ※2026-12-28 fetch
+  > "If selected origins may embed the page, list them in `frame-ancestors` and skip this blanket check so it does not block approved embeds."
+  > (セクション "Fetch metadata (Sec-Fetch-Dest)")
 
 **バージョン**: Next.js 16.2.1（React 19.2.3, Node.js 26.7.0 で検証）
 **確信度**: 中（ヘッダーの一括設定と curl での検証は単一の非公式記事。`headers()` の API と各ヘッダーの説明は公式ドキュメントで確認）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-28
 
 ---
 

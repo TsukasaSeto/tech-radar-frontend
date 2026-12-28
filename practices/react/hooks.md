@@ -413,6 +413,7 @@ props の変化に応じてコンポーネントの state 全体をリセット�
 - `useEffect` でのリセットは「古い state でレンダリングされた後にリセットされる」という二重レンダリングを引き起こす
 - `key` を使えばレンダリング1回で正しい初期 state から開始できる
 - React公式が "resetting all state with a key" として明示推奨している（You Might Not Need an Effect より）
+- `key` は DOM 要素を使い回させたくないときにも使う。複数ステップのフォームで、同じ位置の「次へ」（`type="button"`）を「公開」（`type="submit"`）に切り替えると、React は同じ `<button>` の `type` だけを書き換える。書き換えがクリックの既定動作より先に終わるため、「次へ」を押しただけで送信されたと報告されている。別々の `key` を付ければ別の要素になる（Chromium 159 でも、クリック中に `type` を書き換えると送信され、別の要素に差し替えると送信されなかった）
 
 **コード例**:
 ```tsx
@@ -435,6 +436,13 @@ function ProfileEditor() {
   return <input value={name} onChange={e => setName(e.target.value)} />;
 }
 
+// 実用例: 「次へ」と「公開」を別の DOM 要素にする（key が無いと同じ button が submit に変わる）
+function StepButtons({ isLastStep, onNext }: { isLastStep: boolean; onNext: () => void }) {
+  return isLastStep
+    ? <button key="publish" type="submit">公開</button>
+    : <button key="next" type="button" onClick={onNext}>次へ</button>;
+}
+
 // 実用例: タブ切り替えでフォームをリセット
 function TabPanel({ activeTab }: { activeTab: string }) {
   return <TabContent key={activeTab} tab={activeTab} />;
@@ -443,10 +451,16 @@ function TabPanel({ activeTab }: { activeTab: string }) {
 
 **出典**:
 - [You Might Not Need an Effect: Resetting all state when a prop changes](https://raw.githubusercontent.com/reactjs/react.dev/main/src/content/learn/you-might-not-need-an-effect.md) (reactjs/react.dev / mainブランチ) ※2026-05-06に実際にfetch成功
+- [Preserving and Resetting State](https://github.com/reactjs/react.dev/blob/main/src/content/learn/preserving-and-resetting-state.md) (React 公式、同じ位置の要素の扱いと `key`) ※2026-12-28 fetch
+  > "You can use keys to make React distinguish between any components."
+  > (セクション "Option 2: Resetting state with a key")
+- [Five bugs we hit making React 19 forms remember what you typed](https://dev.to/propertyfiesta/five-bugs-we-hit-making-react-19-forms-remember-what-you-typed-3jpo) (dev.to Nishant、同じ位置のボタンの `type` 切り替えで意図せず送信された事例) ※2026-12-28 fetch
+  > "React saw a button in the same place in both renders, so it kept the same DOM node and changed its type to submit."
+  > (セクション "2. "Continue" pressed "Publish"")
 
 **バージョン**: React 18+
 **確信度**: 高
-**最終更新**: 2026-05-06
+**最終更新**: 2026-12-28
 
 ---
 

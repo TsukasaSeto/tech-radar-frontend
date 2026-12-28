@@ -860,7 +860,7 @@ KeyAgreement: X25519 + ML-KEM (NIST FIPS 203) のハイブリッド
 
 ### 9. GitHub Actions で secret から作った値（交換したトークン・署名済み JWT・Base64 などの変換結果）は、出力・`$GITHUB_ENV` への書き出しより前に `::add-mask::` で登録する
 
-Actions のログ redaction は、登録済み secret の値と完全一致する文字列を伏せる仕組みで、変換・派生した値は自動では伏せられない。secret から短命トークンを交換した、JWT に署名した、Base64 / URL エンコードした、JSON に包んだ、といった値は、ログに出る可能性のある最初の行より前に `echo "::add-mask::$VALUE"` で登録する。順序を逆にすると、マスクが存在する前に値が印字される。
+Actions のログ redaction は、登録済み secret の値と一致する文字列を伏せる仕組みで、変換・派生した値が伏せられる保証はない（runner は Base64 など一部の変換形も伏せるが、頼れる範囲は狭い）。secret から短命トークンを交換した、JWT に署名した、Base64 / URL エンコードした、JSON に包んだ、といった値は、ログに出る可能性のある最初の行より前に `echo "::add-mask::$VALUE"` で登録する。順序を逆にすると、マスクが存在する前に値が印字される。
 
 **根拠**:
 - 公式 docs（Secure use reference）は「secret の値の変換のされ方は多様なので、自動 redaction は保証されない」とし、secret から生成した値（例: 秘密鍵で署名した JWT）や変換した値（Base64・URL エンコード）は secret として登録するよう求めている
@@ -868,6 +868,7 @@ Actions のログ redaction は、登録済み secret の値と完全一致す�
 - 公式 docs（Workflow commands）は、`add-mask` で登録した値は secret として扱われ runner 上で伏せられること、ログに出したり他の workflow command で使ったりする前に登録することを求めている
 - GitHub の secret scanning が Actions のワークフローログの走査に対応した（public preview、GitHub Enterprise Cloud の Secret Protection / Advanced Security 向け、既定で無効）と dev.to の記事が報告している。有効化後に完了した run だけが対象で、汎用パターン・カスタムパターン・既にマスク済みの値は対象外とされるため、社内 API キーの漏えいは検知されない。事後検知であり、マスクの代わりにならない
 - このログ走査は 2026-12-08 に GA になったと Qiita・dev.to の 2 記事が報告しており、公式 docs には Enterprise オーナーが Policies → Advanced Security の "Secret scanning for Actions workflow logs" で有効化する手順（既定で無効、有効化すると secret scanning が有効な全リポジトリの新しい run が対象）が載っている。アラートはログの値を消さないので、アラートが出たらまず発行元で認証情報を失効・ローテーションし、`location:actions-logs` で絞り込んだアラートの参照先と同じ workflow の他の run を確認する、と両記事が勧めている
+- actions/runner のソースでは、secret ごとに値そのものと Base64（先頭を 1・2 バイトずらした形を含む）・URL エンコード・JSON / XML エスケープなどを伏せる対象に加えている。16 進・逆順・二重の Base64 は含まれない。検証記事では `printf '%s'` の Base64 は伏せられたが、`echo` で末尾に改行が付いた Base64 はそのまま表示された。Base64 が伏せられた実行を見ても、別の書き方で伏せられるとは限らない
 
 **コード例**:
 ```yaml
@@ -911,10 +912,14 @@ Actions のログ redaction は、登録済み secret の値と完全一致す�
 - [GitHub Actions Log Secrets: From Alert to Verified Recovery](https://dev.to/snigdh/github-actions-log-secrets-from-alert-to-verified-recovery-2cjh) (dev.to Snigdh Sharma、`location:actions-logs` での絞り込みと、失効・確認・記録の対応手順) ※2026-12-12 fetch
   > "Use location:actions-logs to filter the repository's secret-scanning alerts."
   > (セクション "Separate masking, detection, and containment")
+- [GitHub Hides Your Secrets in Logs. I Tested When It Doesn't.](https://dev.to/vigneshwaran_s_78408373ef/github-hides-your-secrets-in-logs-i-tested-when-it-doesnt-3f8p) (dev.to Vigneshwaran S、偽の secret を 7 通りの形で出力した結果) ※2026-12-28 fetch
+  > "GitHub hid the plain secret, the base64 copy and almost all of the user:secret line."
+  > (セクション "The result")
+- actions/runner のソース: [`HostContext.cs`](https://github.com/actions/runner/blob/main/src/Runner.Common/HostContext.cs) / [`ValueEncoders.cs`](https://github.com/actions/runner/blob/main/src/Sdk/DTLogging/Logging/ValueEncoders.cs) (伏せる対象に加える変換形の一覧) ※2026-12-28 fetch
 
 **バージョン**: GitHub Actions（全バージョン）。ログの secret scanning は GitHub Enterprise Cloud（Secret Protection / Advanced Security）で 2026-12-08 に GA と報告されている
 **確信度**: 高
-**最終更新**: 2026-12-12
+**最終更新**: 2026-12-28
 
 ---
 
