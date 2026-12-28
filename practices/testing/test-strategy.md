@@ -636,6 +636,7 @@ python mirror_audit.py tests/ --max-mirror-ratio 0.30 || {
 - 個別の値でのユニットテストは「その値では正しい」ことしか保証しない。境界値の丸め処理などは入力値の組み合わせ次第で非対称な挙動を生みやすい
 - 「どのコンポーネントが挙動を決定する責任を持つか」を明確化しないまま複数の正しい関数を組み合わせると、責任の所在があいまいな箇所（丸め処理など）が意図せず他のロジックを支配してしまう
 - 実例では増減量の決定を `Math.round` に委ねていたため増減ボタンの挙動が非対称になっていたが、個別の値をアサートするユニットテストは21本すべてグリーンのまま検出できず、手動テストで発覚した。`Math.round` は最も近い整数に丸め、端数がちょうど .5 のときは常に +∞ 方向に丸める（`Math.round(2.5)` は 3、`Math.round(-2.5)` は -2）ので、増やす方向と減らす方向で結果が対称にならない
+- fast-check 5 の `fc.assert` は、同期の `fc.property` を渡しても `Promise<void>` を返す（公式の移行ガイド）。`await` を忘れると、性質が破れても各テストは passed と表示される。Vitest 5.0.5 での検証では、失敗は末尾の Unhandled Rejection にまとまり、終了コードは 1 になったが、どのテストが落ちたかは表示されなかった。`@typescript-eslint/no-floating-promises` で検出し、テストを足したら実装をわざと壊して、そのテストの名前で落ちることを 1 回確かめる
 
 **コード例**:
 ```ts
@@ -650,8 +651,9 @@ test('92.5kgから-2.5kgすると90kgになる', () => {
 // Good: 「往復すると元に戻る」という不変条件をプロパティとして検証する
 import fc from 'fast-check';
 
-test('increment/decrement は可逆（round-trip）である', () => {
-  fc.assert(
+test('increment/decrement は可逆（round-trip）である', async () => {
+  // fast-check 5 の fc.assert は常に Promise を返すので、必ず await する
+  await fc.assert(
     // fc.float は min / max を指定しても既定で NaN を生成するので、noNaN: true を付ける
     fc.property(fc.float({ min: 0, max: 200, noNaN: true }), (weight) => {
       const step = getWeightStep(availablePlates);
@@ -668,6 +670,7 @@ function increment(value: number, step: number) {
 
 **アンチパターン**:
 - 個別の入力値のテストだけを増やし、「対称性」「可逆性」「単調性」などの不変条件を明示的に検証しない
+- 4.x までの `fc.assert(fc.property(...))` を `await` なしのまま 5.x に持ち込む
 - 丸め処理・端数処理のような「誰が挙動を決定する責任を持つか」があいまいな箇所を、テストなしで既存関数の副作用に委ねる
 
 **出典引用**:
@@ -678,9 +681,13 @@ function increment(value: number, step: number) {
 - [テストが21本すべて通るのに、機能が壊れていた](https://zenn.dev/matsutake_prgrm/articles/unit-tests-pass-but-broken) (Zenn) ※2026-08-07に実際にfetch成功
 - [fast-check: Number arbitraries](https://fast-check.dev/docs/core-blocks/arbitraries/primitives/number/) (fast-check 公式、`fc.float` の `noNaN` は既定 `false`) ※2026-10-25 確認
 - [MDN: Math.round()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math/round) (MDN Web Docs、.5 は +∞ 方向に丸める)
+- [Migrating from 4.x to 5.x](https://github.com/dubzzz/fast-check/blob/main/website/docs/migration/from-4.x-to-5.x.md) (fast-check 公式、`assert` は常に `await` する・`no-floating-promises` の推奨) ※2026-12-28 fetch
+  > "The `assert` runner now always returns a `Promise<void>`."
+  > (セクション "Always await `assert`")
+- [fast-check 5のfc.assertはawaitしないと、落ちるはずのテストがpassedになる](https://zenn.dev/gzer0/articles/fast-check-v5-assert-needs-await) (Zenn gzer0、`await` の有無での Vitest の表示と終了コードの比較) ※2026-12-28 fetch
 
-**バージョン**: フレームワーク非依存（テスト設計原則）。コード例は fast-check 3+
+**バージョン**: フレームワーク非依存（テスト設計原則）。コード例は fast-check 5（`await` は 4 以前でも無害）
 **確信度**: 低（1記事の主張、パターン1c：単独ソース）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-28
 
 ---

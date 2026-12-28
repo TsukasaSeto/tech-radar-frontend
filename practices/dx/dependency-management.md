@@ -21,6 +21,7 @@ CI / 本番 / ローカルで完全に同じ依存ツリーが構築されるこ
 - 同じ commit から make したビルドが常に同じ結果になる reproducibility が CI / 監査の前提
 - `package.json` だけ編集して `pnpm install` を実行し忘れると、lockfile と不整合を起こし `--frozen-lockfile` の CI が全ジョブ同時に fail する実例が報告されている（1パッケージの削除忘れで 7 ジョブ同時 fail）
 - lockfile がもたらすセキュリティ上の効果（dependency confusion への耐性など）は [`security/dependency-security.md`](../security/dependency-security.md) #3 を参照
+- npm を使い続けるプロジェクトでは、npm 本体のメジャー版のずれでも `npm ci` が落ちる。npm 11 で作った lockfile から任意の依存（`@emnapi/*`）の項目が抜け、CI の npm 10 だけが `Missing: ... from lock file` で失敗したと報告されている。手元で通るのに CI の `npm ci` だけが落ちるときは、先に両方の `npm -v` を比べる
 
 **`package.json`**:
 ```json
@@ -36,6 +37,17 @@ CI / 本番 / ローカルで完全に同じ依存ツリーが構築されるこ
   }
 }
 ```
+
+**npm の版を入口でそろえる**（npm を使い続ける場合）:
+```json
+{
+  "devEngines": {
+    "runtime": { "name": "node", "version": "^22.12.0", "onFail": "error" },
+    "packageManager": { "name": "npm", "version": "^10.9.0", "onFail": "error" }
+  }
+}
+```
+`devEngines` は `install` / `ci` / `run` の前に検査され、`onFail: "error"` なら版が違う時点で止まる（npm 公式）。`engines` は `engine-strict` を有効にしない限り警告だけで進む（npm 10.9.9 で両方を確認）。CI の Node.js は `.node-version` などの 1 ファイルから `node-version-file` で読み、付属の npm ごとそろえる。
 
 **pnpm の版の切り替え**:
 ```bash
@@ -162,6 +174,12 @@ CI が fail してから気づくより、ローカルの commit 時点で検知
 - [pnpm: Working with Git](https://pnpm.io/11.x/git) (pnpm、lockfile の競合の自動解消) ※2026-10-25 確認
 - [packageManager 仕様](https://nodejs.org/docs/latest/api/packages.html#packagemanager) (Node.js)
 - [package.json 編集後の lockfile 同期忘れで CI 7 ジョブ同時 fail した話](https://qiita.com/teppei19980914/items/3be544670087e8cc0b33) (Qiita、Husky pre-commit での unsync 検知パターン) ※2026-07-05に実際にfetch成功
+- [package.json: devEngines](https://github.com/npm/cli/blob/latest/docs/lib/content/configuring-npm/package-json.md) (npm 公式、検査されるコマンドと `onFail`) ※2026-12-28 fetch
+  > "You can specify a `devEngines` property in your `package.json` which will run before `install`, `ci`, and `run` commands."
+  > (セクション "devEngines")
+- [手元では通るのに CI の npm ci だけが落ちる。原因は npm 11 で作ったロックファイルだった（devEngines で止める）](https://qiita.com/hasegawa--2025/items/cbad174a284535964cc1) (Qiita hasegawa--2025、npm 10 と 11 の lockfile の差の再現と対策) ※2026-12-28 fetch
+  > "手元の npm が 11、CI の npm が 10 という、メジャーバージョンの違いでした。"
+  > (冒頭)
 
 **出典引用**:
 > "package.json が staging にあるが、pnpm-lock.yaml がない → エラー"
@@ -169,7 +187,7 @@ CI が fail してから気づくより、ローカルの commit 時点で検知
 
 **バージョン**: pnpm 11+（pnpm 10 以前は設定を `.npmrc` に書く）, Node.js 24+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-28
 
 ---
 

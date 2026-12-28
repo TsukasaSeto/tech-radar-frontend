@@ -1633,16 +1633,23 @@ h1 { word-break: auto-phrase; } /* <html> に lang="ja" が無い */
 
 **根拠**:
 - MDN によると `text-autospace` は CJK と非 CJK の文字の間の空きをレイアウトエンジンで加え、テキストに余分な文字を足さない。Baseline 2025（Newly available、2025 年 11 月〜）
-- `normal` は `ideograph-alpha`（和文と欧字の間）と `ideograph-numeric`（和文と数字の間）を両方指定したのと同じ。片方だけに空きを入れたいときは個別の値を書く（MDN）
+- `normal` は `ideograph-alpha`（和文と欧字の間）と `ideograph-numeric`（和文と数字の間）を両方指定したのと同じ。個別の値（片方だけの空き）は Chromium が未対応で、書いても無視される（MDN の互換性データ。Chromium 159 でも確認）。個別の値を使うなら、先に `normal` か `no-autospace` を書いて Chrome / Edge での表示を決めておく
 - MDN は初期値を `normal` としているが、Chromium 158 で確かめると未指定の要素の計算値は `no-autospace` で、空きは入らなかった
 - `insert` / `replace` を書かないときは `insert` と同じ扱いで、すでに半角スペースがある箇所には空きを足さない（MDN）。原稿に手打ちのスペースが混ざっていると、その箇所だけ広く見える。既存のスペースを置き換える `replace` は、2026-12-21 時点でどのブラウザも未実装と報告されている
 - ライブ配信サービスの PC サイトへ適用した企業ブログは、ユーザー名や配信タイトルのように入力を制御できない文字列でも読みやすくなる点を利点に挙げている
+- `ideograph-alpha ideograph-numeric` を並べて書かず `normal` を使う。検証記事では、Firefox 155 は並べた指定を値として受け付けるのに空きが入らなかった。`CSS.supports()` の結果だけでは判断できない
 
 **コード例**:
 ```css
 /* Good: 継承するので body に 1 回書く */
 body {
   text-autospace: normal;
+}
+
+/* 英字との境目だけに空ける場合: Chrome / Edge は 2 行目を無視し、1 行目の指定で表示する */
+.alpha-only {
+  text-autospace: no-autospace;
+  text-autospace: ideograph-alpha;
 }
 ```
 
@@ -1661,9 +1668,16 @@ body {
 > "とても便利そうですが、記事執筆時点（2026/12/21）ではどのブラウザでも実装されていないようです"
 > ([CSSプロパティ text-autospace のススメ](https://zenn.dev/jigjp_engineer/articles/1a9bf1b3fbee0d), セクション "半角スペースも1/8スペースにしてくれるreplace") ※2026-12-21に実際にfetch成功
 
+> "Firefox 155では、値としては受け付けるものの、余白は入りませんでした。"
+> ([CSSのtext-autospaceで、日本語と英数字の境目に余白を加える](https://qiita.com/hiro_ghap1/items/0b7e7dd322b670f9a05e), セクション "値の一覧") ※2026-12-28に実際にfetch成功
+
+**出典**:
+- [CSSのtext-autospaceで、日本語と英数字の境目に余白を加える](https://qiita.com/hiro_ghap1/items/0b7e7dd322b670f9a05e) (Qiita hiro_ghap1、値ごとの対応状況を 4 ブラウザで実測) ※2026-12-28 fetch
+- [mdn/browser-compat-data: text-autospace](https://github.com/mdn/browser-compat-data/blob/main/css/properties/text-autospace.json) (MDN の互換性データ、値ごとの対応) ※2026-12-28 fetch
+
 **バージョン**: CSS Text Module Level 4（`text-autospace`、Baseline 2025 Newly available）
 **確信度**: 高（値の意味は MDN。`replace` の実装状況は記事の報告）
-**最終更新**: 2026-12-21
+**最終更新**: 2026-12-28
 
 ---
 

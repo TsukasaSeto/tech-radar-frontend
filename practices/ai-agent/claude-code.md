@@ -1380,6 +1380,19 @@ claude mcp add github-mcp -- npx -y @some/github-mcp-server
 
 **`enableAllProjectMcpServers` と workspace trust**: `.claude/settings.json` に `enableAllProjectMcpServers: true` をコミットすると、workspace trust を承認したプロジェクトでは `.mcp.json` のサーバーが個別承認なしで有効になる。trust 未承認のフォルダではこの設定は無視される（新規 clone で `claude mcp get <name>` が `Pending approval` のままなのは仕様）。ただし信頼ダイアログを出さない `claude -p` と Agent SDK（`settingSources` にプロジェクト設定を含む場合）では、この設定の有無にかかわらず `.mcp.json` のサーバーが承認なしで接続される。CI のチェックアウトで `claude -p` を動かす場合は trust ゲートが働かない前提で扱い、未信頼のリポジトリや PR には隔離環境と `--setting-sources user` / `--bare` を使う（Rule #13）。一方で trust 承認後は、PR で `.mcp.json` に追加されたサーバーまで承認プロンプトなしで有効になるため、この設定をコミットするなら `.mcp.json` の差分を必ずレビュー対象にする（CODEOWNERS 等）。なお、claude CLI 2.1.284 で検証した記事では、起動中の Claude Code セッション内（Bash ツール経由を含む）から入れ子で `claude mcp add/list/get` を実行すると、継承された `CLAUDECODE=1` の影響で実際の設定に関係なく「未登録」と誤報告されたと報告されている（著者は `env -i` で環境を空にして回避）。公式ドキュメントに記載はなく、2.1.310 / macOS で local・project スコープのサーバーを入れ子と `CLAUDECODE` 等を外した環境で比べた確認では同じ結果だった。入れ子の実行は `CLAUDE_CONFIG_DIR` などの環境変数も引き継ぐため、設定の検証は通常のターミナルで行う
 
+**起動する範囲は実行方法で変わる**: `claude mcp list` で承認待ちのサーバーも、`claude -p` では確認なしで読み込まれる（公式 docs）。`--mcp-config` を付けるだけでは既存の設定に追加されるだけなので、渡したファイルだけに絞るには `--strict-mcp-config` を併用する。Claude Code 2.1.353 の検証では、次の挙動も報告されている。
+- `claude mcp list` 自体が、未信頼のフォルダでも local スコープの stdio サーバーを起動して接続を確かめた
+- `disabledMcpjsonServers` は `.mcp.json` のサーバーだけを止め、local スコープの同名サーバーは起動した。重複は `claude mcp remove <name> -s <scope>` で消す
+- `--mcp-config` は複数の値を取るので、プロンプトを直後に置くと設定ファイル名として扱われて失敗した。プロンプトは前に置く
+
+```bash
+# Good: 渡したファイルのサーバーだけで動かす（プロンプトは --mcp-config より前）
+claude -p "質問文" --strict-mcp-config --mcp-config ./allowed-mcp.json
+
+# Bad: .mcp.json・local・user のサーバーも一緒に起動する
+claude -p "質問文" --mcp-config ./allowed-mcp.json
+```
+
 **MCP トランスポート選択**: クラウドサービス（Notion, Stripe, Sentry）→ HTTP が推奨。ローカルツール・CLI → Stdio。外部コンテンツを fetch する MCP サーバーはプロンプトインジェクションリスクがあるため、read-access と external-send を同時に有効化しない（詳細は `security/dependency-security.md` Rule #7 参照）
 
 **コード例（独自 Skill の定義例）**:
@@ -1446,6 +1459,12 @@ refactor: extract auth logic to separate module
 - [committedなenableAllProjectMcpServers: trueはworkspace trust未承認なら効かない](https://zenn.dev/clopy/articles/claude-mcp-server-scope-decision) (Zenn clopy、claude CLI 2.1.284 での trust 未承認時の挙動の再現。承認後にツール呼び出しが成功するかは未検証。入れ子実行時の `CLAUDECODE=1` による誤報告は著者の観察) ※2026-10-04 fetch
 - [Configure permissions](https://code.claude.com/docs/en/permissions) (Claude Code 公式 docs、"What runs before you trust a folder": `claude -p` / SDK では `.mcp.json` のサーバーが承認なしで接続される) ※2026-10-25 確認
 - [ClawHavoc: 341 Malicious Clawed Skills Found by the Bot They Were Targeting](https://www.koi.ai/blog/clawhavoc-341-malicious-clawedbot-skills-found-by-the-bot-they-were-targeting) (Koi Security の一次報告、2026-02-01 公開・2026-02-16 追記。現在は URL が Palo Alto Networks のページへ転送されるため [Wayback Machine の保存版](http://web.archive.org/web/20260806092150/https://www.koi.ai/blog/clawhavoc-341-malicious-clawedbot-skills-found-by-the-bot-they-were-targeting) で確認) ※2026-10-25 確認
+- [Connect Claude Code to tools via MCP](https://code.claude.com/docs/en/mcp) (Claude Code 公式 docs、非対話の実行では project スコープのサーバーを確認なしで読み込む・`--strict-mcp-config`) ※2026-12-28 fetch
+  > "it loads project-scoped servers without asking"
+  > (セクション "Project scope")
+- [Claude Code の MCP サーバー設定（local・project・user）の置き場所・優先順位・起動範囲の早見表と確認コマンド](https://qiita.com/supportapp3/items/8eff13231e5e33e83447) (Qiita supportapp3、Claude Code 2.1.353 で実行方法ごとに起動したサーバーを実測) ※2026-12-28 fetch
+  > "既存の local・project・user もすべて起動しました。"
+  > (セクション "実機で目立った3点")
 
 **出典引用**:
 > 「どれだけ長く使い込むかが自動化の深さを決める」
@@ -1453,7 +1472,7 @@ refactor: extract auth logic to separate module
 
 **バージョン**: Claude Code（全バージョン共通）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-28
 
 ---
 

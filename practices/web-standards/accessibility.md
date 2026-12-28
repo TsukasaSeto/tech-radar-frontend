@@ -1044,3 +1044,59 @@ await expect(page.locator('#checkout-cta')).toMatchAriaSnapshot(`
 **最終更新**: 2026-12-25
 
 ---
+
+### 14. 入力欄を 1 つ包むカスタム要素は `focus()` を上書きせず、`attachShadow()` に `delegatesFocus: true` を渡す
+
+`focus()` の上書きは、ページの JavaScript が呼んだときにしか効かない。`<label>` のクリックや `autofocus` のようにブラウザ自身がフォーカスを移す処理では呼ばれず、内側の入力欄にフォーカスが届かない。`delegatesFocus: true` はブラウザ標準の仕組みなので、どの経路でも内側へ移る。
+E2E テストの `focus` が効かないときも、テスト側の回避策より先にここを直す。
+
+**根拠**:
+- MDN は `delegatesFocus` を、カスタム要素のフォーカスの問題を緩和する指定と説明している。フォーカスできない部分をクリックすると、Shadow DOM 内の最初のフォーカス可能な要素に移る
+- Chromium 159 で比べると、`focus()` を上書きした要素は `<label>` のクリックで入力欄に移らず、`delegatesFocus: true` の要素は移った（どちらも `formAssociated = true`）
+- Playwright の `page.focus()` / `pressSequentially()` も、上書きした `focus()` を呼ばない。ページとは別の実行環境で標準の `focus()` を呼ぶため、エラーも出ずに入力が消える（Playwright のソースと、Playwright + Chromium 159 での再現で確認）
+- 記事の検証では、`autofocus`・要素内の説明文のクリックでも同じ差が Chromium・Firefox・WebKit で出た
+
+**コード例**:
+```js
+// Good: ブラウザがフォーカスを内側へ移す
+class CustomInput extends HTMLElement {
+  static formAssociated = true; // <label for> と関連付ける
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open', delegatesFocus: true });
+    this.shadowRoot.append(document.createElement('input'));
+  }
+}
+customElements.define('custom-input', CustomInput);
+
+// Bad: ページの JavaScript から呼んだときだけ効く
+// focus() { this.input.focus(); }
+```
+
+```ts
+// 要素側を直せないときのテスト側の回避策（Playwright）
+await page.locator('#name input').focus(); // open な Shadow DOM なら内側を直接指定する
+await page.locator('#name').evaluate((el: HTMLElement) => el.focus()); // 上書きした focus() を呼ぶ
+```
+
+**向かない場合**:
+- 移る先は最初のフォーカス可能な要素。ラジオグループのように「選択中の項目」へ移したい部品では、移したい要素に `autofocus` を付ける
+- リンクやボタンが複数あるカードでは、説明文のクリックでもフォーカスが動くので使わない
+
+**出典引用**:
+> "A boolean that, when set to true, specifies behavior that mitigates custom element issues around focusability."
+> ([Element: attachShadow() method](https://developer.mozilla.org/en-US/docs/Web/API/Element/attachShadow), セクション "Parameters") ※2026-12-28に実際にfetch成功
+
+> "上書きした focus() が呼ばれるのは、ページの JavaScript が focus() を呼んだときだけで、ブラウザ自身がフォーカスを移す処理では呼ばれないのです。"
+> ([Playwright でカスタム要素にフォーカスが当たらない??](https://qiita.com/jsakamoto/items/59194dd707234a04e8e7), セクション "focus() の上書きだけだと困ること") ※2026-12-28に実際にfetch成功
+
+**出典**:
+- [Element: attachShadow() method](https://developer.mozilla.org/en-US/docs/Web/API/Element/attachShadow) (MDN、`delegatesFocus` の説明) ※2026-12-28に実際にfetch成功
+- [Playwright でカスタム要素にフォーカスが当たらない??](https://qiita.com/jsakamoto/items/59194dd707234a04e8e7) (Qiita jsakamoto、3 ブラウザでの比較と Playwright 側の原因・回避策) ※2026-12-28に実際にfetch成功
+- [microsoft/playwright `dom.ts`](https://github.com/microsoft/playwright/blob/main/packages/playwright-core/src/server/dom.ts) (Playwright のソース、`_focus` が別の実行環境で動く) ※2026-12-28に実際にfetch成功
+
+**バージョン**: Shadow DOM v1（`delegatesFocus`）
+**確信度**: 高（MDN と Chromium 159 での確認。Firefox・WebKit の結果は 1 記事の検証）
+**最終更新**: 2026-12-28
+
+---

@@ -124,3 +124,63 @@ export default nextConfig;
 **最終更新**: 2026-12-27
 
 ---
+
+### 3. リクエストごとに作る `FirebaseServerApp` は、`after()` で `deleteApp()` を呼んで解放する
+
+Next.js のサーバー側で Firebase JS SDK の `initializeServerApp()` を使うと、作った `FirebaseServerApp` は SDK 内の `Map` に残る。`releaseOnDeref` を渡さない場合は、アプリ側が `deleteApp()` で片付ける必要がある（Firebase 公式）。常駐するプロセスでは、放置した分だけメモリが増え続ける。
+`initializeServerApp()` 1 回につき `after()` で `deleteApp()` を 1 回登録する。`after()` はエラー・`notFound`・`redirect` のときも実行される（Next.js 公式）。
+
+**根拠**:
+- SDK のソースでは、設定と ID トークンから作った名前で `Map` に登録し、同じ名前なら参照の数を増やして使い回す。`deleteApp()` は参照の数を減らし、0 になったときに `Map` から消す。呼び出しと解放を 1 対 1 にすれば、並行するリクエストが使っている間は消えない
+- ID トークンが更新されるたびに名前が変わるので、同じ利用者でも新しいインスタンスが増える
+- 1 記事の計測（Next.js 16.5.3、Cloud Run 1GiB、`@firebase/app` 0.16.8）では、1 個あたり約 11MB ずつ増え、約 45 時間でヒープが 490MB に達して落ちていた。対策後は約 49 時間たっても 70〜90MB 台だった
+- 同じ記事では、`releaseOnDeref` に Cookie のストアを渡す方法は本番で効かなかった。Auth や Firestore のタイマーがストアを参照し続けるためと推測している。リクエストの終わりが分かる場面では、GC に任せず明示的に解放する
+
+**コード例**:
+```ts
+// Good: 作った場所で解放も登録する
+import { deleteApp, initializeServerApp } from 'firebase/app';
+import { cookies } from 'next/headers';
+import { after } from 'next/server';
+import { firebaseConfig } from './config';
+
+export async function getServerApp() {
+  const idToken = (await cookies()).get('session')?.value;
+  const app = initializeServerApp(firebaseConfig, idToken ? { authIdToken: idToken } : {});
+  after(async () => {
+    try {
+      await deleteApp(app);
+    } catch (error) {
+      console.error(error);
+    }
+  });
+  return app;
+}
+
+// Bad: 作ったまま返す（ID トークンが変わるたびに残り続ける）
+// return initializeServerApp(firebaseConfig, { authIdToken: idToken });
+```
+
+**導入前の確認**:
+- 応答のあとに Firestore を使う処理（ほかの `after()`、`await` していない書き込み）がないか。解放後に使うとエラーになりうる
+- `after()` は同じプロセスで動く best-effort の処理で、再試行されない（公式）
+
+**切り分け**: アクセスの少ない夜もメモリが下がらず、階段状に増えるなら、メモリ不足ではなく解放漏れを疑う。割り当てを増やす前にグラフを数日分見る。
+
+**出典引用**:
+> "If an object is not provided then the application must clean up the `FirebaseServerApp`"
+> ([firebase-js-sdk `public-types.ts`](https://github.com/firebase/firebase-js-sdk/blob/main/packages/app/src/public-types.ts), `FirebaseServerAppSettings.releaseOnDeref` の説明) ※2026-12-28に実際にfetch成功
+
+> "after will be executed even if the response didn't complete successfully. Including when an error is thrown or when notFound or redirect is called."
+> ([after](https://nextjs.org/docs/app/api-reference/functions/after), セクション "Good to know") ※2026-12-28に実際にfetch成功
+
+**出典**:
+- firebase/firebase-js-sdk のソース: [`public-types.ts`](https://github.com/firebase/firebase-js-sdk/blob/main/packages/app/src/public-types.ts) / [`api.ts`](https://github.com/firebase/firebase-js-sdk/blob/main/packages/app/src/api.ts) (Firebase 公式、解放の責任と参照の数え方) ※2026-12-28に実際にfetch成功
+- [after](https://nextjs.org/docs/app/api-reference/functions/after) (Next.js 公式、実行される条件と best-effort の説明) ※2026-12-28に実際にfetch成功
+- [Next.js と Firebase でメモリリーク：FirebaseServerApp は after() で解放する](https://zenn.dev/xf6adbfh/articles/nextjs-firebase-server-app-memory-leak) (Zenn shindex、本番での計測・対策の前後比較・`releaseOnDeref` が効かなかった事例) ※2026-12-28に実際にfetch成功
+
+**バージョン**: Next.js 15.1+（`after()` の安定版）、Firebase JS SDK（`initializeServerApp`）
+**確信度**: 高（解放の責任は Firebase、`after()` の挙動は Next.js の公式情報。メモリの数値と `releaseOnDeref` の結果は 1 記事の計測）
+**最終更新**: 2026-12-28
+
+---

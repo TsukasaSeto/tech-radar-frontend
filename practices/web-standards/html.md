@@ -67,6 +67,7 @@
 - `<label>` はクリック領域を広げ、スクリーンリーダーがフィールドを正しく読み上げる
 - 適切な `type` によりモバイルで専用キーボード（数字・メール・電話）が表示される
 - `autocomplete` 属性でブラウザの自動補完を制御できる
+- `<option>` には表示文と別に `value` を必ず書く。省略すると表示文がそのまま値になる（MDN）ので、翻訳や文言の変更で送信・保存される値まで変わる。描画後に DOM の文字を英語へ置き換えるアプリで、請求書の状態が `offen` ではなく `open` として保存され、期限切れの判定から漏れたと報告されている
 
 **コード例**:
 ```tsx
@@ -110,15 +111,25 @@
     />
   </div>
 </form>
+
+// Bad: 表示文が値になり、翻訳すると保存される値も変わる
+<option>{t('status.open')}</option>
+
+// Good: 値は固定し、表示文だけを翻訳する
+<option value="open">{t('status.open')}</option>
 ```
 
 **出典**:
 - [MDN: The input element](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input) (MDN Web Docs)
 - [web.dev: Create Amazing Forms](https://web.dev/learn/forms/) (web.dev)
+- [`<option>`: The HTML Option element](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/option) (MDN、`value` を省略したときの値) ※2026-12-28 fetch
+  > "If this attribute is omitted, the value is taken from the text content of the option element."
+  > (セクション "Attributes")
+- [Translating the DOM after render quietly changed what my select boxes saved](https://dev.to/hero_brian_e87c52f044251e/translating-the-dom-after-render-quietly-changed-what-my-select-boxes-saved-1m5l) (dev.to Hero Brian、翻訳で保存値が変わった事例と、第 2 言語で保存した値を読むテスト) ※2026-12-28 fetch
 
 **バージョン**: HTML Living Standard
 **確信度**: 高
-**最終更新**: 2026-05-05
+**最終更新**: 2026-12-28
 
 ---
 

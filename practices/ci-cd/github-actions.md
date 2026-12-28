@@ -2009,3 +2009,55 @@ gh api "repos/$REPO/actions/runs?status=failure" --jq .total_count
 **最終更新**: 2026-12-27
 
 ---
+
+### 24. `workflow_dispatch` の boolean 入力は `inputs.*` で読み、`github.event.inputs.*` を `if:` にそのまま書かない
+
+`github.event.inputs.*` の値はすべて文字列なので、チェックを外しても `'false'` という空でない文字列になり、`if:` では真と扱われる。本番デプロイや削除の確認用チェックボックスでは、外したつもりの処理が動く。
+boolean の型が保たれる `inputs.*` を使う。既存の都合で文字列側を使うなら `== 'true'` と比較する。
+
+**根拠**:
+- 公式 docs は、`github.event.inputs` では全入力が文字列、`inputs` では boolean 入力が Boolean になると書いている（number などほかの型は `inputs` でも文字列）
+- 条件式で偽になるのは `false`・`0`・`-0`・`""`・`''`・`null` だけで、ほかは真になる（公式 docs）。`'false'` は偽の一覧に入らない
+
+**コード例**:
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: 本番へデプロイする
+        type: boolean
+        default: false
+
+jobs:
+  deploy:
+    # Good: Boolean のまま評価される
+    if: ${{ inputs.deploy }}
+    # Good: 文字列側を使うなら明示的に比較する
+    # if: ${{ github.event.inputs.deploy == 'true' }}
+    # Bad: 'false' も空でない文字列なので常に実行される
+    # if: ${{ github.event.inputs.deploy }}
+    runs-on: ubuntu-26.04
+    steps:
+      - run: echo "deploy"
+```
+
+**確認方法**: 実際の処理をつなぐ前に、ログを出すだけのジョブで、チェックあり・なしの両方を実行する。
+
+**出典引用**:
+> "the workflow also receives the inputs in the github.event.inputs context, where all input values are strings."
+> ([Workflow syntax for GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax), セクション "on.workflow_dispatch.inputs") ※2026-12-28に実際にfetch成功
+
+> "falsy values (false, 0, -0, "", '', null) are coerced to false and truthy (true and other non-falsy values) are coerced to true."
+> ([Evaluate expressions in workflows and actions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions), セクション "Literals") ※2026-12-28に実際にfetch成功
+
+**出典**:
+- [Workflow syntax for GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) (GitHub 公式 docs、`inputs` と `github.event.inputs` の型の違い) ※2026-12-28に実際にfetch成功
+- [Evaluate expressions in workflows and actions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions) (GitHub 公式 docs、偽と扱われる値) ※2026-12-28に実際にfetch成功
+- [GitHub Actionsでチェックを外したのに実行される？ boolean入力と文字列のfalse](https://qiita.com/DaisukeNishi/items/4cca32476e5d93b53e71) (Qiita DaisukeNishi、落とし穴の説明と直し方。実行しての検証はなし) ※2026-12-28に実際にfetch成功
+
+**バージョン**: GitHub Actions 全般
+**確信度**: 高
+**最終更新**: 2026-12-28
+
+---

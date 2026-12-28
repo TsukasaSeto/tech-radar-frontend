@@ -271,6 +271,7 @@ it('should handle 404', async () => {
 - `getByRole` が通過すれば、その要素がアクセシビリティツリー上で期待したロールと名前を持つことは確認できる。キーボードで操作できるか、フォーカスが正しく移るかまでは分からない
 - ロールと名前（`name` オプション）の組み合わせは ARIA 仕様の正確な反映であり、HTML 構造の変更に対して安定している
 - `getByTestId` に頼るコンポーネントは `aria-label` や `role` が欠落している可能性があり、アクセシビリティ負債を生む
+- `aria-describedby` で説明を結び付けた要素は、説明文が画面に出ていることではなく、その要素の説明として読まれることを `toHaveAccessibleDescription` で確かめる。同じ部品が並ぶ画面では項目ごとに違う説明文を使う。キーの記号をハイフンに置き換えて id を作ると `o/r.js#1` と `o/r-js#1` が同じ id になり、表示は正しいまま別の項目の説明が結び付くことがあると報告されている
 
 **コード例**:
 ```tsx
@@ -307,6 +308,16 @@ it('should render product card with accessible elements', () => {
   expect(screen.getByRole('button', { name: 'テスト商品をカートに追加' })).toBeEnabled();
 });
 
+// Good: 説明が「その」ボタンに結び付いているかを、項目ごとに違う文言で確かめる
+it('should describe each locked action with its own reason', () => {
+  render(<LockedActions items={[
+    { key: 'o/r.js#1', label: 'マージ', reason: 'ブランチが保護されています' },
+    { key: 'o/r-js#1', label: '公開', reason: 'レビュー待ちです' }, // 記号を - に置き換えると衝突するキー
+  ]} />);
+  expect(screen.getByRole('button', { name: 'マージ' })).toHaveAccessibleDescription('ブランチが保護されています');
+  expect(screen.getByRole('button', { name: '公開' })).toHaveAccessibleDescription('レビュー待ちです');
+});
+
 // Bad: testid や class に頼る
 it('bad example', () => {
   render(<ProductCard product={mockProduct} />);
@@ -318,10 +329,14 @@ it('bad example', () => {
 **出典**:
 - [Testing Library: About Queries - Priority](https://testing-library.com/docs/queries/about#priority) (Testing Library公式)
 - [WAI-ARIA Roles](https://www.w3.org/TR/wai-aria/#role_definitions) (W3C / WAI-ARIA仕様)
+- [jest-dom: toHaveAccessibleDescription](https://github.com/testing-library/jest-dom#tohaveaccessibledescription) (Testing Library 公式) ※2026-12-28 fetch
+- [When two different UI keys turn into the same DOM ID](https://dev.to/nima000006/when-two-different-ui-keys-turn-into-the-same-dom-id-2g62) (dev.to Nima Chehreh、id の衝突で別の説明が結び付く不具合と検出方法) ※2026-12-28 fetch
+  > "An accessibility test can pass even when a button is associated with the wrong explanation."
+  > (冒頭)
 
 **バージョン**: @testing-library/react 14+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-28
 
 ---
 

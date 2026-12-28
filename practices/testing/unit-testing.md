@@ -282,6 +282,7 @@ describe('UserService', () => {
 - 実時間を待つテストは不安定（フレーキー）になりやすく CI で失敗しやすい
 - `vi.advanceTimersByTime()` で時間を任意に進められるため、debounce・throttle・ポーリングのテストが容易になる
 - `vi.setSystemTime()` で現在時刻を固定することで、日付依存のロジックを決定論的にテストできる
+- `setTimeout` を「コールバックをその場で呼ぶ」モックに差し替えない。待ち時間が消えるだけでなく実行順が変わる。「古いパネルを 200ms 後に隠す → 新しいパネルを表示する」処理は、ブラウザでは「表示 → 隠す」、同期モックでは「隠す → 表示」の順になる。この差で、初期表示のパネルが消える不具合が 791 件のテストをすべて通り、5 か月間リリースされ続けたと報告されている。`vi.useFakeTimers()` なら登録した順番と時刻が保たれる
 
 **コード例**:
 ```ts
@@ -341,15 +342,24 @@ describe('formatRelativeTime', () => {
     expect(formatRelativeTime(oneHourAgo)).toBe('1時間前');
   });
 });
+
+// Bad: 遅延を消すつもりで、処理の順番まで変えてしまう
+vi.spyOn(window, 'setTimeout').mockImplementation((cb) => {
+  (cb as () => void)();
+  return 0 as unknown as ReturnType<typeof setTimeout>;
+});
 ```
 
 **出典**:
 - [Vitest API: vi.useFakeTimers](https://vitest.dev/api/vi#vi-usefaketimers) (Vitest公式)
 - [Vitest API: vi.advanceTimersByTime](https://vitest.dev/api/vi#vi-advancetimersbyTime) (Vitest公式)
+- [My tabs deleted their own content for five months. 791 tests said they were fine.](https://dev.to/chejholloway_30/my-tabs-deleted-their-own-content-for-five-months-791-tests-said-they-were-fine-4pg3) (dev.to Che' J. Holloway、`setTimeout` の同期モックで実行順が変わり不具合を見逃した事例) ※2026-12-28 fetch
+  > "It reads like it removes the delay. It also reorders the program."
+  > (セクション "The mock did it")
 
 **バージョン**: Vitest 2+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-28
 
 ---
 
