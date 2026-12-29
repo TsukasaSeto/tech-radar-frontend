@@ -126,7 +126,7 @@ Next.js を使わない環境（静的HTML・その他フレームワーク）�
 - `protocol` / `port` / `pathname` / `search` を省くと `**`（すべて許可）とみなされる。公式は省略を勧めていない
 - 許可した URL からのリダイレクト先は、`remotePatterns` で検査されない。不要なら `maximumRedirects: 0` にする
 - `images.domains` は非推奨。`remotePatterns` へ移すときに `hostname: '**'` で警告だけを消さない
-- 許可範囲を絞っても、Next.js 本体の脆弱性は防げない。パッチの適用は [`security/dependency-security.md`](../security/dependency-security.md) #10 に従う
+- 許可範囲を絞っても、Next.js 本体の脆弱性は防げない。パッチの適用は [`security/dependency-security.md`](../security/dependency-security.md) #7 に従う
 
 **コード例**:
 ```ts

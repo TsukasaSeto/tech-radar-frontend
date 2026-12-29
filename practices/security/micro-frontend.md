@@ -18,7 +18,7 @@
 
 **根拠**:
 - Module Federation 等で読み込んだリモートは、ホストと同じオリジンで同じ権限を持って実行される。「別チームのコード」であることは実行時の隔離を意味しない
-- 信頼レベルの異なる機能（サードパーティ提供・外部委託など）だけを、専用オリジンの iframe に分離する設計が、ブラウザが実際に強制できる唯一の境界になる
+- 信頼レベルの異なる機能（サードパーティ提供・外部委託など）だけを、専用オリジンの iframe に分離する設計が、この表の方式の中で、ブラウザが強制する唯一の境界になる
 - オリジン分離はホストの DOM とストレージへの直接アクセスを制限するだけで、バックエンドへのリクエストを認可したり、意図的に iframe へ渡したデータを秘匿したりはしない
 
 **コード例**:
@@ -28,7 +28,7 @@
        opaque（"null"）になり、Rule #3 の origin 検証と postMessage の targetOrigin が成立しない） -->
 <iframe
   src="https://widget.partner.example.com/embed"
-  sandbox="allow-scripts allow-forms allow-same-origin"
+  sandbox="allow-scripts allow-same-origin"
   referrerpolicy="strict-origin-when-cross-origin"
 ></iframe>
 
@@ -41,19 +41,12 @@
 - ホスト自身のオリジンのコンテンツで `allow-scripts` と `allow-same-origin` を併用しない。埋め込まれたアプリが自分の sandbox を外せてしまう
 - `allow-same-origin` を付けない sandbox 文書のオリジンは opaque になり、`event.origin` は `"null"` になる。`"null"` を送信者の識別に使わない。origin で送信者を識別する postMessage 通信（Rule #3）を行う iframe には、ホストと別の専用オリジンのコンテンツに限って `allow-same-origin` を付ける
 
-**出典引用**:
-> "Separate repositories and deployment teams do not create browser security boundaries: the same-origin policy separates origins, not individual features within a page."
-> ([Micro-Frontend Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Micro_Frontend_Security_Cheat_Sheet.md), セクション "Introduction") ※2026-10-03に実際にfetch成功
-
-> "Do not combine `allow-scripts` and `allow-same-origin` for content on the host's own origin; that combination can let the embedded application remove its sandbox."
-> ([Micro-Frontend Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Micro_Frontend_Security_Cheat_Sheet.md), セクション "Isolate Features with Different Trust Levels") ※2026-10-03に実際にfetch成功
-
 **出典**:
 - [OWASP Micro-Frontend Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Micro_Frontend_Security_Cheat_Sheet.md) (OWASP CheatSheetSeries 公式、PR #2498 で新規追加) ※2026-10-03 fetch
 
 **バージョン**: 全モダンブラウザ（iframe `sandbox` / `postMessage`）
 **確信度**: 高
-**最終更新**: 2026-10-03
+**最終更新**: 2026-12-29
 
 ---
 
@@ -87,19 +80,12 @@ const url = new URLSearchParams(location.search).get('remote')!;
 await import(/* webpackIgnore: true */ url);
 ```
 
-**出典引用**:
-> "Load only approved HTTPS remote URLs from host-controlled configuration. Do not let query parameters or other untrusted input choose executable code."
-> ([Micro-Frontend Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Micro_Frontend_Security_Cheat_Sheet.md), セクション "Control Remote Code and Deployments") ※2026-10-03に実際にfetch成功
-
-> "Verify coverage of dynamically loaded chunks; checking an entry script alone does not verify everything it later loads. Integrity checks detect changed bytes, not malicious behavior in an approved release."
-> ([Micro-Frontend Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Micro_Frontend_Security_Cheat_Sheet.md), セクション "Control Remote Code and Deployments") ※2026-10-03に実際にfetch成功
-
 **出典**:
 - [OWASP Micro-Frontend Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Micro_Frontend_Security_Cheat_Sheet.md) (OWASP CheatSheetSeries 公式、PR #2498 で新規追加) ※2026-10-03 fetch
 
 **バージョン**: Module Federation / 動的 `import()` を使う構成全般
 **確信度**: 高
-**最終更新**: 2026-10-03
+**最終更新**: 2026-12-29
 
 ---
 
@@ -123,8 +109,8 @@ window.addEventListener('message', (event: MessageEvent) => {
   if (event.origin !== FRAME_ORIGIN) return;                 // 専用オリジンを照合する（allow-same-origin なしの sandbox iframe は "null" になり成立しない: Rule #1）
   if (event.source !== widgetFrame.contentWindow) return;    // 同一オリジンの別フレームを排除
   const msg = event.data;
-  if (msg?.type !== 'widget:resize' || typeof msg.height !== 'number') return;
-  widgetFrame.style.height = `${Math.min(msg.height, 2000)}px`;
+  if (msg?.type !== 'widget:resize' || !Number.isFinite(msg.height)) return; // NaN と無限大も除く
+  widgetFrame.style.height = `${Math.min(Math.max(msg.height, 0), 2000)}px`;
 });
 
 // 送信側: targetOrigin は '*' にせず厳密に指定する
@@ -139,19 +125,11 @@ window.parent.postMessage({ type: 'session', token }, '*');
 - セッション識別子を `localStorage` / `sessionStorage` に置く（BFF 構成ならアップストリームのアクセストークンはサーバー側に保持し、セッション Cookie を使う）
 - 認証情報や機微な状態を全機能にブロードキャストする
 
-**出典引用**:
-> "Check `event.source` against the expected frame's `contentWindow` or the expected parent window, not only the origin. Several frames can share one origin."
-> ([Micro-Frontend Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Micro_Frontend_Security_Cheat_Sheet.md), セクション "Restrict Cross-Application Communication") ※2026-10-03に実際にfetch成功
-
-> "A shared in-page event bus has no browser-enforced identity boundary between its participants. Do not use event names or application identifiers as proof of authority."
-> ([Micro-Frontend Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Micro_Frontend_Security_Cheat_Sheet.md), セクション "Restrict Cross-Application Communication") ※2026-10-03に実際にfetch成功
-
-> "Neither the shell nor a remote micro-frontend can enforce authorization in client-side code."
-> ([Micro-Frontend Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Micro_Frontend_Security_Cheat_Sheet.md), セクション "Authorize Every Request on the Server") ※2026-10-03に実際にfetch成功
-
 **出典**:
 - [OWASP Micro-Frontend Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Micro_Frontend_Security_Cheat_Sheet.md) (OWASP CheatSheetSeries 公式、PR #2498 で新規追加) ※2026-10-03 fetch
 
 **バージョン**: 全モダンブラウザ（`postMessage` / `MessageEvent.source`）
 **確信度**: 高
-**最終更新**: 2026-10-03
+**最終更新**: 2026-12-29
+
+---

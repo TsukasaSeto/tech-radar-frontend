@@ -6,7 +6,7 @@
 
 ### 1. 値が変わらないセキュリティヘッダーは `next.config.ts` の `headers()` で全ルートに付け、実際の応答で確かめる
 
-`source: '/:path*'` で全ルートに付ける。リクエストごとに nonce が変わる CSP は `proxy.ts` で付けるので、ここには書かない（[`security/csp.md`](../security/csp.md) #6）。
+`source: '/:path*'` で全ルートに付ける。リクエストごとに nonce が変わる CSP は `proxy.ts` で付けるので、ここには書かない（[`security/csp.md`](../security/csp.md) #3）。
 
 | ヘッダー | 値 | 注意 |
 |---|---|---|

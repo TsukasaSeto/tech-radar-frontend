@@ -210,62 +210,65 @@ const user = await res.json();  // any 型
 
 ---
 
-### 4. 認証ヘッダーの付与はインターセプターで一元化する
+### 4. 認証ヘッダーの付与はサーバー側の共通クライアントにまとめ、ブラウザにアクセストークンを渡さない
 
-各 fetch 呼び出しに認証ヘッダーを手動で付与するのではなく、
-インターセプター（ky の beforeRequest フック等）で一元管理する。
+外部の API のトークンは、サーバーだけで動く共通のクライアントで付ける。ブラウザからは自分のサイトの API を Cookie で呼ぶ（[`security/auth-token-storage.md`](../security/auth-token-storage.md) #1）。
 
 **根拠**:
-- 認証ロジックの変更が1箇所で完結する
-- トークンリフレッシュは `afterResponse` フックに集約し、401 を検知したらリフレッシュして新しいトークンで 1 回だけ再送する（`ky.retry()` を返す）
-- `beforeRetry` ではリフレッシュできない。401 は既定の `retry.statusCodes` に含まれないので再試行自体が起きず、`beforeRetry` の `retryCount` は常に 1 以上なので `retryCount === 0` の分岐も成立しない
-- 個々のAPIコールがアプリケーションロジックに専念できる
+- 呼び出しごとに書くと、付け忘れや、別のホストへの送信が起きる
+- `getSession()` などでブラウザにトークンを返すと、XSS で盗まれる
+- トークンは、リクエストのたびにログイン中のセッションから取り出す。モジュールの変数に置くと、別のユーザーに使い回される
+- 401 を受けて更新する場合、再送は 1 回だけにする。ky では `afterResponse` から `ky.retry()` を返す。`beforeRetry` は、既定では 401 で呼ばれない
+- 複数のタブやリクエストの更新をまとめる方法は [`security/auth-token-storage.md`](../security/auth-token-storage.md) #5、再送してよい条件は [`error-handling.md`](./error-handling.md) #3 を参照
 
 **コード例**:
 ```ts
-// lib/http.ts
+// lib/api.server.ts
+import 'server-only';
 import ky from 'ky';
-import { getSession } from 'next-auth/react';
-import { refreshAccessToken } from '@/lib/auth';
+import { getAccessToken } from '@/app/_lib/session'; // サーバー側のセッションから取り出す関数
 
-export const authenticatedHttp = ky.create({
-  prefix: process.env.NEXT_PUBLIC_API_BASE_URL,  // ky 1.x では prefixUrl
+export const api = ky.create({
+  prefix: process.env.API_BASE_URL,
   hooks: {
     beforeRequest: [
       async ({ request }) => {
-        const session = await getSession();
-        if (session?.accessToken) {
-          request.headers.set('Authorization', `Bearer ${session.accessToken}`);
-        }
+        // Good: 呼び出すたびに、今のユーザーのトークンを取り出す
+        request.headers.set('Authorization', `Bearer ${await getAccessToken()}`);
       },
     ],
-    afterResponse: [
-      // 最初の 401 だけリフレッシュし、新しいトークンで 1 回だけ再送する
-      async ({ request, response, retryCount }) => {
-        if (response.status !== 401 || retryCount > 0) return;
-        const newToken = await refreshAccessToken();
-        if (!newToken) return;  // リフレッシュに失敗したら 401 のまま HTTPError になる
+  },
+});
+```
 
-        const headers = new Headers(request.headers);
-        headers.set('Authorization', `Bearer ${newToken}`);
-        return ky.retry({ request: new Request(request, { headers }), code: 'TOKEN_REFRESHED' });
+```ts
+// lib/api.client.ts — ブラウザ用。Cookie で認証し、401 なら 1 回だけ更新して送り直す
+import ky from 'ky';
+import { refreshSession } from '@/lib/refresh-session';
+
+export const http = ky.create({
+  prefix: '/api',
+  hooks: {
+    afterResponse: [
+      async ({ response, retryCount }) => {
+        if (response.status !== 401 || retryCount > 0) return;
+        if (await refreshSession()) return ky.retry({ code: 'SESSION_REFRESHED' });
       },
     ],
   },
 });
 
-// Bad: 各呼び出しで手動付与
-const res = await fetch('/api/users', {
-  headers: { Authorization: `Bearer ${token}` },  // 毎回書く必要がある
-});
+// Bad: ブラウザでトークンを読む
+// const session = await getSession();
+// headers.set('Authorization', `Bearer ${session.accessToken}`);
 ```
 
 **出典**:
 - [ky README: Hooks](https://github.com/sindresorhus/ky#hooks) (sindresorhus/ky / GitHub、`afterResponse` から `ky.retry()` で 401 を再送する例・`beforeRetry` の `retryCount` は常に 1 以上) ※2026-10-25 確認（ky 2.2.0 の README）
 
-**バージョン**: ky 2.0+（1.x では `prefixUrl` で、`afterResponse` は `(request, options, response, state)` の位置引数）
+**バージョン**: ky 2.0+（1.x では `prefixUrl` で、フックの引数の形も違う）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 

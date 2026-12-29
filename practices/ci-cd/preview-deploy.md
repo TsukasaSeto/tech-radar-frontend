@@ -379,7 +379,7 @@ DATABASE_URL=$DATABASE_URL_PREVIEW
 
 **セキュリティヘッダーも同一に**:
 
-ヘッダーは環境で分岐させず、preview と production で同じ `next.config.ts` の `headers()` を使う。これにより preview / production の両方で同じヘッダー検証ができる。ヘッダーの値と設定方法は `practices/nextjs/security-headers.md` #1（`X-Frame-Options: DENY`、HSTS は `max-age=63072000; includeSubDomains` で `preload` は preload list に登録する場合だけ、など）、CSP は `practices/security/csp.md` #6 を正本とする。
+ヘッダーは環境で分岐させず、preview と production で同じ `next.config.ts` の `headers()` を使う。これにより preview / production の両方で同じヘッダー検証ができる。ヘッダーの値と設定方法は `practices/nextjs/security-headers.md` #1（`X-Frame-Options: DENY`、HSTS は `max-age=63072000; includeSubDomains` で `preload` は preload list に登録する場合だけ、など）、CSP は `practices/security/csp.md` #3 を正本とする。
 
 **Robots / Search engine indexing**:
 ```ts

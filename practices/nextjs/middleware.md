@@ -1,6 +1,6 @@
 # Next.js Proxy（旧 Middleware）のベストプラクティス
 
-> nonce 付きの CSP は [`security/csp.md`](../security/csp.md) #6、`next-intl` によるロケールの振り分けは [`i18n/app-router-i18n.md`](../i18n/app-router-i18n.md) #3、Next.js のセキュリティ更新は [`security/dependency-security.md`](../security/dependency-security.md) #10 を参照。
+> nonce 付きの CSP は [`security/csp.md`](../security/csp.md) #3、`next-intl` によるロケールの振り分けは [`i18n/app-router-i18n.md`](../i18n/app-router-i18n.md) #3、Next.js のセキュリティ更新は [`security/dependency-security.md`](../security/dependency-security.md) #7 を参照。
 
 ## ルール
 

@@ -396,7 +396,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
 
 ### 9. テナントやユーザーを分けるキャッシュでは、識別子を文字列の引数で渡し、方式を混ぜない
 
-2026 年 11 月の修正では、キャッシュの境界を越えて他のテナントやユーザーのデータが返る不具合が 3 件直された。版の更新は `security/dependency-security.md` #10 に従い、設計では次の形を避ける。
+2026 年 11 月の修正では、キャッシュの境界を越えて他のテナントやユーザーのデータが返る不具合が 3 件直された。版の更新は `security/dependency-security.md` #7 に従い、設計では次の形を避ける。
 
 **根拠**:
 - 影響したのは、同じ `'use cache'` 関数を直接と `unstable_cache` の中の両方から呼ぶ、入れ子の `'use cache'` の内側だけがルートパラメーターを読む、バイナリの引数でユーザーを区別する、という構成

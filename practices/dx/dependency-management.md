@@ -20,7 +20,7 @@ CI / 本番 / ローカルで完全に同じ依存ツリーが構築されるこ
 - Corepack は Node.js 16.9.0（14 系は 14.19.0）から 24.x まで同梱されているが、Node.js 25 以降は同梱されない。使う場合は `npm install -g corepack` で別途入れる
 - 同じ commit から make したビルドが常に同じ結果になる reproducibility が CI / 監査の前提
 - `package.json` だけ編集して `pnpm install` を実行し忘れると、lockfile と不整合を起こし `--frozen-lockfile` の CI が全ジョブ同時に fail する実例が報告されている（1パッケージの削除忘れで 7 ジョブ同時 fail）
-- lockfile がもたらすセキュリティ上の効果（dependency confusion への耐性など）は [`security/dependency-security.md`](../security/dependency-security.md) #3 を参照
+- lockfile は取得先と内容のハッシュを記録するので、同じ版の中身や取得先が差し替わると気づける。ただし、最初に悪意のある版を記録すると、それを再現してしまう。インストール時の守りは [`security/dependency-security.md`](../security/dependency-security.md) #3 を参照
 - npm を使い続けるプロジェクトでは、npm 本体のメジャー版のずれでも `npm ci` が落ちる。npm 11 で作った lockfile から任意の依存（`@emnapi/*`）の項目が抜け、CI の npm 10 だけが `Missing: ... from lock file` で失敗したと報告されている。手元で通るのに CI の `npm ci` だけが落ちるときは、先に両方の `npm -v` を比べる
 
 **`package.json`**:
@@ -98,7 +98,7 @@ preferFrozenLockfile: true
 engineStrict: true
 ```
 
-`.npmrc` には認証・レジストリの設定だけを書く。pnpm 10 以前は上記を `.npmrc` に kebab-case（`auto-install-peers=true` など）で書いていた。設定場所の変更で起きる CI 専用の失敗は [`security/dependency-security.md`](../security/dependency-security.md) #11 を参照。
+`.npmrc` には認証・レジストリの設定だけを書く。pnpm 10 以前は上記を `.npmrc` に kebab-case（`auto-install-peers=true` など）で書いていた。設定場所の変更で起きる CI 専用の失敗は [`security/dependency-security.md`](../security/dependency-security.md) #3 を参照。
 
 **`only-allow` で他のパッケージマネージャを禁止**:
 ```bash
