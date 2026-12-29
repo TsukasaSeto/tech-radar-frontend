@@ -94,7 +94,7 @@ React のカスタムフックは必ず `use` から始める。
 ドメイン用語を含めて `useUser` ではなく `useAuthUser` / `useProfile` のように具体化する。
 
 **根拠**:
-- React の Lint ルール（`react-hooks/rules-of-hooks`）は `use` プレフィックスで判定する
+- React の Lint ルール（`react-hooks/rules-of-hooks`）は、`use` の直後が大文字の名前をフックとみなす。通常の名前の関数の中でフックを呼ぶと違反になる
 - プレフィックスがないと「これは hook かどうか」を読み手が判断できない
 - `use*` だけだと汎用すぎてコード再利用性が落ちる（`useUser` が複数あると混乱）
 - ドメイン用語を入れることでファイル検索・grep が容易
@@ -111,7 +111,7 @@ function useDebounce<T>(value: T, ms: number) { ... }  // 汎用ユーティリ�
 // Bad: 汎用すぎ
 function useData() { ... }                   // 何のデータ？
 function useState2() { ... }                  // useState と紛らわしい
-function getUser() { ... }                    // use プレフィックスなし → Lint エラー
+function getUser() { ... }                    // 中でフックを呼ぶなら Lint エラー
 function useUserAndProfileAndPreferences() { ... } // 1 hook の責任が広すぎ
 ```
 
@@ -159,7 +159,7 @@ function useFormState(): [Form, SetForm, Validate, Reset] { ... }
 
 **バージョン**: React 18+
 **確信度**: 高
-**最終更新**: 2026-05-16
+**最終更新**: 2026-12-29
 
 ---
 

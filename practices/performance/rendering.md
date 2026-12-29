@@ -1,8 +1,7 @@
 # レンダリングパフォーマンスのベストプラクティス
 
-> **役割分担**: このファイルは **計測駆動の最適化テクニック**（Profiler での再レンダー特定、仮想スクロール、コンテキスト分割、Core Web Vitals 連携）を扱う。
-> **React API の基本パターン**（`memo` / `useMemo` / `startTransition` の使いどころと意味論）は [`react/rendering.md`](../react/rendering.md) を参照。
-> 「いつどう書くか」は react 側、「測ってどう調整するか」はこのファイル の分担。
+> **役割分担**: このファイルは計測とメモ化（`memo` / `useMemo` / `useCallback`）、仮想スクロール、コンテキスト分割を扱う。
+> `key`、`flushSync`、Transition、React Compiler、`<Activity>` の意味論は [`react/rendering.md`](../react/rendering.md) を参照。
 
 ## ルール
 
@@ -10,11 +9,12 @@
 
 最適化は計測なしに行わない。`React DevTools Profiler` でボトルネックを特定してから
 `memo`・`useMemo`・`useCallback` を適用する。予防的な過剰適用を避ける具体例は #4 を参照。
-React Compiler を導入しているコンポーネントは、コンパイラが自動でメモ化するので手動の `memo` / `useMemo` / `useCallback` は原則書かない。Profiler で計測して問題を特定する手順は同じで、対処はコンパイラの対象範囲の見直し（`practices/react/rendering.md` #7）から始める。
+React Compiler が適用されているコンポーネントでは、手動の `memo` / `useMemo` / `useCallback` は原則書かない。コンパイルできないコンポーネントは黙ってスキップされるので、適用されているかを先に確かめる（`practices/react/rendering.md` #5）。
 
 **根拠**:
 - 計測なしの最適化はコードを複雑にするだけで効果がないことが多い
 - `React.memo` 自体もレンダリングコストを持つ（props比較のオーバーヘッド）
+- `memo` は、同じ props で頻繁に再レンダリングされ、かつレンダーが重いコンポーネントでだけ効く。props の参照も安定させないと効果がない
 - 問題のある再レンダリングは一部のコンポーネントに集中していることが多い
 
 **コード例**:
@@ -64,7 +64,7 @@ function Parent({ data }: { data: ComplexData }) {
 
 **バージョン**: React 18+（React Compiler は 1.0+）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 
@@ -192,6 +192,8 @@ function AppProviders({ children }: { children: React.ReactNode }) {
 **根拠**:
 - `React.memo` は毎回 props のシャロー比較を行うため、それ自体がコストを持つ
 - `useMemo`・`useCallback` もクロージャとキャッシュのメモリコストがある
+- 使う理由があるのは、重い計算の結果を使い回すとき、`memo` 化した子に渡す値や関数の参照を安定させるとき、別のフックの依存に入る値や関数の参照を安定させるとき
+- メモ化は最適化であり、再レンダリングしないことの保証ではない。外すと動かないコードにしない
 - Reactの再レンダリング自体は軽量であり、DOM差分計算がボトルネックになることは少ない
 - 誤った依存配列（空配列・過剰な依存）はバグの原因になる
 
@@ -224,7 +226,7 @@ function ExpensiveFilterList({ items, filter }: { items: Item[]; filter: string 
 const HeavyChild = React.memo(HeavyChildComponent); // Profilerで重いと確認済み
 
 function Parent() {
-  // HeavyChild が memo されていて初めて useCallback が意味を持つ
+  // 子に渡す関数の場合、HeavyChild が memo されていなければ再レンダリングは減らない
   const handleChange = useCallback((value: string) => {
     // ...
   }, []);
@@ -235,17 +237,18 @@ function Parent() {
 **出典**:
 - [React Docs: You Might Not Need an Effect](https://react.dev/learn/you-might-not-need-an-effect) (React公式)
 - [React Docs: memo](https://react.dev/reference/react/memo) (React公式)
+- [React Docs: useCallback](https://react.dev/reference/react/useCallback) (React公式、効果がある場面) ※2026-12-29 確認
 
 **バージョン**: React 18+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 
 ### 5. `startTransition` でレンダリング優先度を制御し UI の応答性を保つ
 
 ユーザーの即時フィードバックを必要とする更新と、時間のかかる二次的な更新を
-分離し、入力遅延をなくす。`startTransition` / `useTransition` / `useDeferredValue` の基本パターンと意味論は `practices/react/rendering.md` #5 / #6 を正とする。このルールでは、Profiler や INP の計測で入力遅延が確認された画面への適用例を扱う。
+分離し、入力遅延をなくす。`startTransition` / `useTransition` / `useDeferredValue` の基本パターンと意味論は `practices/react/rendering.md` #3 / #4 を正とする。このルールでは、Profiler や INP の計測で入力遅延が確認された画面への適用例を扱う。
 
 **根拠**:
 - React 18 の Concurrent Features により、更新に優先度をつけられるようになった

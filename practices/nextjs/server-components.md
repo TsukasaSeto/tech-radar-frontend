@@ -152,6 +152,26 @@ export default async function Page() {
 />
 ```
 
+```tsx
+// Good: Server で始めた取得の Promise を渡し、Client で use() する（解決値もシリアライズ可能であること）
+// app/users/[id]/page.tsx（Server Component）
+const userPromise = getUser(id); // await しない
+return (
+  <Suspense fallback={<Skeleton />}>
+    <UserDetails userPromise={userPromise} />
+  </Suspense>
+);
+
+// components/UserDetails.tsx（別ファイル）
+'use client';
+import { use } from 'react';
+
+export function UserDetails({ userPromise }: { userPromise: Promise<UserDTO> }) {
+  const user = use(userPromise); // Client のレンダー中に作った Promise は渡さない（毎回作り直される）
+  return <div>{user.name}</div>;
+}
+```
+
 **境界を越えられる値・越えられない値（React 公式の一覧）**:
 
 Server Component から Client Component に渡す props の対応型は、React 公式ドキュメントの一覧で決まる。
@@ -223,10 +243,11 @@ async function ProductPage({ id }: { id: string }) {
 - [Next.js App Routerで3,265件のリストを「初期10件表示」にしたらHTMLが4.9MBになった話](https://zenn.dev/anycode/articles/1ac204b1bb1f33) (Zenn Anycode、CSS で隠す / Client 側で `slice` / Server 側で絞る の 3 通りの実測と再現コード) ※2026-12-24に実際にfetch成功
   > "JSX側で .slice(0, 10) しただけでは通信量はほとんど減りません。"
   > (セクション "はじめに")
+- [React Docs: use](https://react.dev/reference/react/use) (React 公式、Server から渡す Promise と、レンダー中に作った Promise の扱い) ※2026-12-29 確認
 
 **バージョン**: Next.js 13+
 **確信度**: 高
-**最終更新**: 2026-12-24
+**最終更新**: 2026-12-29
 
 ---
 
@@ -270,6 +291,14 @@ export default async function Page() {
   );
 }
 
+// Good: Context Provider は Client Component に分け、必要な範囲だけを囲む
+// app/dashboard/layout.tsx (Server Component)
+import { DashboardProviders } from './providers'; // 'use client' のファイル
+
+export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  return <DashboardProviders>{children}</DashboardProviders>; // children は Server Component のまま
+}
+
 // Bad: Client Component 内で Server-only モジュールをインポート
 // 'use client'
 // import { db } from '@/lib/db'; // サーバー専用コードがクライアントに入る（server-only を付けていればビルドエラーで検出できる）
@@ -287,7 +316,7 @@ export default async function Page() {
 
 **バージョン**: Next.js 15+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 

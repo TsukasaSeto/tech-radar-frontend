@@ -289,7 +289,8 @@ React の ErrorBoundary と Suspense を組み合わせて、
 **根拠**:
 - `loading.tsx` / `error.tsx` が ErrorBoundary と Suspense を自動的に設定する
 - ローディング・エラー状態の管理ロジックをコンポーネントから分離できる
-- React 19 の `use()` API と組み合わせることでより簡潔に書ける
+- Suspense が反応するのは、Suspense 対応のデータ源（Server Component、`use` で読む Promise、`useSuspenseQuery` など）だけ。Effect やイベントハンドラーで始めた取得には反応しない
+- Error Boundary はレンダー中のエラーを捕まえる。イベントハンドラーや `setTimeout` などの非同期コールバック、SSR 中のエラーは対象外なので、個別に処理する（`useTransition` の `startTransition` に渡した処理のエラーは捕まえられる）
 
 **コード例**:
 ```tsx
@@ -335,10 +336,11 @@ export default function DashboardPage() {
 **出典**:
 - [Next.js Docs: Error Handling with Suspense](https://nextjs.org/docs/app/building-your-application/routing/error-handling) (Next.js公式)
 - [React Docs: Suspense](https://react.dev/reference/react/Suspense) (React公式)
+- [React Docs: Error Boundaries](https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary) (React公式、捕捉できないエラーの一覧) ※2026-12-29 確認
 
 **バージョン**: Next.js 13+, React 18+
 **確信度**: 高
-**最終更新**: 2026-05-05
+**最終更新**: 2026-12-29
 
 ---
 

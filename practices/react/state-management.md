@@ -2,22 +2,21 @@
 
 ## ルール
 
-### 1. 状態は最も近い共通の親コンポーネントに置く（State Colocation）
+### 1. 状態は使う場所の近くに置き、共有するときだけ最も近い共通の親に上げる
 
-状態はそれを必要とするコンポーネントのできるだけ近くに置く。
-グローバル状態にする前に、ローカル状態で解決できないか検討する。
+1 つのコンポーネントだけが使うならローカル state、複数で共有するなら最も近い共通の親に置く。グローバルにするのは、それで足りないときだけにする。
 
 **根拠**:
-- 不要なグローバル状態は再レンダリングの範囲を広げる
-- ローカル状態は関連するコンポーネントが削除されれば自動的にクリーンアップされる
-- テストが容易になる（プロバイダーのセットアップが不要）
+- 上位やグローバルに置くほど、更新の影響を受けるコンポーネントが増える
+- ローカル state は、コンポーネントがなくなれば一緒に破棄される
+- グローバルストアを使う場合も、必要な値だけをセレクターで購読する
 
 **コード例**:
 ```tsx
-// Bad: 不必要にグローバル状態に
+// Bad: 1 画面でしか使わない開閉状態をグローバルに置く
 const [isModalOpen, setIsModalOpen] = useAtom(modalOpenAtom);
 
-// Good: ローカル状態で十分
+// Good
 function ParentComponent() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   return (
@@ -30,23 +29,22 @@ function ParentComponent() {
 ```
 
 **出典**:
-- [React Docs: Sharing State Between Components](https://react.dev/learn/sharing-state-between-components) (React公式)
+- [Sharing State Between Components](https://react.dev/learn/sharing-state-between-components) (React公式)
 
 **バージョン**: React 18+
 **確信度**: 高
-**最終更新**: 2026-05-05
+**最終更新**: 2026-12-29
 
 ---
 
-### 2. 複数の関連する state は `useReducer` でまとめる
+### 2. 連動する state の更新が複数の箇所に散らばったら `useReducer` にまとめる
 
-3つ以上の state が連動して変化する場合、`useReducer` を使って状態遷移を一元管理する。
+state の個数では決めない。複数のイベントハンドラーが関連する state を更新していて、更新漏れや不整合が起きやすい場合に、状態遷移を reducer に集約する。元データから計算できる値は state に持たない（[`hooks.md`](./hooks.md) #2）。
 
 **根拠**:
-- 複数の `setState` 呼び出しを一つのアクションにまとめられる
-- 状態遷移ロジックをコンポーネント外でテストできる
-- Discriminated Union で型安全に管理できる
-- 「元データから計算できる値」は state に持たない（SSOT: Single Source of Truth）。カウント・集計値・フラグなど派生値を state として持つと、「1箇所更新したが別の state と不整合」というバグが起きやすい。undo/redo 実装時にこの問題が露呈する典型パターンがある
+- 公式は、state の更新ミスによるバグが多く、構造を持たせたい場合に reducer を勧めている。単純な更新なら `useState` の方が読みやすい
+- 遷移を純粋関数として、コンポーネントと切り離してテストできる
+- 判別可能ユニオンと組み合わせると、不正な状態の組み合わせと action の処理漏れを型で防げる
 
 **コード例**:
 ```tsx
@@ -83,232 +81,141 @@ function formReducer(state: FormState, action: FormAction): FormState {
 }
 ```
 
-**コード例（SSOT: 派生値を state に持たない）**:
-```tsx
-// Bad: ボール・ストライク・アウトを独立した state で管理
-const [pitches, setPitches] = useState([]);
-const [balls, setBalls] = useState(0);     // pitches から計算できる
-const [strikes, setStrikes] = useState(0); // 同上
-// → undo 実装時に pitches だけ戻しても balls/strikes が残り不整合になる
-
-// Good: pitches のみが SSOT、派生値は都度計算
-const [pitches, setPitches] = useState([]);
-const { balls, strikes, outs } = deriveGameState(pitches);
-// undo は1行で済む
-const handleUndo = () => setPitches(pitches.slice(0, -1));
-```
-
 **出典**:
-- [React Docs: Extracting State Logic into a Reducer](https://react.dev/learn/extracting-state-logic-into-a-reducer) (React公式)
-- [Reactで「取り消し機能」を実装しようとして気づいた設計ミス](https://zenn.dev/ysaya_dev/articles/react-single-source-of-truth) (Zenn、SSOT 原則違反による undo 実装の困難さを実体験で示す) ※2026-05-25に実際にfetch成功
-
-> "balls, strikes, outs は pitches 配列から計算できる値なのに state として持っていたため、undo 時に pitches だけ巻き戻しても他の state と整合性が取れなくなりました。"
-> ([Reactで「取り消し機能」を実装しようとして気づいた設計ミス](https://zenn.dev/ysaya_dev/articles/react-single-source-of-truth), セクション "設計ミスの正体") ※2026-05-25に実際にfetch成功
+- [Extracting State Logic into a Reducer](https://react.dev/learn/extracting-state-logic-into-a-reducer) (React公式、`useState` との比較と使い分け) ※2026-12-29 確認
 
 **バージョン**: React 18+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 
-### 3. URL を状態として使う（URL State）
+### 3. 共有・ブックマーク・戻る操作に対応したい状態は URL に置く
 
-フィルター・ページネーション・検索クエリなど、共有・ブックマークできるべき状態は URL に保存する。
+フィルター・ページ番号・検索語は URL を正本にする。URL はユーザーが自由に書き換えられる入力なので、読み取るときに検証して既定値に正規化する。
 
 **根拠**:
-- ブラウザの戻る/進む操作と連動する
-- URL をコピーして他者と共有できる
-- ページリロードで状態が失われない
+- 再読み込みしても残り、リンクで共有でき、ブラウザの戻る・進むと連動する
+- 同じキーが複数あると `searchParams` の値は配列になる。`Number(page)` だけでは `NaN`・負数・小数を防げない
+- 事前レンダーされるルートで `useSearchParams()` を使う Client Component は、`<Suspense>` で囲む
 
 **コード例**:
 ```tsx
-// app/todos/page.tsx — Next.js 15 以降の searchParams は Promise
-export default async function TodosPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ filter?: string; page?: string }>;
-}) {
-  const { filter = 'all', page = '1' } = await searchParams;
-  return <TodoList filter={filter} page={Number(page)} />;
+// app/todos/page.tsx — searchParams は Promise
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+const FILTERS = ['all', 'active', 'done'] as const;
+const first = (value: string | string[] | undefined) =>
+  Array.isArray(value) ? value[0] : value;
+
+export default async function TodosPage({ searchParams }: { searchParams: SearchParams }) {
+  const params = await searchParams;
+  const filter = FILTERS.find((f) => f === first(params.filter)) ?? 'all';
+  const pageNumber = Number(first(params.page));
+  const page = Number.isInteger(pageNumber) && pageNumber > 0 ? pageNumber : 1;
+  return <TodoList filter={filter} page={page} />;
 }
 ```
 
-Client Component で読む場合は `useSearchParams()`（`next/navigation`）を使う。Next.js 14 以前は `searchParams` が同期オブジェクトで、15 では一時的な互換として同期アクセスも動いたが、16 で同期アクセスは削除された。
-
 **出典**:
-- [React Docs: You Might Not Need an Effect](https://react.dev/learn/you-might-not-need-an-effect) (React公式)
-- [Next.js Docs: How to upgrade to version 16 — Async Request APIs](https://nextjs.org/docs/app/guides/upgrading/version-16#async-request-apis-breaking-change) (Next.js公式、v16 で `params` / `searchParams` の同期アクセスが削除された) ※2026-10-25 確認
+- [page.js: searchParams](https://nextjs.org/docs/app/api-reference/file-conventions/page#searchparams-optional) (Next.js公式)
+- [useSearchParams](https://nextjs.org/docs/app/api-reference/functions/use-search-params) (Next.js公式、事前レンダー時の Suspense 境界) ※2026-12-29 確認
 
-**バージョン**: React 18+, Next.js 15+（`searchParams` は Promise。v16 で同期アクセスは削除）
+**バージョン**: React 18+, Next.js 15+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 
-### 4. グローバル状態はサーバー状態・クライアント状態で分離する
+### 4. サーバー状態とクライアント状態を別の仕組みで管理する
 
-外部からフェッチするデータ（サーバー状態）と UI の状態（クライアント状態）は別のツールで管理する。
+サーバーから取得したデータは TanStack Query / SWR のキャッシュを正本にし、`useState` やグローバルストアにコピーしない。グローバルストアには UI の状態だけを置く。
+
+**選ぶ順序**:
+1. 共有・再読み込みに耐えるべき状態 → URL（#3）
+2. サーバー由来のデータ → TanStack Query / SWR（使い分けは [`api-client/caching.md`](../api-client/caching.md) #1）
+3. ツリーで共有しない状態 → `useState`（#1）
+4. 変更頻度が低い共有値（テーマなど） → Context（分割は [`performance/rendering.md`](../performance/rendering.md) #3）
+5. 頻繁に変わる共有状態 → セレクターで部分購読できるストア（Zustand・Jotai・Redux Toolkit）。プロジェクトに既にあるものを優先する
 
 **根拠**:
-- サーバー状態にはキャッシュ・再検証・楽観的更新などのロジックが必要
-- `useState` + `useEffect` での実装は再発明になる
-- TanStack Query / SWR はキャッシュ管理を自動化し、バグを大幅に減らす
+- サーバー状態には再検証・重複排除・楽観的更新が必要で、`useEffect` で同期する自作はその再実装になる
+- Next.js の SSR でリクエスト固有の初期値を持つストアは、モジュールのグローバル変数にするとリクエスト間で共有されうる。リクエストごとに作って Context で渡す
 
 **コード例**:
 ```tsx
-// Good: TanStack Query
+// Good: isPending で分岐すると、以降 user は undefined にならない
 function UserProfile({ userId }: { userId: string }) {
-  const { data: user, isLoading, error } = useQuery({
+  const { data: user, isPending, isError, error } = useQuery({
     queryKey: ['user', userId],
     queryFn: () => fetchUser(userId),
   });
-
-  if (isLoading) return <Spinner />;
-  if (error) return <ErrorView error={error} />;
-  return <Profile user={user!} />;
+  if (isPending) return <Spinner />;
+  if (isError) return <ErrorView error={error} />;
+  return <Profile user={user} />;
 }
+
+// Bad: オフラインで取得が止まると isLoading は false のまま、user は undefined
+if (isLoading) return <Spinner />;
+return <Profile user={user!} />;
 ```
-
-**状態管理ツール選定マトリクス**:
-
-「グローバル状態が必要」と決めた後、何を使うかを以下の基準で選ぶ。**先に [Rule 1](#1-状態は最も近い共通の親コンポーネントに置くstate-colocation) で本当にグローバルが必要か検討する**ことが前提。
-
-| 用途 | 推奨ツール | 理由 |
-|---|---|---|
-| サーバーから取得したデータ | **TanStack Query / SWR** | キャッシュ・再検証・楽観的更新・無限ロードを自動化 |
-| URL 由来の状態（フィルタ・タブ・ページ） | **`useSearchParams` / `nuqs`** | ブックマーク・共有・戻る/進むに耐える |
-| 単純なフラグ・テーマ・i18n locale | **React Context** | 1〜数個の値、変更頻度が低い、Provider 1 つで完結 |
-| 中規模のクライアント状態（カート・フォーム下書き等） | **Zustand** | API が薄い、Provider 不要、persistence ミドルウェアあり |
-| アトミックな状態（細粒度購読） | **Jotai** | useState ライクな API、各 atom 単位で購読、依存グラフを表現 |
-| 大規模・複雑な状態遷移（admin / 業務 SaaS） | **Redux Toolkit** | DevTools・時間旅行デバッグ、明確な action ログ |
-| ステートマシン（複雑な UI フロー） | **XState** | 状態と遷移を視覚化、不正遷移を型で防止 |
-| フォーム状態 | **React Hook Form** + **zod** | 大量フィールドでも再レンダリングを抑制、検証を型と統合 |
-
-**判断軸の優先順位**:
-
-1. **URL に乗せられるか？** → 乗せる（[Rule 3 の URL State 参照](#3-url-を状態として使うurl-state)）
-2. **サーバー由来か？** → TanStack Query / SWR で扱う
-3. **コンポーネントツリーで共有が必要か？** → No なら `useState`
-4. **変更頻度が低く、Provider 1 つで済むか？** → Context
-5. **複数の独立した state スライスが必要か？** → Zustand（フラットなストア）/ Jotai（atom グラフ）
-6. **アクション履歴を追跡したいか？（admin・分析等）** → Redux Toolkit
-
-**Context の落とし穴（よくある誤用）**:
-
-```tsx
-// Bad: 1 つの Context に大きなオブジェクトを詰める → 一部の更新で全消費者が再レンダリング
-const AppContext = createContext<{
-  user: User | null;
-  theme: Theme;
-  cart: Cart;
-  notifications: Notification[];
-}>(/* ... */);
-
-// Good: 関心ごとに Context を分割（or Zustand で selector 購読）
-const UserContext = createContext<User | null>(null);
-const ThemeContext = createContext<Theme>('light');
-const CartContext = createContext<Cart>(emptyCart);
-
-// Good: state と dispatch を別 Context にして、dispatch だけを使う（更新操作だけを行う）コンポーネントを state 変化による再レンダリングから守る
-const CartStateContext = createContext<Cart>(emptyCart);
-const CartDispatchContext = createContext<Dispatch<CartAction>>(() => {});
-```
-
-**Zustand を選ぶ典型ケース**:
-- 「Redux ほど大袈裟ではないが、Context だと再レンダリング問題が深刻」な中規模アプリ
-- カスタム hook で関心ごとに分割しやすい（`useCart` / `useNotifications` 等）
-- Server Components が増えて、Client 側に残る state が「数個のスライス」程度
-
-**Jotai を選ぶ典型ケース**:
-- 状態が細かく、互いに依存している（atom A → derive atom B → derive atom C）
-- フォームの各フィールドを独立 atom にして再レンダリングを最小化
-- React Suspense との統合が必要
-
-**避けるべき選定**:
-- 全部 Context に詰める（再レンダリング問題と Provider 地獄）
-- 全部 Redux Toolkit（小規模アプリではボイラープレートが過剰）
-- グローバル状態 + `useEffect` でサーバー同期を自作（TanStack Query で置換）
 
 **出典**:
-- [TanStack Query: Overview](https://tanstack.com/query/latest/docs/framework/react/overview) (TanStack公式)
-- [Zustand Docs](https://zustand.docs.pmnd.rs/) (pmndrs)
-- [Jotai Docs](https://jotai.org/docs/introduction) (jotai)
-- [Redux Toolkit: When to use](https://redux.js.org/faq/general#when-should-i-use-redux) (Redux 公式)
-- [React Docs: Passing Data Deeply with Context](https://react.dev/learn/passing-data-deeply-with-context) (React 公式)
+- [TanStack Query: Queries](https://tanstack.com/query/latest/docs/framework/react/guides/queries) (TanStack公式、`isPending` と `fetchStatus`)
+- [Zustand: Setup with Next.js](https://zustand.docs.pmnd.rs/learn/guides/nextjs) (Zustand公式、リクエストごとのストア)
+- [Passing Data Deeply with Context](https://react.dev/learn/passing-data-deeply-with-context) (React公式)
 
-**バージョン**: React 18+, TanStack Query v5+, Zustand v4+, Jotai v2+
+**バージョン**: React 18+, TanStack Query v5+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 
-#### 追加根拠 (2026-05-06) — ルール1「状態は最も近い共通の親コンポーネントに置く（State Colocation）」
+### 5. `useSelector` から返す配列やオブジェクトの参照を安定させる
 
-新たに以下の記事/ドキュメントで同じプラクティスが推奨された:
-- [You Might Not Need an Effect](https://raw.githubusercontent.com/reactjs/react.dev/main/src/content/learn/you-might-not-need-an-effect.md) (reactjs/react.dev / mainブランチ) ※2026-05-06に実際にfetch成功
-- [Zustandで始める「一番シンプルな」React状態管理](https://zenn.dev/yasuhikasa/articles/48d93374b240db) (Zenn / 2026-05) ※2026-05-06に実際にfetch成功
+セレクターが呼ばれるたびに新しい配列やオブジェクトを返すと、中身が同じでも再レンダリングされる。
 
-You Might Not Need an Effect では「URL を状態として持つ」「store identifiers not derived values（IDを保持し、データは導出する）」など、状態の最小化と局所化の具体例を多数示している。Zustand 記事は「必要な状態や関数だけをセレクトして取り出す（Selective State Retrieval）」を推奨しており、グローバルストアを使う場合でも「使うスライスだけを購読する」ことで不必要な再レンダリングを防ぐパターンを解説。コロケーションの原則はグローバル状態ツールを使う際にも適用できる（ストアの購読範囲を最小化する形で）。
-
-**確信度**: 既存（高）→ 高（公式文書 + コミュニティ記事で実証済み）
-
----
-
-### 5. `useSelector` で配列を返すセレクタは `createSelector` でメモ化する
-
-`useSelector` で `|| []` フォールバックを使うと `shallowEqual` を使っても毎回新しい配列参照が生成され、
-意図しない再レンダリングが発生する。`createSelector`（Reselect）でセレクタ出力をメモ化し、参照を安定させる。
+| セレクターが返すもの | 対処 |
+|---|---|
+| state にある値や配列をそのまま | メモ化は不要 |
+| `?? []` のような空配列のフォールバック | モジュールに置いた定数を返す |
+| `filter` / `map` で作る派生配列 | `createSelector` でメモ化する |
+| 複数の値をまとめたオブジェクト | 値ごとに `useSelector` を分けるか、`shallowEqual` を使う |
 
 **根拠**:
-- `state.docs?.ids || []` は `docs` が `undefined` のとき毎回 `[]` を新規生成する。`[] === []` は `false` のため `shallowEqual` は参照が変化したと判定し再レンダリングが走る
-- `shallowEqual` はオブジェクト内のプロパティを比較するが、プロパティの値が新規 `[]` インスタンスの場合は参照が異なると判定される
-- `createSelector` は入力セレクタの結果がすべて前回と `===` で等しい限り、前回の返り値（同じ参照）を返す。保証されるのは「入力の参照が変わらなければ出力の参照も変わらない」ことまでで、入力の参照が変われば中身が同じでも新しい配列が返る
-- Redux Toolkit に同梱の `createSelector`（Reselect v5）は双方向メモ化に対応
+- `useSelector` は既定で前回の結果と `===` で比べる
+- `shallowEqual` は 1 段目のプロパティまでしか比べない。`{ ids: [] }` どうしは `ids` の参照が違うので等しくならない（空配列を直接返した場合の `[]` どうしは等しい）
+- `createSelector` は、入力セレクターの結果がすべて前回と `===` で等しいときに前回の参照を返す。Reselect 5 の既定（`weakMapMemoize`）は引数ごとにキャッシュを持つので、引数付きセレクターも複数のコンポーネントで共有できる
 
 **コード例**:
-```typescript
-// Bug: shallowEqual を使っても毎回新しい [] が生成されて再レンダリングが走る
+```ts
+// Bad: docIds が毎回新しい [] になり、shallowEqual でも等しくならない
 const { docIds } = useSelector(
-  (state: RootState) => ({
-    docIds: state.docGroup?.docsPerDoc?.docIds || [],  // ← undefined 時に [] を新規生成
-  }),
-  shallowEqual
+  (state: RootState) => ({ docIds: state.docGroup?.docIds ?? [] }),
+  shallowEqual,
 );
 
-// Good: createSelector で出力をメモ化し、参照を安定させる
-import { createSelector } from '@reduxjs/toolkit';  // Reselect v5 同梱
+// Good: 空配列は共有の定数にする
+const EMPTY_IDS: readonly string[] = [];
+const docIds = useSelector((state: RootState) => state.docGroup?.docIds ?? EMPTY_IDS);
 
-const getActiveDocIds = createSelector(
-  [(state: RootState) => state.docGroup?.docsPerDoc],
-  (docsPerDoc) => docsPerDoc?.docIds ?? []  // 入力が同じなら同じ参照を返す
+// Good: 派生配列は createSelector でメモ化する
+import { createSelector } from '@reduxjs/toolkit';
+
+const selectActiveDocs = createSelector(
+  [(state: RootState) => state.docs.items],
+  (items) => items.filter((doc) => doc.active),
 );
-
-const docIds = useSelector(getActiveDocIds);
-// docGroup?.docsPerDoc が変化しない限り docIds の参照は安定する
 ```
 
-**判断軸（どのセレクタをメモ化すべきか）**:
-| セレクタパターン | メモ化が必要か |
-|---|---|
-| `state.user.name` などスカラー値 | 不要（プリミティブは参照比較が安定） |
-| `state.ids \|\| []` など配列フォールバック | **必要**（undefined 時に毎回新規生成） |
-| `state.items.filter(...)` などの派生配列 | **必要**（フィルタ結果は毎回新規配列） |
-| `state.items.map(...)` などの派生オブジェクト | **必要**（map 結果は毎回新規配列） |
-| `state.entities[id]` などの単一エンティティ取得 | 通常不要（参照が安定している場合） |
-
-**アンチパターン**:
-- `useSelector` で `|| []` を使いながら `shallowEqual` で最適化しようとする（根本解決にならない）
-- Reselect 4 以前（`lruMemoize`、キャッシュサイズ 1）で、引数付きセレクタ（`(state, id) => ...`）の 1 つのインスタンスを複数のコンポーネントから別々の引数で呼ぶ（互いの結果を追い出し合う）。Reselect 5 の既定 `weakMapMemoize` は引数ごとにキャッシュを持つので共有してよい。コンポーネントごとにインスタンスが要るのは、小さなキャッシュの `lruMemoize` を選んだ場合や、アンマウント時にキャッシュを手放したい場合（`useMemo(makeSelector, [])`）
-- `createSelector` を使わずに `useMemo` で代替する（`useMemo` はコンポーネント再レンダリング時に評価されるため不完全）
-
-**出典引用**:
-> "プロパティ `ary` の値を `===` で比較するとき、それぞれの `[]` は別のインスタンスであるため参照が異なると判定される"
-> ([useSelector で配列を返すとき shallowEqual では不十分なケースがある](https://tech.smarthr.jp/entry/2026/05/20/190738), セクション "shallowEqual の限界") ※2026-05-21に実際にfetch成功
-
 **出典**:
-- [useSelector で配列を返すとき shallowEqual では不十分なケースがある](https://tech.smarthr.jp/entry/2026/05/20/190738) (SmartHR Tech Blog、`|| []` フォールバックと shallowEqual の限界) ※2026-05-21 fetch
-- [Redux Docs: Deriving Data with Selectors](https://redux.js.org/usage/deriving-data-selectors) (Redux公式、`createSelector` のメモ化条件と、Reselect 5 の `weakMapMemoize` ではセレクタを共有してよいこと) ※2026-10-25 確認
+- [Deriving Data with Selectors](https://redux.js.org/usage/deriving-data-selectors) (Redux公式)
+- [Handling Empty Array Results](https://reselect.js.org/usage/handling-empty-array-results/) (Reselect公式、空配列の定数) ※2026-12-29 確認
+- [shallowEqual の実装](https://github.com/reduxjs/react-redux/blob/master/src/utils/shallowEqual.ts) (React-Redux公式) ※2026-12-29 確認
+- [useSelector で配列を返すとき shallowEqual では不十分なケースがある](https://tech.smarthr.jp/entry/2026/05/20/190738) (SmartHR Tech Blog) ※2026-05-21 fetch
 
 **バージョン**: Redux Toolkit v2+（Reselect v5 同梱）, React-Redux v8+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
+
+---

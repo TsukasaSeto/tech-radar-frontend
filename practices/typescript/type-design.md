@@ -86,12 +86,23 @@ function render(state: AsyncState<User>) {
 }
 ```
 
+**コンポーネントの props に使う場合**:
+
+`isLoading?` / `error?` / `data?` を並べず、同じように判別子で分ける。変数を経由した代入では余分なプロパティがチェックされないので、排他性まで保証したい props には `?: never` を付ける。
+
+```tsx
+// value（制御）と defaultValue（非制御）を同時に渡せないようにする
+type InputProps =
+  | { value: string; onChange: (value: string) => void; defaultValue?: never }
+  | { defaultValue?: string; onChange?: (value: string) => void; value?: never };
+```
+
 **出典**:
 - [TypeScript Handbook: Narrowing - Discriminated Unions](https://www.typescriptlang.org/docs/handbook/2/narrowing.html#discriminated-unions) (TypeScript公式)
 
 **バージョン**: TypeScript 4.0+
 **確信度**: 高
-**最終更新**: 2026-05-05
+**最終更新**: 2026-12-29
 
 ---
 
