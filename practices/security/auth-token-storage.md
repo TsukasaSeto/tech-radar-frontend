@@ -165,6 +165,9 @@ Path / Domain も最小権限で設定する。
 - `SameSite=Lax` は 2020 年から Chrome のデフォルト。CSRF 攻撃の大部分を防ぐ
 - `SameSite=Strict` は最強だが、外部サイトからの遷移でセッションが失われる体験課題がある
 - `Domain` を広く指定すると subdomain takeover で Cookie 流出のリスク
+- `Domain` を省略しただけでは、兄弟サブドメインからの割り込みは防げない。`sub.example.com` が `Domain=example.com; Path=/transfer` で同名の Cookie を置くと、`Path` の長い攻撃者の値が先頭で送られ、先頭の値を読むサーバーは攻撃者のセッションとして処理する（Chromium 159 で並び順を確認）。セッション Cookie の名前を `__Host-` で始めると、ブラウザが `Domain` 付きの同名 Cookie の保存を拒否する。サブドメイン間でセッションを共有する構成では使えない
+- `__Host-` に加えて、ログイン成功時にセッション ID を作り直す。ログイン前の ID を引き継ぐと、攻撃者が先に仕込んだ ID に認証状態が付く（セッション固定化）
+- `SameSite` は既定に任せず明示する。省略時の `Lax` は緩い版で、発行から 2 分以内の Cookie はクロスサイトの POST にも送られる（MDN。Chromium 159 でも、省略すると送られ、`SameSite=Lax` と書くと送られなかった）
 
 **Cookie 属性の判断軸**:
 
@@ -226,7 +229,8 @@ export async function setAuthCookies(tokens: {
 ```bash
 # 本番サイトでヘッダーを確認
 curl -I https://example.com/
-# Set-Cookie: session=...; Path=/; HttpOnly; Secure; SameSite=Lax
+# Good: Set-Cookie: __Host-session=...; Path=/; HttpOnly; Secure; SameSite=Lax
+# Bad:  Set-Cookie: session=...; Path=/; HttpOnly; Secure   （接頭辞も SameSite も無い）
 ```
 
 **出典**:
@@ -235,10 +239,14 @@ curl -I https://example.com/
 - [RFC 6265bis: Cookies HTTP State Management Mechanism](https://datatracker.ietf.org/doc/draft-ietf-httpbis-rfc6265bis/) (IETF)
 - [web.dev: SameSite cookies explained](https://web.dev/articles/samesite-cookies-explained) (web.dev)
 - [Next.js Docs: cookies()](https://nextjs.org/docs/app/api-reference/functions/cookies) (Next.js 公式、非同期 API であることと、`.set` / `.delete` は Server Function・Route Handler でのみ呼べること) ※2026-10-25 確認
+- [Set-Cookie header - MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) (MDN、`__Host-` の条件と、`SameSite` 省略時の 2 分間の例外) ※2026-12-29に実際にfetch成功
+  > "In this more permissive version, cookies are also included in POST requests, as long as they were set no more than two minutes before the request was made."
+- [Cookie のセキュリティ属性を雰囲気で設定しないための、Chrome 挙動とセッション防御の整理](https://zenn.dev/kota35/articles/658324e0a8655b) (Zenn gesop0n、兄弟サブドメインからの Cookie の割り込みと `__Host-` による拒否を Chrome で再現) ※2026-12-29に実際にfetch成功
+  > "host-only にしても兄弟サブドメインからの干渉は防ぎ切れません。" (セクション "host-only Cookie でも兄弟サブドメインにセッションを乗っ取られる")
 
 **バージョン**: 全モダンブラウザ
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 

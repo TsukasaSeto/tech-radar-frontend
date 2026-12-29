@@ -211,6 +211,8 @@ MPA のページ間遷移（Cross-Document）は `@view-transition { navigation:
 - CSS の `view-transition-name` で要素ごとにヒーローアニメーションが実現できる
 - Same-Document は Chrome 111+、Safari 18+、Firefox 144+ でサポート済み（Baseline Newly available: 2025-10）。Cross-Document は Chrome 126+、Safari 18.2+、Firefox 162+（2026-12-08 リリースで `@view-transition`・`types` 記述子・`pageswap` / `pagereveal` に対応。MDN の Firefox 162 リリースノート）
 - Cross-Document の遷移は、遷移元と遷移先の両方が `@view-transition` で opt-in したときだけ動く（MDN）。同一オリジンで、クロスオリジンのリダイレクトを含まない traverse / push / replace のナビゲーションが対象で、push / replace はページ内のユーザー操作で始まった場合に限る。Firefox 対応で既存の opt-in が新たに動き出すため、テンプレートごとの opt-in の有無、無条件の opt-in に `prefers-reduced-motion` の分岐が無いこと、遷移中に同じ `view-transition-name` が重複していないこと（重複すると遷移がスキップされる）を見直すよう 1 記事が勧めている
+- `@view-transition` は、後から読み込む CSS ファイルではなく HTML の `<style>` か、描画を待たせる通常の `<link rel="stylesheet">` に書く。次のページを最初に描く時点で規則が適用されていないと動かない。クリティカル CSS だけを埋め込んで残りを遅延読み込みするサイトで、1 記事の計測ではキャッシュがある Chromium だけが動き、WebKit と Firefox は一度も動かなかった（Chrome だけで見ると気づけない）。遅れて届く CSS で動かないことは Chromium 159 でも確認した
+- 画面は切り替わるのに画像だけつながらないときは、つなぐ相手の要素を読み終える前に描き始めている可能性がある。`<head>` に `<link rel="expect" href="#entry-hero" blocking="render">` を置くと、その要素を読み終えるまで描画を待つ。待つ間は何も表示されないので、`<head>` に近い要素だけを指定し、その要素があるページにだけ書く（要素が無いと HTML を読み終えるまで待つと同記事は述べている）
 - 一覧の絞り込みなど画面の一部だけを動かすなら `element.startViewTransition()` を使う。遷移中に操作できなくなるのは対象の要素だけで、`document.startViewTransition()` はページ全体が操作できなくなる（MDN）。対応は Chrome 147+ のみで Firefox / Safari は未対応のため、分岐なしで呼ぶと例外になり、更新そのものが行われない
 - 分岐を何か所も書くなら、Chrome チームの `view-transitions-mock` で API だけを補える（アニメーションは付かず、更新だけが行われる）。引数なしの `register()` は types 対応も条件にするため、types 未対応の Firefox 144〜146 などでは、動いていた `document.startViewTransition()` まで置き換えて動きが消える。types を使わないなら `register({ requireTypes: false })` にする（README）。1〜2 か所なら下の短い関数で足りる
 - React の状態更新で DOM を変える場合は、コールバックの中で `flushSync` を使う。`startViewTransition` は新しい状態のスナップショットをコールバック完了直後に取るが、`setState` だけでは React がその時点までに DOM を更新する保証がない
@@ -303,6 +305,20 @@ function updateWithTransition(element: Element, update: () => void) {
 @keyframes fade-in  { from { opacity: 0; } to { opacity: 1; } }
 ```
 
+```html
+<!-- Good: ページ間遷移の規則は HTML に埋め込み、つなぐ画像を読み終えるまで描画を待つ -->
+<head>
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      @view-transition { navigation: auto; }
+    }
+  </style>
+  <link rel="expect" href="#entry-hero" blocking="render">
+  <!-- Bad: この規則を、遅延読み込みする main.css の中にだけ書く -->
+  <link rel="preload" as="style" href="/main.css" onload="this.rel='stylesheet'">
+</head>
+```
+
 **React での利用（React 19.3+ で stable）**:
 React は `<ViewTransition>` コンポーネントで `document.startViewTransition()` をラップし、`Suspense` の `fallback`（スケルトン画面）から実コンテンツへの切り替わりにもアニメーションを付けられる。React 19.3.0（2026-09-09リリース）で `<ViewTransition />` と `addTransitionType` が正式機能として安定版に入り、canary 限定ではなくなった。`<ViewTransition>` を使う画面では `document.startViewTransition()` の直接呼び出しと混在させない（React が実行中の遷移を中断するため）。アニメーションは `startTransition` 内の更新で発火し、通常の `setState` では動かない。ただしアニメーション自体が数百ミリ秒の遅延を追加するため、体感待ち時間を減らすはずのスケルトン画面の目的と部分的に矛盾しうる点は変わらず注意が必要。
 
@@ -339,6 +355,10 @@ React は `<ViewTransition>` コンポーネントで `document.startViewTransit
   > "Note that updates not marked as Transitions don’t trigger animations"
   > (セクション "View Transitions")
 - [React 19.3 の <ViewTransition> を調べてみる](https://qiita.com/miuram/items/438c82b4fa4205957c1e) (Qiita、`enter` / `exit` / `update` / `share` の使い分けと `name` の重複エラー、React 19.3.1 での実装例) ※2026-12-11 fetch
+- [ページをまたぐ View Transitions: CSS を後から読み込むサイトでは、書く場所に注意](https://zenn.dev/annrie/articles/cross-document-view-transitions) (Zenn annrie、CSS の読み込み方ごとの発火回数と `rel="expect"` の効果を 3 エンジンで計測) ※2026-12-29に実際にfetch成功
+  > "直すには、この規則だけを HTML の <style> に書きます。" (セクション "Safari と Firefox で動かなかった理由")
+- [<link>: The External Resource Link element - MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/link) (MDN、`rel="expect"` と `blocking="render"` の意味) ※2026-12-29に実際にfetch成功
+  > "With rel="expect", it indicates that operations should be blocked until a specific DOM node has been parsed."
 
 > "Reactの`<ViewTransition>`は、ReactによるUIの更新とブラウザのView Transition APIを連携させるコンポーネントです。"
 > ([スケルトンスクリーンからコンテンツへの切り替わりをアニメーションする（ViewTransition & Suspense）](https://zenn.dev/dentyu/articles/animate-skeleton-with-view-transition), セクション "ViewTransition") ※2026-08-06に実際にfetch成功
@@ -354,7 +374,7 @@ React は `<ViewTransition>` コンポーネントで `document.startViewTransit
 
 **バージョン**: Same-Document は Chrome 111+, Safari 18+, Firefox 144+ / 要素単位（`element.startViewTransition()`）は Chrome 147+ のみ（2026-12 時点）/ Cross-Document は Chrome 126+, Safari 18.2+, Firefox 162+；React `<ViewTransition>` は React 19.3+ で stable（2026-09-09リリース、canary限定ではない）
 **確信度**: 高
-**最終更新**: 2026-12-27
+**最終更新**: 2026-12-29
 
 ---
 

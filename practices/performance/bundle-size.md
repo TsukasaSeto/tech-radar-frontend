@@ -267,6 +267,9 @@ export function TeamBuilder({ characters }: { characters: SlimCharacter[] }) {
 - Route-based splitting は最もコスト対効果が高いコード分割戦略
 - Next.js App Router はページコンポーネントを自動的にルートごとに分割するが、
   ページ内の重い機能モジュールは追加で動的インポートが必要
+- 動的インポートは、同じモジュールへ静的に届く経路が 1 本でも残っていると効かない。1 記事では、検索データ（約 2MB の JSON）を `import()` にした後も、検索欄が静的に読む小さな表示部品がヘルパー経由で同じデータを読んでいた。
+  さらに root の `not-found.tsx` に検索欄を置いていたため、そのビルドでは検索欄の無いページにも同じデータが載っていた。Network タブで大きい JS を開き、データ中の文字列で検索して確かめる
+- `requestIdleCallback` などで先読みすると、使わない人にもダウンロードと解析の負担がかかる。重いデータは、検索欄に触れたときなど使う操作を合図に読み込み、失敗したら保持した Promise を捨てて次の操作でやり直せるようにする
 
 **コード例**:
 ```tsx
@@ -315,13 +318,31 @@ export const MapComponent = dynamic(() => import('@/components/MapComponent'), {
 });
 ```
 
+```ts
+// Good: データも、それに依存する部品も、使う操作のときにまとめて読み込む
+let modules: Promise<[typeof import('@/lib/emoji-data'), typeof import('./StickerArt')]> | null = null;
+
+export function loadSearch() {
+  modules ??= Promise.all([import('@/lib/emoji-data'), import('./StickerArt')]).catch((error) => {
+    modules = null; // 失敗した Promise を残さず、次の操作で再試行する
+    throw error;
+  });
+  return modules;
+}
+
+// Bad: emoji-data だけを import() にしても、StickerArt が内部で静的に読むので効かない
+// import { StickerArt } from './StickerArt';
+```
+
 **出典**:
 - [MDN: import() (Dynamic import)](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/import) (MDN Web Docs)
 - [Vite Docs: Code Splitting](https://vite.dev/guide/features#dynamic-import) (Vite公式)
+- [My 404 page was shipping 2 MB of JSON to every visitor](https://dev.to/hyperscale_54/my-404-page-was-shipping-2-mb-of-json-to-every-visitor-5goa) (dev.to Hyperscale、Next.js 16 の静的書き出しで、残った静的 import と `not-found.tsx` がデータを全ページに載せていた事例) ※2026-12-29に実際にfetch成功
+  > "a dynamic import only helps if nothing else in the file reaches the same module by another path." (セクション "2. The 404 page put it straight back")
 
 **バージョン**: React 18+, Vite 5+, Next.js 13+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 

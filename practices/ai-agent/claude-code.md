@@ -3780,6 +3780,9 @@ Claude Code は会話を作業中ずっとローカルの JSONL ファイル（`
 - `/rename` でセッションに名前を付けておくと `--resume <name>` で直接指定でき、一覧から探す手間が減る
 - MCP サーバー接続などの起動時オプションはセッションファイルに含まれないため、再開後に想定した MCP ツールが使えない場合はオプションの再指定漏れを疑う
 - 公式 CLI リファレンスによると、システムプロンプトは会話の最初のリクエストで一度だけ組み立てられてセッションに記録され、圧縮（compaction）までは `--resume` / `--continue` 後もその記録が使われる。再開時に別のフラグ文言を渡す・何も渡さない変更は、圧縮後か新しい会話から効く。新規時だけフラグを渡すラッパーは、最初の圧縮でシステムプロンプトを失い、付け直しても次の圧縮まで戻らないと報告されている。毎回再生成するプロンプトの文言を `--continue` 実行ごとに反映させたい場合は `--system-prompt-snapshot off` で毎リクエスト再構築にする
+- `--system-prompt-snapshot off` は再開のたびに付ける。モック API でリクエストの中身を調べた 1 記事（2.1.353、`claude -p`）では、`off` を 1 回付けても、次に付けずに再開すると最初の指示に戻った。`--fork-session` で分岐しても、`--system-prompt` で全体を置き換えても、`off` が無ければ最初の指示が使われた。どの場合もエラーや警告は出なかった
+- ツールの制限（`--tools` / `--allowedTools` / `--disallowedTools`）も再開時に復元されない（公式 docs）。`--tools Read` で始めた会話を指定なしで再開すると、通常のツール群に戻ったと同記事は報告している。読み取り専用のつもりの自動処理では、再開側のコマンドにも同じ制限を書く
+- システムプロンプトに秘密値を書かない。同記事では、鍵を含まない指示に `off` で差し替えた後も会話ログにダミーの鍵が残り、既定の設定で再開すると再び送信された。書いてしまった鍵は無効化して再発行する
 - 長い会話を放置してから再開すると、プロンプトキャッシュの期限切れで会話全体を読み直す。公式 docs によるとメイン会話の TTL は、サブスクリプションのプラン内で 1 時間、API キー・クラウド経由・usage credits では 5 分（`promptCacheTtl` で変更できる）。約 14 万トークンの会話の再開は 10 分後が約 0.058 ドル、70 分後が約 0.567 ドルだったと報告されている（Sonnet 5.5、各 3 回）。期限を過ぎた長い会話は、目標・現在の状態・確認点・重要ファイルのパスだけの短い引き継ぎを書き、新しいセッションで始める選択肢も比べる（ファイルの読み直しと、失われる経緯の分は別に見込む）
 - `--continue` / `--resume` した `claude -p` の JSON が返す `total_cost_usd` は、その回だけでなく会話全体の累計（公式 docs）。1 回分は前回の値を引いて求める
 
@@ -3797,6 +3800,9 @@ claude --resume my-feature --mcp-config ./.mcp.json
 
 # Good: ラッパーは resume 時もシステムプロンプトフラグを渡す（圧縮後に反映される）
 claude -p "$PROMPT" --resume "$SESSION_ID" --system-prompt-file ./spec_anchor.md
+# Good: 会話を引き継いだまま指示をすぐ変える。ツールの制限も付け直す
+claude -p "$PROMPT" --resume "$SESSION_ID" --system-prompt-snapshot off \
+  --append-system-prompt "$NEW_RULES" --tools Read
 # Bad: 新規時だけ渡す → 最初の圧縮後にシステムプロンプトが失われる
 # if [ -z "$SESSION_ID" ]; then claude -p "$PROMPT" --system-prompt-file ./spec_anchor.md; else claude -p "$PROMPT" --resume "$SESSION_ID"; fi
 ```
@@ -3822,9 +3828,16 @@ claude -p "$PROMPT" --resume "$SESSION_ID" --system-prompt-file ./spec_anchor.md
   > "約14万トークンの会話を --resume すると、10分後は約0.058ドル、70分後は約0.567ドルでした(各3回。ほぼ同じ値)。"
   > (セクション 冒頭)
 
+- [Manage sessions](https://code.claude.com/docs/en/sessions) (Claude Code 公式 docs、再開時に復元されないフラグの一覧) ※2026-12-29に実際にfetch成功
+  > "pass flags such as these again, because Claude Code doesn't restore them"
+  > (セクション "Flags to pass again when you resume")
+- [Claude Code を --resume で再開すると --append-system-prompt を変えても最初の指示が残る](https://qiita.com/supportapp3/items/a9b8168b617e13c28af3) (Qiita supportapp3、`off` の有無・`--fork-session`・`--tools` ごとに送信内容を確認) ※2026-12-29に実際にfetch成功
+  > "その次に off を付けずに再開すると、最初の指示に戻りました。"
+  > (セクション "結論")
+
 **バージョン**: Claude Code CLI（システムプロンプトの記録と `--system-prompt-snapshot` は公式 CLI リファレンス記載の現行版）
 **確信度**: 高
-**最終更新**: 2026-12-21
+**最終更新**: 2026-12-29
 
 ---
 

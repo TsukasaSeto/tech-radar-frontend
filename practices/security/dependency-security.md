@@ -337,6 +337,7 @@ updates:
 **根拠**:
 - lockfile は解決済みの版と integrity hash を固定する。CI で lockfile との一致を強制すれば、CI 上で依存が再解決されて未検証の版が入ることはない
 - supply chain attack（典型例: dependency confusion）への耐性も lockfile で部分的に得られる。攻撃者が同名のパッケージを高バージョンで publish しても、lockfile が既存の版と hash を固定していれば拾わない。新規追加・更新のときは効かないので、#4 の scope ごとのレジストリ指定と組み合わせる
+- hash の一致で分かるのは「記録した版と同じものが入った」ことだけで、その版が安全かどうかは分からない。lockfile に入れた時点で汚染されていれば hash は一致し続けるので、入れる前のレビューと、入れた後の監視（#1）を省かない（OWASP）
 - lockfile の diff はレビュー対象にする。`resolved` の URL がレジストリ外を指していないか、意図しない依存が増えていないかを確認する（npm / yarn の lockfile は #4 の lockfile-lint で機械的に検査できる）
 - パッケージマネージャ本体も依存の一部として版を固定する。pnpm 11 は `packageManager`（または `devEngines.packageManager`）に書いた版を自分で取得して実行する（`pmOnFail` の既定値 `download`）ので、Corepack は必須ではない。Corepack を使う場合、同梱されるのは Node.js 14.19.0 以上 25.0.0 未満で、Node.js 25 以降は `npm install -g corepack` で別途入れる
 
@@ -346,10 +347,12 @@ updates:
 - [pnpm: Settings - pmOnFail](https://pnpm.io/settings/cli) (pnpm 公式、v11.0.0 で追加、既定 `download` で宣言された版を取得して実行) ※2026-10-25 確認
 - [Corepack README](https://github.com/nodejs/corepack#readme) (Node.js 公式、Node.js 14.19.0 以上 25.0.0 未満に同梱、それ以外は `npm install -g corepack`) ※2026-10-25 確認
 - [OWASP: Dependency Confusion](https://owasp.org/www-pdf-archive/OWASP-Dependency-Confusion.pdf) (OWASP)
+- [OWASP CheatSheetSeries commit: Software Supply Chain Security: expand Lockfile/Version Pinning (#3373)](https://github.com/OWASP/CheatSheetSeries/commit/4f7737ef306cd5f6186ad38c980deab3d8297ada) (OWASP 公式リポジトリ、版の固定・hash の検証・更新の時期を分けて判断する。引用は更新後のシート) ※2026-12-29に実際にfetch成功
+  > "If a version was already malicious when it was locked, its hash will still match" (セクション "Lockfile/Version Pinning")
 
 **バージョン**: pnpm 11+, Node.js 24+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 
