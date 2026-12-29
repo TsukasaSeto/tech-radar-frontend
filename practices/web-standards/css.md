@@ -2091,3 +2091,121 @@ CSS の型付き演算（typed arithmetic）では、`calc(100cqw / 480px)` の�
 **最終更新**: 2026-12-25
 
 ---
+
+### 34. 連続する括弧や行頭の括弧の余白は、`palt` や負の `letter-spacing` ではなく `text-spacing-trim` で詰める — コードや入力欄は `space-all` で全角幅に戻す
+
+`」「` のように全角の約物が続くと、字形に含まれる余白が重なって間が空く。`text-spacing-trim` は、並び方と行内の位置に応じて約物の余白だけを詰め、文中に 1 つだけある括弧や読点の幅は変えない。
+初期値の `normal` で連続する約物は詰まる。指定するのは、折り返した行の先頭も詰めたいとき（`space-first`）、段落の先頭まで詰めたいとき（`trim-start`）、全角幅に戻したいとき（`space-all`）。
+
+**根拠**:
+- MDN: `normal` は約物どうしの間を詰め、行頭の始め括弧は全角幅のまま残す。`trim-start` は各行の先頭の始め括弧を半角幅にする
+- `space-first` は、段落の先頭と `<br>` の直後だけ全角幅を保ち、自動で折り返した行の先頭は詰める（記事の Chrome / Edge 159 での計測。MDN の `space-first` の説明も段落の先頭と改行の直後を全角幅としている）
+- フォントが OpenType の `halt` か `chws` を持たなければ何も起きない（MDN）。記事が macOS の Chrome / Edge 159 で調べた範囲では、ヒラギノ・游ゴシック体・Noto Sans JP は詰まり、メイリオ・BIZ UDGothic・Zen Kaku Gothic New・LINE Seed JP は詰まらなかった
+- 継承されるので `body` に書くとコードにも効く。等幅で桁をそろえた `pre` では、`normal` のままでも括弧が続く行の桁がずれる
+- 対応は Chrome / Edge 123+ のみで、Safari と Firefox は未対応（MDN BCD）。未対応でも全角幅で表示されるだけなので、そのまま足せる。`@supports` で分かるのは値を受け付けるかどうかだけで、フォントが対応しているかは分からない
+
+**コード例**:
+```css
+/* Good: 折り返した行の先頭も詰め、桁をそろえたい要素は全角幅に戻す */
+body {
+  text-spacing-trim: space-first;
+}
+pre, code, kbd, samp, textarea {
+  text-spacing-trim: space-all;
+}
+
+/* Bad: 括弧を詰めるために、かなや句読点まで含めた字幅を変える */
+body {
+  font-feature-settings: "palt";
+}
+```
+
+**アンチパターン**:
+- `palt` と併用する（記事の計測では、`palt` を指定した要素は `text-spacing-trim` の値を変えても幅が変わらなかった）
+- 対応ブラウザだけで行数を確かめる。行末の括弧が詰まるかどうかで折り返し位置が変わるので、狭いボタンやカードは Safari / Firefox でも確認する
+
+**出典引用**:
+> "If the font doesn't have either feature, text-spacing-trim is disabled."
+> ([text-spacing-trim - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-spacing-trim), セクション "Description") ※2026-12-29に実際にfetch成功
+
+> "値を指定するのは、行頭の括弧も詰めたいときと、space-all で全角幅に戻したいときです。"
+> ([CSSのtext-spacing-trimで、連続する括弧の間隔を詰める](https://qiita.com/hiro_ghap1/items/de8e52f579c322d91bbc), セクション "連続する括弧の間隔を詰める") ※2026-12-29に実際にfetch成功
+
+**出典**:
+- [text-spacing-trim - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-spacing-trim) (MDN、値の意味とフォントの条件) ※2026-12-29に実際にfetch成功
+- [browser-compat-data: text-spacing-trim.json](https://github.com/mdn/browser-compat-data/blob/main/css/properties/text-spacing-trim.json) (MDN BCD、対応ブラウザ) ※2026-12-29に実際にfetch成功
+- [CSSのtext-spacing-trimで、連続する括弧の間隔を詰める](https://qiita.com/hiro_ghap1/items/de8e52f579c322d91bbc) (Qiita hiro_ghap1、位置と値ごとの字幅・フォントごとの結果・`palt` との関係) ※2026-12-29に実際にfetch成功
+
+**バージョン**: Chrome / Edge 123+。Safari / Firefox は未対応（2026-12-29 時点、MDN では experimental）
+**確信度**: 中（値の意味と対応状況は MDN / BCD。字幅・フォントごとの結果は 1 記事の計測）
+**最終更新**: 2026-12-29
+
+---
+
+### 35. 装飾のばらつきは描画中の `Math.random()` ではなく CSS の `random()` で付け、縦横など値をそろえる箇所には `--name element-scoped` を書く
+
+星や紙吹雪の位置をコンポーネントの描画中に `Math.random()` で決めると、再描画のたびに位置が変わる。CSS の `random()` は要素ごとに値を決め、別のスタイルやクラスが変わっても同じ値を保つ。
+`random()` は書いた箇所ごとに別の値になる。1 つの要素の中でそろえたい値には、最初の引数に同じ `--name element-scoped` を書く。
+
+**根拠**:
+- MDN: 最初の引数を省くと、プロパティごと・要素ごとに独立した値になる。`--name` だけなら文書全体で同じ値、`--name element-scoped` なら要素の中では同じで要素どうしでは別の値になる
+- `--name` だけの意味は変わっている。WebKit の 2025 年 8 月の解説にある「名前だけで要素の中をそろえる」コードは、今は全要素が同じ値になると記事は報告している（Chromium 159 でも全要素が同じ値になった）
+- 未登録のカスタムプロパティに入れた `random()` は、値ではなく式として展開される。`var(--size)` を幅と高さに使うと別々の値になる。`@property` で登録すると、決まった値が入る（MDN）
+- ページを読み込み直すと値は変わる。次に開いたときも同じ見た目にしたい箇所には使わない
+
+**コード例**:
+```css
+/* Good: 未対応ブラウザ向けの値を外に置き、対応ブラウザでだけばらつかせる */
+.star {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 2px;
+}
+@supports (width: random(property-scoped, 0px, 1px)) {
+  .star {
+    left: random(0%, 100%);
+    top: random(0%, 100%);
+    /* 要素の中では同じ値、星どうしは別の大きさ */
+    width: random(--size element-scoped, 1px, 4px);
+    height: random(--size element-scoped, 1px, 4px);
+  }
+}
+
+/* Bad: 幅と高さが別々の値になり、正方形にならない */
+.star {
+  width: random(1px, 4px);
+  height: random(1px, 4px);
+}
+
+/* Bad: 未登録の変数に入れても、使う箇所ごとに値が選ばれる */
+.star {
+  --size: random(1px, 4px);
+  width: var(--size);
+  height: var(--size);
+}
+```
+
+**アンチパターン**:
+- 文字色など読みやすさに関わる値に使う（MDN は、背景との対比が足りない値になりうると注意している）
+- `width: 150px; width: var(--size);` と並べて代替にする。`var()` を含む宣言は計算時に無効になっても前の宣言へ戻らない（#28）ので、`@supports` で分ける
+- 抽選やトークンの生成に使う（記事によると、仕様は暗号の強さが要る用途での使用を禁じている）
+
+**出典引用**:
+> "When combined with a *-scoped keyword, the sharing behavior is determined by the keyword."
+> ([random() - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/random), セクション "Random base value") ※2026-12-29に実際にfetch成功
+
+> "random() は書いた場所ごとに別の値になります。"
+> ([CSS の random() で星空を描く: 値がそろう書き方と、ばらける書き方](https://zenn.dev/annrie/articles/css-random-stars), セクション "値をそろえる書き方とばらす書き方") ※2026-12-29に実際にfetch成功
+
+**出典**:
+- [random() - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/random) (MDN、最初の引数ごとの共有範囲とカスタムプロパティでの扱い) ※2026-12-29に実際にfetch成功
+- [browser-compat-data: random.json](https://github.com/mdn/browser-compat-data/blob/main/css/types/random.json) (MDN BCD、対応ブラウザ) ※2026-12-29に実際にfetch成功
+- [CSS の random() で星空を描く: 値がそろう書き方と、ばらける書き方](https://zenn.dev/annrie/articles/css-random-stars) (Zenn annrie、3 ブラウザでの共有範囲の比較・値が変わる操作・未対応時の代替) ※2026-12-29に実際にfetch成功
+
+**バージョン**: Chrome / Edge 156+、Firefox 161+、Safari 26.2+（`property-scoped` は Safari 27.3+）。上の `@supports` は Safari 27.3+ を対象にする
+**確信度**: 高（共有範囲と対応状況は MDN / BCD。値のそろい方は Chromium 159 で確認）
+**最終更新**: 2026-12-29
+
+---

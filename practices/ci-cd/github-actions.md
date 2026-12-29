@@ -1970,6 +1970,7 @@ CI の失敗率を集計するときや、失敗の調査をエージェント�
 - 1 記事が 3 つの公開リポジトリで自分の `failure` 306 件を調べたところ、300 件はジョブが 0 件だった。`status=failure` の件数をそのまま失敗数とすると、大きく見誤る
 - 同記事によると、`gh run view` の "This run likely failed because of a workflow file issue." は、ジョブが 0 件で `failure` なら出る推測の文で、原因を調べた結果ではない
 - 作成から `failure` までの時間で見当を付けられる。すぐなら構文エラー、30 日なら承認の期限切れ、その間なら PR が先にマージ・クローズされていないかを見る（最後の動きは記事の観察で、公式の記載は見つかっていない）
+- ジョブはあるのにステップが 0 件なら、ランナーが割り当てられていない可能性がある。ログは空だが、理由はチェックの注釈に残る。1 記事では、`macos-latest` のジョブが 15 分待って `cancelled` になる例が 2 日間で 36 回中 17 回あり、注釈には GitHub 側の容量不足と出ていた。PR の必須の検査を空きの少ない OS に頼らず、`main` への push や定期実行に分ける方法がある（その OS だけで壊れる変更は、マージ後に見つかる）
 
 **コード例**:
 ```bash
@@ -1981,6 +1982,10 @@ if [ "$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --jq .total_count)" -eq 0
 else
   gh run view "$RUN_ID" --repo "$REPO" --log-failed
 fi
+
+# Good: 一度も始まらなかったジョブは、ログではなく注釈を読む（ジョブの ID がチェックの ID を兼ねる）
+gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.steps | length == 0) | .id' |
+  while read -r job; do gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message'; done
 
 # 期限切れになる前に、承認待ちの実行を一覧する
 gh run list --repo "$REPO" --status action_required --limit 100
@@ -2003,10 +2008,12 @@ gh api "repos/$REPO/actions/runs?status=failure" --jq .total_count
 **出典**:
 - [Approving workflow runs from forks](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks) (GitHub 公式 docs、承認待ちの期限と注釈) ※2026-12-27に実際にfetch成功
 - [GitHub Actionsの「failure」306件のうち、300件はジョブが0件だった。期限切れをAPIで見分ける](https://zenn.dev/nishi0001/articles/github-actions-failure-zero-jobs) (Zenn 西原一輝、件数の内訳・時間での見分け方・`gh` の推測文) ※2026-12-27に実際にfetch成功
+- [Half my pull requests failed CI, and the logs were empty](https://dev.to/ahmed_manai/half-my-pull-requests-failed-ci-and-the-logs-were-empty-3o4p) (dev.to ahmed manai、ランナーが割り当てられなかったジョブの見分け方と macOS の検査の分離) ※2026-12-29に実際にfetch成功
+  > "A job that never starts has no log, but it does have annotations, on its check run:" (セクション "The reason was in the annotations")
 
 **バージョン**: GitHub Actions 全般
 **確信度**: 高（30 日の期限切れは公式。時間での見分け方は 1 記事の観察）
-**最終更新**: 2026-12-27
+**最終更新**: 2026-12-29
 
 ---
 
@@ -2059,5 +2066,71 @@ jobs:
 **バージョン**: GitHub Actions 全般
 **確信度**: 高
 **最終更新**: 2026-12-28
+
+---
+
+### 25. 意図してスキップすることがあるジョブの後ろには、`if:` で `!cancelled()` と依存ジョブの結果を明示する — 既定のままだとデプロイまで黙ってスキップされる
+
+`needs` のあるジョブに `if:` を書かないと `success()` が補われ、依存先が 1 つでもスキップされると後ろのジョブもスキップされる。テストを条件付きで飛ばすようにした日から、実行は成功のまま本番デプロイだけが止まる。
+後ろのジョブには `!cancelled()` で始まる `if:` を書き、依存ジョブの結果を名前で確かめる。スキップを許すのは、自分で決めた理由のときだけにする。
+
+**根拠**:
+- 公式 docs: ジョブが失敗またはスキップされると、それを `needs` に持つジョブはすべてスキップされる。影響は、その地点から先の依存の連鎖全体に及ぶ
+- 公式 docs: `if` に状態確認の関数が無ければ `success()` が自動で付く。`needs.test.result == 'skipped'` とだけ書いても `success()` が残るので、式の結果に関係なくスキップされる
+- 1 記事の再現では、`test` を意図してスキップすると `if:` の無いデプロイは `skipped`、条件を明示したデプロイは `success` になり、実行全体はどちらも成功と表示された
+- `always()` はキャンセルした実行でも動くのでデプロイには使わない。公式 docs も、成否にかかわらず動かしたいときは `!cancelled()` を勧めている
+- デプロイ以外でも、「テスト済み」の印を残すジョブのように、成功を記録するだけのジョブで同じことが起きる
+
+**コード例**:
+```yaml
+jobs:
+  plan:
+    runs-on: ubuntu-26.04
+    outputs:
+      run_tests: ${{ steps.p.outputs.run_tests }}
+    steps:
+      - id: p
+        run: echo "run_tests=false" >> "$GITHUB_OUTPUT" # 例: PR で同じコードを検査済み
+  test:
+    needs: plan
+    if: ${{ needs.plan.outputs.run_tests == 'true' }}
+    runs-on: ubuntu-26.04
+    steps:
+      - run: echo "test"
+  deploy:
+    needs: [plan, test]
+    # Good: 許すスキップを、plan が不要と決めた場合だけに絞る
+    if: >-
+      ${{ !cancelled()
+          && needs.plan.result == 'success'
+          && (needs.test.result == 'success'
+              || (needs.test.result == 'skipped' && needs.plan.outputs.run_tests == 'false')) }}
+    # Bad: if を書かない → test がスキップされると deploy もスキップされ、実行は成功と表示される
+    runs-on: ubuntu-26.04
+    steps:
+      - run: echo "deploy"
+```
+
+**アンチパターン**:
+- `if: ${{ !cancelled() }}` だけを書く（テストが失敗してもデプロイする）
+- `needs.test.result != 'failure'` で済ませる（想定していない理由のスキップも通す）
+
+必須チェックに指定するジョブでの `needs` とスキップの扱いは #10 を参照。
+
+**出典引用**:
+> "If a job fails or is skipped, all jobs that need it are skipped unless the jobs use a conditional expression that causes the job to continue."
+> ([Workflow syntax for GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax), セクション "jobs.<job_id>.needs") ※2026-12-29に実際にfetch成功
+
+> "a skipped job doesn't count as successful."
+> ([GitHub Actions: the day you skip a job on purpose, your deploy silently stops](https://dev.to/frugalci/github-actions-the-day-you-skip-a-job-on-purpose-your-deploy-silently-stops-3p0j), セクション "Why it happens") ※2026-12-29に実際にfetch成功
+
+**出典**:
+- [Workflow syntax for GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) (GitHub 公式 docs、失敗・スキップが依存の連鎖に伝わる) ※2026-12-29に実際にfetch成功
+- [Evaluate expressions in workflows and actions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions) (GitHub 公式 docs、`success()` の自動付与と `!cancelled()` の推奨) ※2026-12-29に実際にfetch成功
+- [GitHub Actions: the day you skip a job on purpose, your deploy silently stops](https://dev.to/frugalci/github-actions-the-day-you-skip-a-job-on-purpose-your-deploy-silently-stops-3p0j) (dev.to Frugal CI、2 つの書き方を同じワークフローで比べた結果) ※2026-12-29に実際にfetch成功
+
+**バージョン**: GitHub Actions 全般
+**確信度**: 高（伝わり方と `success()` の自動付与は公式。実行結果は記事の再現）
+**最終更新**: 2026-12-29
 
 ---

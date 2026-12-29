@@ -14,6 +14,7 @@
 - `hreflang` で言語ごとの URL を明示でき、SEO 効果が高い
 - Cookie ベースは UX シンプルだがアクセシビリティ・SEO で劣る
 - `hreflang`・`sitemap.xml`・`generateStaticParams` には、その記事の翻訳が実在するロケールだけを出す。ライブラリのフォールバックで未翻訳ページが既定言語の本文のまま 200 を返すと、`/ja/...` に英語の記事が並び、`hreflang` も実体の無い翻訳を指す。Fumadocs の `loader()` は既定で `defaultLanguage` にフォールバックし、`fallbackLanguage: null` で無効にできる（公式の型定義）。フォールバックを残したい場合は、一覧・詳細・`hreflang`・sitemap の 4 か所すべてで実ファイルの言語を確認すると報告されている
+- サイトマップは、翻訳が実在する URL ごとに 1 エントリを出し、どのエントリにも同じ `alternates.languages` を付ける。CMS のレコード 1 件を 1 エントリにすると、他の言語の URL は `<xhtml:link>` にしか現れず、`<loc>` に載らない。1 記事では、204 URL のうち `<loc>` にあったのは 102 件だった。XML を文字列で検索すると `<xhtml:link>` にも一致するため、確認は `<loc>` の一覧で行う（URL ごとのエントリは Google のサイトマップ例に基づくと同記事は説明している）
 
 **ルーティング戦略の選択**:
 
@@ -108,6 +109,29 @@ export async function generateMetadata({
 }
 ```
 
+**サイトマップは URL ごとに 1 エントリ**:
+```ts
+// app/sitemap.ts
+import type { MetadataRoute } from 'next';
+import { getPublishedPages } from '@/lib/cms';
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  // languages は公開済みの翻訳だけを持つ: { en: 'https://…/en/story', ja: 'https://…/ja/story' }
+  const pages: { updatedAt: string; languages: Record<string, string> }[] = await getPublishedPages();
+
+  // Good: 言語ごとの URL をそれぞれ <loc> に出す
+  return pages.flatMap(({ updatedAt, languages }) =>
+    Object.values(languages).map((url) => ({
+      url,
+      lastModified: new Date(updatedAt),
+      alternates: { languages },
+    })),
+  );
+  // Bad: 既定の言語の URL しか <loc> に載らない
+  // return pages.map(({ languages }) => ({ url: languages.en, alternates: { languages } }));
+}
+```
+
 **出典**:
 - [Next.js Docs: Internationalization](https://nextjs.org/docs/app/building-your-application/routing/internationalization) (Next.js 公式)
 - [Google: Locale-aware crawling](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites) (Google Search Central)
@@ -117,10 +141,14 @@ export async function generateMetadata({
 - [Next.js + Fumadocs i18n で未翻訳の英語記事が /ja/blog や sitemap.xml に漏れ込む罠と解決策](https://qiita.com/pen22131/items/6fa03793e51a3179b474) (Qiita pen22131、未翻訳記事が一覧・hreflang・sitemap に出る原因と、実在ロケールだけに絞る 4 か所) ※2026-12-23に実際にfetch成功
   > "未翻訳記事の英語ページに <link rel="alternate" hreflang="ja" href=".../ja/blog/..." /> を出してしまうと、検索エンジンから「404 を指す壊れた hreflang」と判定されます。"
   > (セクション "3. generateMetadata の hreflang（実在する言語だけを相互リンク）")
+- [All 204 URLs were in our Next.js sitemap. Only 102 had their own entry.](https://dev.to/madecki1/all-204-urls-were-in-our-nextjs-sitemap-only-102-had-their-own-entry-1p7n) (dev.to madecki、`<loc>` に載らない言語別 URL の見つけ方と修正) ※2026-12-29に実際にfetch成功
+  > "Only the url field changes between rows. The en and pl fields stay identical."
+  > (セクション "Where the second entry went")
+- [Next.js Docs: sitemap.xml](https://nextjs.org/docs/app/api-reference/file-conventions/metadata/sitemap) (Next.js 公式、`alternates.languages` の書式。例は既定の言語の URL だけを `url` に置いている) ※2026-12-29に実際にfetch成功
 
 **バージョン**: Next.js 15+（`params` が Promise。v14 以前は同期オブジェクトで、`await` せずに読む）
 **確信度**: 高
-**最終更新**: 2026-12-23
+**最終更新**: 2026-12-29
 
 ---
 

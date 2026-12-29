@@ -472,7 +472,9 @@ SEO クローラー・BFF・監視ツールが HTTP ステータスコードに�
 - 公式の `loading.js` リファレンスによると、ストリーミングするレスポンスは 200 で始まり、ストリームを開始した時点でレスポンスヘッダーが送られてステータスコードが確定する。`loading.tsx` のフォールバックが描画された時点、または `<Suspense>` 配下の Server Component が suspend した時点でストリームが始まる
 - それより前に `notFound()` / `forbidden()` / `unauthorized()` を呼べば、404 / 403 / 401 のステータスが保たれる
 - Next.js は `loading.tsx` の存在をもって Suspense 境界を自動挿入し、ローディング UI のチャンクを先行送信する
-- 親ディレクトリの `loading.tsx` も子ルートを Suspense でラップするため、直接配置した覚えがなくても発生する
+- 親ディレクトリの `loading.tsx` も子ルートを Suspense でラップするため、直接配置した覚えがなくても発生する。下の階層の `layout.tsx` も包まれるので、そこで `notFound()` / `redirect()` を呼ぶ場合も同じ（公式。`loading.tsx` と同じ階層の `layout.tsx` は境界の外）
+- 一覧にだけ読み込み中を出したいなら、一覧の `page.tsx` と `loading.tsx` だけを route group（`(list)/`）へ移し、`[id]/` を境界の外に残す。URL は変わらない。1 記事が Next.js 16.5.3（Cache Components 無効）で測ると、無い ID が 200 → 404、転送が 200 → 307 に戻った。代わりに詳細では読み込み中の表示が出ない
+- Cache Components が有効なら、この置き方でも直らない。公式によると外枠を先に送るため、ページ内のリクエスト時の判定は後から走り、ステータスは 200 のままになる
 - `redirect()` も同じ制約を受ける。公式の `redirect` リファレンスは、ストリーミング文脈では「クライアント側でリダイレクトを出すための meta タグを挿入する」と述べている。1 記事（Next.js 14.2 / 15.x で確認と報告）は、`loading.tsx` を足すと認可テストが「307 + `Location`」から「200 + `http-equiv="refresh"`」に変わって落ちた事例を挙げ、画面で見ると遷移するため目視では気づけなかったと報告している。テストは 307 と「200 + meta refresh」の両方を許容し、200 のときは保護対象の内容が HTML に漏れていないことも検査する（Next.js 公式の実装ではなく同記事の対処）。`middleware`（Proxy）のリダイレクトは描画前に走るため 307 のまま
 - ストリーム中に 404 ページを返した場合、Next.js は `<meta name="robots" content="noindex">` を付けるので検索結果には載らない。ただしステータスは 200 のままなので、ステータスコードで判定する監視・分析・BFF には 404 として伝わらない
 - 権限の無い画面を「存在しない URL」と区別できない 404 にしたい場合（画面の存在自体を隠す）、`loading.tsx` 配下のページでの `notFound()` ではステータス・タブのタイトル・応答ヘッダーに差が残る。1 記事は、ロールの Cookie だけで「必ず開けない」と言える場合に `middleware`（Proxy）で GET / HEAD をアプリに存在しないパスへ rewrite して描画前に 404 を確定させ、レイアウトと各ページでもサーバー側で同じ判定を繰り返し、`generateMetadata` でも空のメタデータを返してタイトルから画面名が漏れないようにしたと報告している。rewrite 先に `/_not-found` を使うと事前生成の静的ページとして長い `s-maxage` が付くため避けた、とも述べている（Cookie は書き換えられるので「開ける」判断には使わない）。ただし rewrite すると Next.js が書き換え先を応答ヘッダー `x-middleware-rewrite`（画面内の移動の RSC 取得では `x-nextjs-rewritten-path` も）で返し、存在しない URL と見分けられてしまう。同記事は前段の nginx の `proxy_hide_header` でこれらを消し、ステータス・応答ヘッダー・本文が存在しない URL と一致することを確かめている（Next.js 15.5 での報告。アプリ側からは消せないとしている）
@@ -513,6 +515,18 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
 }
 ```
 
+```text
+Bad: 一覧のための loading.tsx が、詳細ページも包む
+app/items/loading.tsx
+app/items/page.tsx
+app/items/[id]/page.tsx        ← notFound() を呼んでも 200
+
+Good: 一覧と loading.tsx だけを route group に入れる（URL は /items のまま）
+app/items/(list)/loading.tsx
+app/items/(list)/page.tsx
+app/items/[id]/page.tsx        ← notFound() が 404 になる（Cache Components 無効時）
+```
+
 **アンチパターン**:
 - `loading.tsx` を使いつつ同セグメントで `notFound()` によるエラーハンドリングをしている（HTTP ステータスが 200 になる）
 - 親ディレクトリに `loading.tsx` があることに気づかず `notFound()` が効いていると思い込む
@@ -537,9 +551,14 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
 - [権限のない画面を「存在しない URL」と見分けのつかない 404 にする(Next.js App Router + nginx)](https://qiita.com/hasegawa--2025/items/1e8a3dd6fad80c25243c) (Qiita、`loading.tsx` 配下の `notFound()` で残る差分と、middleware rewrite + レイアウト / ページ / `generateMetadata` の 3 段判定、rewrite で出る `x-middleware-rewrite` 等の応答ヘッダーを nginx で消す手順。1 記事の報告) ※2026-11-12 fetch（応答ヘッダーの項は 2026-11-22 確認）
   > "状態を 404 にするには、loading.tsx が送られる前に決める必要があります。"（セクション "middleware で「アプリに無いパス」へ書き換える"）
 
+- [loading.tsx を足したら、無いページが 404 ではなく 200 を返す：Next.js で一覧にだけ読み込み中を出す](https://zenn.dev/sbgg_jp/articles/nextjs-loading-status-code-200) (Zenn SBGG、route group で一覧だけに `loading` を効かせる配置と、配置ごとのステータスの実測) ※2026-12-29に実際にfetch成功
+  > "一覧と loading.jsx だけを、その中へ移します。"（セクション "一覧だけを route group に入れる"）
+- [Next.js Docs: loading.js](https://nextjs.org/docs/app/api-reference/file-conventions/loading) (Next.js 公式、`loading.js` が包む範囲と Cache Components 有効時のステータス) ※2026-12-29に実際にfetch成功
+  > "It does not wrap the layout.js, template.js, or error.js in the same segment."
+
 **バージョン**: Next.js 15+ (App Router)（コード例の `params` は Promise。v14 以前は同期オブジェクト）
 **確信度**: 高（公式ドキュメントで確認）
-**最終更新**: 2026-11-12
+**最終更新**: 2026-12-29
 
 ---
 
