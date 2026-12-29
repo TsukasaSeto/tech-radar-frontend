@@ -270,6 +270,7 @@ Claude の参照対象を絞り込め、関係ないファイルへの変更提�
 
 **根拠**:
 - すべてのディレクトリに `index.ts` を置くと、バンドラーが不要なモジュールをすべて解析する
+- 内部のバレルを削除して、全ページ共有のチャンクが半分になった事例がある。削除の前後を `next analyze`（`performance/bundle-size.md` #2）で比べ、効果を確かめる
 - 循環インポートが `index.ts` を経由して検出しにくくなる
 - Vercel の調査では、過剰なバレルファイルが Next.js のコールドスタート時間を増加させると報告されている
 
@@ -297,13 +298,28 @@ export { ForgotPasswordForm } from './ForgotPasswordForm';
 import { LoginForm } from '@/features/auth'; // 境界のみ経由
 ```
 
+```js
+// eslint.config.js: 削除したバレルへの import を禁止し、元に戻るのを防ぐ
+// paths は完全一致なので '@/components/atoms/Button' は使える（patterns に書くと配下まで禁止される）
+export default [
+  {
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [{ name: '@/components/atoms', message: "'@/components/atoms/Button' のように直接 import する" }],
+      }],
+    },
+  },
+];
+```
+
 **出典**:
 - [Barrel files and why you should avoid them](https://marvinh.dev/blog/speeding-up-javascript-ecosystem-part-7/) (Marvin Hagemeister / 2023)
 - [Vercel: How we optimized Next.js cold starts](https://vercel.com/blog/how-we-optimized-package-imports-in-next-js) (Vercel公式 / 2023)
+- [Next.js (Turbopack) のバンドルサイズを元の半分まで削減した話](https://zenn.dev/aldagram_tech/articles/nextjs-bundle-size-reduction) (Zenn、内部バレルの削除と計測) ※2026-05-06 fetch
 
 **バージョン**: Next.js 13+, TypeScript 5+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 

@@ -54,7 +54,7 @@ useEffect(() => {
 
 ### 2. 派生状態は state ではなく計算で表現する
 
-他の state や props から導出できる値は、`useState` + `useEffect` で同期せず、レンダー中に計算する。計算が重い場合のメモ化は [`performance/rendering.md`](../performance/rendering.md) #4 に従う。
+他の state や props から導出できる値は、`useState` + `useEffect` で同期せず、レンダー中に計算する。計算が重い場合のメモ化は [`performance/rendering.md`](../performance/rendering.md) #1 に従う。
 
 **根拠**:
 - 同じ情報を 2 か所に持つと、片方だけ更新されて不整合になる。取り消し機能のように元データを巻き戻す処理で表面化しやすい

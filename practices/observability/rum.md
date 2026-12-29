@@ -8,7 +8,7 @@
 継続的に計測してアナリティクスエンドポイントに送信する。
 Next.js App Router では組み込みの `useReportWebVitals`（`next/web-vitals`）を `'use client'` の専用コンポーネントで呼び、
 root layout は Server Component のまま、そのコンポーネントを置くだけにする。
-RUM の計測と送信はこのルールを正本とする（閾値は `performance/core-web-vitals.md` を参照）。
+RUM の計測と送信はこのルールを正本とする（閾値と評価方法は #3 を参照）。
 
 **根拠**:
 - Lab データ（Lighthouse 等）は原因の特定に使い、実ユーザーの体験と SEO 評価は Field データ（RUM / CrUX）で判断する
@@ -188,9 +188,13 @@ datadogRum.init({
 Web Vitals の評価は平均値ではなく 75 パーセンタイル（p75）で行う。
 Google が Core Web Vitals を判定する基準もp75。
 
+良好と判定する閾値は、LCP 2.5 秒以下、INP 200ms 以下、CLS 0.1 以下。`web-vitals` の `LCPThresholds` などを使い、自前で数値を持たない。
+Lighthouse は原因の調査に使い、総合スコアを目標にしない。
+
 **根拠**:
 - 平均値は外れ値（極端に遅いケース）に引っ張られ、実態を反映しない場合がある
 - Google の CrUX（Chrome UX Report）と PageSpeed Insights は p75 を基準に評価する
+- Lighthouse の総合スコアは複数の指標の加重平均で、INP を含まない。どの指標が悪いかが見えず、実ユーザーの体験とも一致しないことがある
 - p75 の改善が検索ランキングへの影響に直結する
 - 「good」の割合をKPIとするのも有効（全セッションの何%が good 以上か）
 - ページのタグは `/products/123` のような生のパスではなく `/products/[id]` のようなルートテンプレートに正規化する。生のパスはタグの種類が際限なく増え、集計コストと p75 の母数の両方が崩れる
@@ -247,10 +251,12 @@ export async function POST(request: NextRequest) {
 **出典**:
 - [web.dev: Defining the Core Web Vitals metrics thresholds](https://web.dev/articles/defining-core-web-vitals-thresholds) (web.dev)
 - [Google CrUX: Field Data Methodology](https://developer.chrome.com/docs/crux/methodology/) (Chrome Developers)
+- [web-vitals: Rating Thresholds](https://github.com/GoogleChrome/web-vitals#rating-thresholds) (GoogleChrome、閾値のエクスポート) ※2026-10-25 確認
+- [Lighthouseのパフォーマンススコアが改善の手がかりにならない理由](https://zenn.dev/miyanaga/articles/zenn-2026-12-25) (Zenn、加重平均で失われる情報) ※2026-12-25 fetch
 
 **バージョン**: web-vitals 4+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 

@@ -165,6 +165,8 @@ function SearchPageBad() {
 
 **根拠**:
 - `useTransition` が使えない外部ライブラリのstateに対しても適用できる
+- 遅らせるのは重い表示だけにする。タブの選択状態のように操作への反応を示す値は遅らせず、すぐ更新する
+- 固定時間の遅延（debounce）ではなく、通信の回数も減らさない
 - `memo` と組み合わせることで、遅延値が変わるまで子コンポーネントの再レンダリングをスキップできる
 - Concurrent Rendering の仕組みを活用し、UI のジャンクを削減する
 
@@ -204,7 +206,7 @@ const HeavyResultList = memo(function HeavyResultList({ query }: { query: string
 
 **バージョン**: React 18+
 **確信度**: 高
-**最終更新**: 2026-05-06
+**最終更新**: 2026-12-29
 
 ---
 

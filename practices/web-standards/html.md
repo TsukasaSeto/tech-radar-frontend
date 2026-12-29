@@ -783,7 +783,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 | 用途 | リソースヒント | 適用条件 |
 |------|---------------|----------|
 | LCP 画像 | `preload` + `fetchpriority="high"` | 計測で画像の取得が LCP のボトルネックと確認できた場合のみ（`practices/performance/core-web-vitals.md` #1） |
-| Web フォント | `preload as="font" crossorigin` | woff2。`font-display` の選び方は `practices/performance/font-loading.md` #1 を参照 |
+| Web フォント | `preload as="font" crossorigin` | woff2。ファーストビューで使う 1〜2 ウェイトだけ。`crossorigin` がないと二重に取得される。`next/font` は自動で preload するので手で足さない。`unicode-range` で分割した日本語フォントは、不要な区画まで取得するので preload しない。`font-display` の選び方は `practices/performance/font-loading.md` #1 を参照 |
 | 重要なサードパーティドメイン | `preconnect` | 1ドメイン1回、4-6 個まで |
 | 古ブラウザ用フォールバック | `dns-prefetch` | `preconnect` の補助 |
 | 次ページ予測取得 | `prefetch` | アイドル時、UX 重視のページ遷移 |
@@ -796,7 +796,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
 **バージョン**: HTML Living Standard / すべてのモダンブラウザ
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 
@@ -811,7 +811,7 @@ LCP 候補となるヒーロー画像は lazy にせず `loading="eager"` にす
 - `decoding="async"` は、画像のデコード完了を待たずにほかのコンテンツの表示を更新してよいというブラウザへのヒント（デコード処理がメインスレッドから外れることを保証するものではない）
 - ファーストビュー画像に `loading="lazy"` を付けると LCP が遅延するため除外が必要
 - 一覧グリッドをループで描画する場合は、インデックスで「先頭 N 件は eager、それ以降は lazy」と決める。N は固定値ではなく、主要な画面幅で初期ビューポートに収まる件数（デスクトップの 1 行目、モバイルの 1〜2 件）を実際のレイアウトで確かめて決める
-- Next.js の `<Image>` は既定で `loading="lazy"`。Next.js 16 で `priority` は非推奨になったので、LCP 画像には `loading="eager"` を付ける。`fetchPriority="high"` / `preload` を足すかどうかは `practices/performance/core-web-vitals.md` #1 の条件に従う（`preload` と `loading` / `fetchPriority` は併用しない）。v15 以前は `priority` を使う
+- Next.js の `<Image>` は既定で `loading="lazy"`。Next.js 16 で `priority` は非推奨になったので、LCP 画像には `loading="eager"` を付ける。`fetchPriority="high"` / `preload` を足すかどうかは `practices/performance/core-web-vitals.md` #1 の条件に従う（`preload` を付けるなら `loading` は不要。`fetchPriority` とは併用できる）。v15 以前は `priority` を使う
 
 **コード例**:
 ```tsx
@@ -876,7 +876,7 @@ import Image from 'next/image';
 
 **バージョン**: HTML Living Standard / `fetchpriority` は Chrome 101+, Safari 17.2+ / Next.js 16+（`priority` は v15 以前）
 **確信度**: 高
-**最終更新**: 2026-11-14
+**最終更新**: 2026-12-29
 
 ---
 

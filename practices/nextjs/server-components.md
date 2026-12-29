@@ -65,6 +65,7 @@ export function SearchInput({ onSearch }: { onSearch: (q: string) => void }) {
 - `'use client'` のモジュールが import するコンポーネントやユーティリティは、`'use client'` がなくてもクライアントで評価され、クライアントバンドルに含まれる。上位のモジュールに置くほど、不必要に多くのコードがバンドルに入る
 - 親子の描画関係は実行環境を決めない。Client Component が `children` として受け取った Server Component は、Client Component のモジュールから import されていないのでサーバーのまま（React 公式）
 - Server Component の恩恵（DBアクセス、バンドルサイズ削減）を最大化できる
+- コードだけでなくデータも対象になる。Client Component が大きなマスターデータのモジュールを import すると、使う項目が少なくても全体がバンドルに入る。Server Component で必要な項目に絞って props で渡し、Client 側は型だけを `import type` する。データのモジュールに `server-only` を付けておくと、誤った import をビルドで検出できる
 
 **コード例**:
 ```tsx
@@ -91,6 +92,18 @@ export function Counter() {
   return <button onClick={() => setCount(c => c + 1)}>{count}</button>;
 }
 
+// Good: 大きなマスターデータは Server 側で絞って渡す
+// lib/characters-data.ts
+import 'server-only';
+export const characters = [/* 長い説明文を含む数百件 */];
+
+// app/team/page.tsx (Server Component)
+import { characters } from '@/lib/characters-data';
+
+export default function TeamPage() {
+  return <TeamBuilder characters={characters.map(({ slug, name }) => ({ slug, name }))} />;
+}
+
 // Bad: ページのモジュールに 'use client' を付ける
 // → このページが import する StaticContent なども含めてすべてクライアントコードになる
 ```
@@ -100,9 +113,11 @@ export function Counter() {
 - [React Docs: 'use client'](https://react.dev/reference/rsc/use-client) (React 公式、境界はモジュールの依存ツリーで決まり、children で渡したコンポーネントはサーバーのまま) ※2026-10-25 確認
   > "Recall that `'use client'` defines the boundary between server and client code on the _module dependency tree_, not the render tree."
 
+- [Keeping a 609 KB Game Database Out of Next.js 16 Client Bundles](https://dev.to/jasonguo/keeping-a-609-kb-game-database-out-of-nextjs-16-client-bundles-rsc-projections-edge-hygiene-na) (dev.to、マスターデータの混入と対処) ※2026-12-27 fetch
+
 **バージョン**: Next.js 13+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 
