@@ -5763,7 +5763,7 @@ npx modern-web-guidance@latest legacy-scan .
 - [Modern Web Guidance を入れても、Claude Code が作るページの動きは変わらなかった](https://zenn.dev/annrie/articles/modern-web-guidance-claude-code) (Zenn annrie、スキルあり・なし各 3 回の比較と、ガイドが読まれなかった回の原因) ※2026-12-25に実際にfetch成功
   > "動きの検査では 6 回とも満点で、差はありませんでした。"
   > (冒頭)
-- CSS の書き方そのもの（論理プロパティ・`:focus-visible`・opacity / transform）は `practices/web-standards/css.md` #10 を参照
+- CSS の書き方そのものは、論理プロパティが `practices/i18n/rtl.md` #1、`:focus-visible` が `practices/web-standards/accessibility.md` #5、`transform` / `opacity` が `practices/web-standards/css.md` #6 を参照
 
 **バージョン**: modern-web-guidance 1.0.0+（Node.js 22+）
 **確信度**: 中（導入・更新の手順と許可の範囲は提供元の README / スキル本体と Claude Code 公式 docs で確認。導入効果は 1 記事の実測で、新しい機能の採用は増えたが JavaScript は減らなかった）

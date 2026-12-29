@@ -1,6 +1,6 @@
 # 画像最適化のベストプラクティス
 
-> LCP 画像の優先度は [`core-web-vitals.md`](./core-web-vitals.md) #1、遅延読み込みは [`web-standards/html.md`](../web-standards/html.md) #12 を参照。
+> LCP 画像の優先度は [`core-web-vitals.md`](./core-web-vitals.md) #1、遅延読み込みは [`web-standards/html.md`](../web-standards/html.md) #9 を参照。
 
 ## ルール
 
@@ -84,7 +84,7 @@ Next.js を使わない環境（静的HTML・その他フレームワーク）�
     width="1200"
     height="630"
   />
-  <!-- ファーストビューのヒーロー画像（LCP 候補）なので loading="lazy" は付けない（web-standards/html.md #12）。
+  <!-- ファーストビューのヒーロー画像（LCP 候補）なので loading="lazy" は付けない（web-standards/html.md #9）。
        ファーストビュー外の画像なら loading="lazy" を付ける -->
 </picture>
 

@@ -50,6 +50,8 @@ CLS の目標は 0.1 以下。画像・広告・埋め込み・非同期で表�
 **根拠**:
 - 領域がないと、表示された瞬間に下の内容がずれ、誤タップの原因になる
 - スケルトンは、実際の内容と高さが違えばずれの原因になる
+- スクロールバーが出たり消えたりすると、ページの幅が変わる。`html` に `scrollbar-gutter: stable` を書くと、その分の幅が残る。スクロールバーが内容に重なる環境では、もともと幅を取らないので何も変わらない
+- `100vw` はスクロールバーの幅を含み、横にはみ出すことがある。幅いっぱいにするなら `100%` を使う
 - クリックやキー入力などから 500ms 以内のずれは `hadRecentInput: true` になり、CLS から除かれる（スクロールやドラッグは対象外）。自動テストで CLS が 0 でも、`layout-shift` の `value` と `hadRecentInput` を両方記録して確かめ、最終判断は実ユーザーの計測（[`observability/rum.md`](../observability/rum.md) #1）で行う
 
 **コード例**:
@@ -68,11 +70,19 @@ CLS の目標は 0.1 以下。画像・広告・埋め込み・非同期で表�
 <img src="/photo.jpg" alt="写真" />
 ```
 
+```css
+/* Good: モーダルの表示中にスクロールを止めても、幅が変わらない */
+html {
+  scrollbar-gutter: stable;
+}
+```
+
 **出典**:
 - [Cumulative Layout Shift](https://web.dev/articles/cls) (web.dev、`hadRecentInput` と離散的な入力) ※2026-12-29 確認
+- [scrollbar-gutter](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/scrollbar-gutter) (MDN) ※2026-12-29 確認
 - [CLS が 0 なのはページが安定しているから？](https://qiita.com/myipscan/items/d7e56a9724b3e24d6942) (Qiita、自動計測で `hadRecentInput` が意図せず付く事例) ※2026-12-22 fetch
 
-**バージョン**: 全モダンブラウザ（`hadRecentInput` は Chromium 系）
+**バージョン**: 全モダンブラウザ（`hadRecentInput` は Chromium 系、`scrollbar-gutter` は Chrome 94+ / Firefox 97+ / Safari 18.2+）
 **確信度**: 高
 **最終更新**: 2026-12-29
 

@@ -2,70 +2,58 @@
 
 ## ルール
 
-### 1. fetch は AbortController でキャンセル可能にする
+### 1. 不要になった通信を `AbortController` で止め、待ち時間の上限も決める
 
-コンポーネントのアンマウントやタイムアウト時にリクエストをキャンセルするため、
-AbortController を必ず組み合わせる。
-キャンセルしない fetch はメモリリークやゾンビ状態更新の原因となる。
+画面の移動や条件の変更で不要になった `fetch` は、signal を渡して止める。応答を待つ時間には `AbortSignal.timeout()` で上限を付ける。
 
 **根拠**:
-- ユーザーが画面を離れた後もリクエストが完了し、アンマウント済みコンポーネントの state を更新しようとする
-- Next.js の Route Handler / Server Actions では `request.signal` を fetch に渡すことで上流キャンセルに対応できる
-- `request.signal` を上流（fetch・AI SDK の `streamText` の `abortSignal` など）へ渡しても、クライアント切断がそのシグナルに伝わるかはサーバーランタイムとホスティング次第と指摘されている。ハンドラ関数を直接呼ぶテストでは確かめられないため、実際に起動したサーバーへ HTTP で送り、最初のチャンクを受け取ってから中断し、サーバー・上流の双方が abort を観測したことと「完了」が記録されないことを確認する（Next.js 16.4.6・AI SDK 7.0.177 のローカル検証の報告。デプロイ先では同じテストを別途行う）
-- ブラウザの AbortController は全モダンブラウザでサポートされている
+- 止めないと、あとから届いた古い結果が新しい表示を上書きすることがある
+- 一度止めた signal は使い回せない。渡した `fetch` はすぐ失敗するので、リクエストごとに作る
+- 止まるのは signal を受け取る処理だけ。届いたあとの変換や、サーバーで始まった更新は取り消せない
+- `EventSource` は signal を受け取らない。`close()` で終える
+- Route Handler では `request.signal` を上流の `fetch` に渡す。利用者の切断が伝わるかは実行環境によるので、実際に起動したサーバーへ HTTP で送って確かめる
 
 **コード例**:
-```tsx
-// Good: AbortController でキャンセル対応
-async function fetchUser(id: string, signal?: AbortSignal): Promise<User> {
-  const res = await fetch(`/api/users/${id}`, { signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json() as Promise<User>;
-}
-
-// React hook での使用例
-function useUser(id: string) {
-  const [user, setUser] = useState<User | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    fetchUser(id, controller.signal)
-      .then(setUser)
-      .catch(err => {
-        if (err.name !== 'AbortError') console.error(err);
-      });
-
-    return () => controller.abort();
-  }, [id]);
-
-  return user;
-}
-
-// Next.js Route Handler での上流キャンセル伝播
-export async function GET(request: Request) {
-  const data = await fetch('https://api.example.com/data', {
-    signal: request.signal,  // クライアント切断時に上流も中止
+```ts
+// Good: 呼び出し側の中断と、5 秒の上限を両方効かせる
+export async function fetchUser(id: string, signal?: AbortSignal): Promise<User> {
+  const timeout = AbortSignal.timeout(5_000);
+  const res = await fetch(`/api/users/${encodeURIComponent(id)}`, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
-  return Response.json(await data.json());
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return userSchema.parse(await res.json());
 }
 
-// Bad: キャンセルなし
-useEffect(() => {
-  fetchUser(id).then(setUser);  // アンマウント後も実行される
-}, [id]);
+// Good: キャッシュライブラリが渡す signal をそのまま使う
+const { data } = useQuery({
+  queryKey: ['user', id],
+  queryFn: ({ signal }) => fetchUser(id, signal),
+});
+
+// Bad: 上限がなく、不要になっても止められない
+// const res = await fetch(`/api/users/${id}`);
 ```
+
+```ts
+// Good: app/api/data/route.ts — 利用者が切断したら、上流も止める
+export async function GET(request: Request) {
+  const res = await fetch('https://api.example.com/data', { signal: request.signal });
+  if (!res.ok) return Response.json({ error: 'upstream_error' }, { status: 502 });
+  return Response.json(await res.json());
+}
+```
+
+React のコンポーネントから取得する方法の選び方は [`react/hooks.md`](../react/hooks.md) #1 を参照。
 
 **出典**:
 - [MDN: AbortController](https://developer.mozilla.org/en-US/docs/Web/API/AbortController) (MDN Web Docs)
-- [Next.js Docs: Route Handlers](https://nextjs.org/docs/app/building-your-application/routing/route-handlers) (Next.js公式)
+- [AbortSignal](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) (MDN、`timeout()` と `any()`) ※2026-12-29 確認
 - [Does Stop Reach the Model? Test Cancellation Through a Real Next.js Route](https://dev.to/gde/does-stop-reach-the-model-test-cancellation-through-a-real-nextjs-route-30bg) (dev.to Google Developer Experts、`req.signal` 伝播の実サーバー経由テストと終端状態の一意化) ※2026-12-06 fetch
-  > "Forwarding req.signal matters only if the server runtime propagates the disconnected client into that signal."
-  > (セクション "Make the cancellation chain explicit")
 
-**バージョン**: 全モダンブラウザ, Node.js 18+
+**バージョン**: `AbortSignal.timeout()` は Chrome 124+ / Firefox 100+ / Safari 16+、`AbortSignal.any()` は Chrome 116+ / Firefox 124+ / Safari 17.4+。Node.js 20.3+
 **確信度**: 高
-**最終更新**: 2026-12-06
+**最終更新**: 2026-12-29
 
 ---
 

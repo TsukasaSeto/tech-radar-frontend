@@ -107,6 +107,8 @@ export default function RootLayout({ children, modal }: LayoutProps<'/'>) {
 - `lastModified: new Date()` と書くと、内容が変わっていないのに更新日が毎回変わる。検索エンジンが当てにできない値になる
 - `generateSitemaps` で分割したとき、受け取る `id` は `Promise<string>`。`await` して数値に変換しないと、範囲の計算が `NaN` になる
 - 分割した sitemap の一覧は自動では作られない。`robots.ts` の `sitemap` に並べる
+- `charset` と、標準の `viewport` は自動で出力される。`viewport` を変えるときは、`metadata` ではなく `viewport` を export する
+- `openGraph` は、ページで返すとレイアウトの値が丸ごと置き換わる。共通の画像などは変数にして、両方で展開する
 - ページと `generateMetadata` で同じデータを取るなら、取得関数を `cache()` で包むと 1 回で済む
 
 **コード例**:
@@ -116,7 +118,11 @@ export async function generateMetadata({ params }: PageProps<'/blog/[slug]'>): P
   const { slug } = await params;
   const post = await getPublicPost(slug);
   if (!post) return {};
-  return { title: post.title, alternates: { canonical: `https://example.com/blog/${slug}` } };
+  return {
+    title: post.title,
+    alternates: { canonical: `https://example.com/blog/${slug}` },
+    openGraph: { ...sharedOpenGraph, title: post.title }, // Bad: { title: post.title } だけだと、共通の画像が消える
+  };
 }
 ```
 
@@ -142,7 +148,7 @@ export default async function sitemap(props: { id: Promise<string> }): Promise<M
 ```
 
 **出典**:
-- [generateMetadata](https://nextjs.org/docs/app/api-reference/functions/generate-metadata) (Next.js公式、Server Component だけで使える) ※2026-12-29 確認
+- [generateMetadata](https://nextjs.org/docs/app/api-reference/functions/generate-metadata) (Next.js公式、Server Component だけで使えること、`openGraph` の置き換え、自動で出力されるタグ) ※2026-12-29 確認
 - [generateSitemaps](https://nextjs.org/docs/app/api-reference/functions/generate-sitemaps) (Next.js公式、`id` は `Promise<string>`) ※2026-12-29 確認
 - [Next.js 16 sitemap.ts and robots.ts: NaN URLs, a lastmod that changes every request](https://dev.to/nandot12/nextjs-16-sitemapts-and-robotsts-nan-urls-a-lastmod-that-changes-every-request-and-4-more-5c2j) (dev.to nandot12、Next.js 16.4.6 での `id` の NaN・`lastModified: new Date()`・index 非生成の実測) ※2026-12-01 fetch
 

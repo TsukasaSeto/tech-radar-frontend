@@ -436,6 +436,7 @@ import パスから「これは public API か内部実装か」が読み手に�
 - `main` だけだと内部ファイル（`@my-pkg/ui/src/internal/private.ts`）まで import 可能で、依存先が暗黙に広がる
 - `exports` で明示すれば、TypeScript / Node.js / bundler すべてが respect する
 - Public API の意図が package.json で文書化される
+- CSS は `./styles.css` のように別の入口で公開し、使う側が import する。配布する JS に `import './button.css'` が残ると、バンドラーを通さない Node.js での実行が `Unknown file extension ".css"` で止まる
 - 内部リファクタの自由度が上がる（exports に出ていないファイルは自由に変更可）
 
 **標準的な `exports` 構成**:
@@ -568,8 +569,9 @@ pnpm dlx publint packages/ui
 - [arethetypeswrong/arethetypeswrong](https://github.com/arethetypeswrong/arethetypeswrong.github.io) (arethetypeswrong)
 - [@arethetypeswrong/cli README](https://github.com/arethetypeswrong/arethetypeswrong.github.io/tree/main/packages/cli) (arethetypeswrong、`--pack <dir>` / `--from-npm <pkg>`、Masquerading as ESM) ※2026-10-25 確認
 - [publint](https://publint.dev/) (publint)
+- [Why UI Libraries Still Need Explicit CSS Imports](https://dev.to/ddtamn/why-ui-libraries-still-need-explicit-css-imports-5b6o) (dev.to ddtamn / 2026-05)
 - [publint CLI](https://publint.dev/docs/cli) (publint、位置引数はディレクトリか tarball) ※2026-10-25 確認
 
 **バージョン**: Node.js 14.13+, TypeScript 4.7+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29

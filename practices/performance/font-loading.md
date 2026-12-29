@@ -1,6 +1,6 @@
 # フォント読み込みのベストプラクティス
 
-> preload の使い方は [`web-standards/html.md`](../web-standards/html.md) #11 を参照。
+> preload の使い方は [`web-standards/html.md`](../web-standards/html.md) #8 を参照。
 
 ## ルール
 
