@@ -278,7 +278,9 @@ Next.js の fetch 拡張オプション（`cache`, `next.revalidate`, `next.tags
 - Next.js は fetch を拡張しており、ISR・キャッシュ制御がオプション1つで設定できる
 - `next.tags` でタグベースの revalidation が可能（Server Action では `updateTag(tag)`、Route Handler では `revalidateTag(tag, 'max')` と組み合わせる。1 引数の `revalidateTag(tag)` は v16 で非推奨）
 - データ取得関数を複数の Server Component で呼んでも重複リクエストは自動で排除される（Request Memoization）
-- 更新側の Server Action は公開エンドポイントとして扱い、認証・認可・入力検証を Action ごとに行う（`practices/nextjs/server-actions.md` #5）。`'use server'` はファイルか関数本体の先頭に書かないと効かないので、Action は `'use server'` 専用のファイルに分ける
+- Next.js 15 以降、`fetch` は指定しなければ保存されない。保存したいときは `cache: 'force-cache'` か `next.revalidate` を明示する
+- Cache Components を有効にしたプロジェクトでは、取得関数に `'use cache'` を付ける形を標準にする（`practices/nextjs/caching.md` #5）
+- 更新側の Server Action は公開エンドポイントとして扱い、認証・認可・入力検証を Action ごとに行う（`practices/nextjs/server-actions.md` #4）。`'use server'` はファイルか関数本体の先頭に書かないと効かないので、Action は `'use server'` 専用のファイルに分ける
 
 **コード例**:
 ```ts
@@ -345,7 +347,7 @@ export async function updateProduct(raw: unknown): Promise<void> {
 
 **バージョン**: Next.js 16+（`updateTag` と `revalidateTag(tag, profile)`。v15 以前は `revalidateTag(tag)` の 1 引数）、Zod 4+（`z.uuid()`）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 

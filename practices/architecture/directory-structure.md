@@ -183,6 +183,7 @@ src/
 - ファイルの関連性がディレクトリ構造から一目で分かる
 - Kent C. Dodds の「Place code as close to where it's relevant as possible」原則に基づく
 - App Router では `_` プレフィックスの private フォルダ（例: `_components/`）を使うとルーティング対象から除外されつつルート専用コンポーネントをコロケーションできる。`(main)` のような route group と組み合わせることで、URL に影響を与えずルート単位のグルーピングと共有コンポーネントの分離を両立できる
+- route group は、URL を変えずに layout を分けたいときに使う（公開ページと管理画面など）。それぞれにルートの layout（`<html>` を返すもの）を置くと、グループをまたぐ遷移はページ全体の再読み込みになる
 
 **コード例**:
 ```
@@ -208,10 +209,11 @@ src/
 - [大規模Next.js App Router、ゼロから始める「Colocation」フォルダ設計術](https://qiita.com/DaokFrontier/items/a6aaef79544131cb2707) (Qiita DaokFrontier、`_components` private フォルダ + route group の組み合わせパターン) ※2026-08-03に実際にfetch成功
   > "特定の機能やページに関連するすべてのファイルが近くにあるため、コードを追いかける手間が省けます"
   > (セクション "Colocationのメリット")
+- [Route Groups](https://nextjs.org/docs/app/api-reference/file-conventions/route-groups) (Next.js公式、複数のルート layout をまたぐ遷移は再読み込みになる) ※2026-12-29 確認
 
 **バージョン**: React 18+, TypeScript 5+, Next.js App Router
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 

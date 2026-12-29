@@ -1239,6 +1239,7 @@ Next.js は 2026-07-13 に、それまでの unscheduled ad-hoc パッチ運用�
 2026-09 リリースのように、事前告知に含まれていた critical / high の修正が上流依存の遅延で延期され、後日に単独で出ることもある。告知と実際の修正版は別物として扱い、修正版の公開を確認してから適用する。
 
 **根拠**:
+- 更新で直るのはフレームワークの脆弱性だけ。アプリの入力検証や認可の漏れは直らないので、両方を行う
 - 従来の ad-hoc パッチは頻度こそ低いが事前告知がなく、利用チームに突発的な対応負荷を強いていた
 - LLM 支援による脆弱性発見の増加（Mozilla は Anthropic の Mythos Preview により Firefox で271件を一度に発見）を背景に、Next.js 自身も `deepsec` 等のツールと独自リサーチャー・拡大したバグバウンティで先回り検知を強化している
 - 事前告知にはリリース時期と最大深刻度（high/medium 等）が含まれるため、ホスティング事業者と連携したファイアウォールルール等の一時的な緩和策も計画に組み込める
@@ -1252,9 +1253,9 @@ Next.js は 2026-07-13 に、それまでの unscheduled ad-hoc パッチ運用�
 - 月次枠とは別に、上流依存（upstream dependencies）の脆弱性修正は out-of-band の臨時リリースになることがある。2026-10-08 には「10/14 に Critical 2件・High 1件（うち2件は上流調整のため9月リリースから延期）を修正する臨時アップデート」が事前告知され、詳細アドバイザリ（影響範囲・対象バージョン・手順）は当日公開とされた。告知日と公開日の間にアップグレード検証環境と担当を確保しておく
 - 月次の枠外でも out-of-band の臨時リリースが出る。2026-10-14 には 9月リリースから上流依存の遅延で見送られた修正を含む v16.4.1 / v15.5.28 が公開され、`use cache` 関数が typed array を複数返す場合の認証不要 RCE（Critical、回避策なし）、SVG の Image Optimization 経由の RCE（Critical、Next.js を glibc 系 Linux で動かしている場合に影響。回避策は Next.js が使う `sharp` を 0.35.5 以上にすること）、Server Actions を使う App Router の DoS（High）を修正した。告知を見たら次の月次枠を待たず、当日中に使用中の系列の修正版へ更新する（`npm install next@16.4.1` / `npm install next@15.5.28`。`next@latest` は 15 系から 16 系のようにメジャーを跨ぐので緊急パッチには使わない）
 - 2026-10-27 の事前告知は、11/3（火）の月次リリースで medium 7 件を修正すると予告し、詳細アドバイザリ・影響バージョン・手順はリリースと同時に公開するとした。深刻度が medium でも、告知日から公開日までに検証環境と担当を確保し、公開後に対象バージョンを確認してから適用する
-- 2026-11-03 の月次リリース（v16.4.5 / v15.5.29）は、予告の「medium 7 件」より重い **High 1 件 + Medium 6 件**（計 7 件）だった。High は `unstable_cache` と `use cache` を併用した際のテナント間キャッシュ漏えい（GHSA-mfr8-8qww-v76h）で、残りも `use cache` のキャッシュ識別・Edge ルートの `x-middleware-set-cookie`・Image Optimization の SVG 判定など。事前告知の最大深刻度は変わりうるため、公開当日にアドバイザリを読み直して緊急度を再判定する（キャッシュ側の対策は `nextjs/caching.md` Rule #12）
+- 2026-11-03 の月次リリース（v16.4.5 / v15.5.29）は、予告の「medium 7 件」より重い **High 1 件 + Medium 6 件**（計 7 件）だった。High は `unstable_cache` と `use cache` を併用した際のテナント間キャッシュ漏えい（GHSA-mfr8-8qww-v76h）で、残りも `use cache` のキャッシュ識別・Edge ルートの `x-middleware-set-cookie`・Image Optimization の SVG 判定など。事前告知の最大深刻度は変わりうるため、公開当日にアドバイザリを読み直して緊急度を再判定する（キャッシュ側の対策は `nextjs/caching.md` #9）
 - 2026-12-01 の事前告知は、12/15（火）の月次リリースで high 8・medium 1・low 1 件（Vercel の Next.js 統合の medium 1 件も同時）を修正すると予告し、修正は 12/2 に出る 16.5.0 以降の **16.5.x 系に載る**と明記した。マイナー更新の検証に時間がかかるチーム向けに、通常 1 週間の予告を 2 週間にしている。修正が最新マイナーの系列に載るため、マイナー版の更新を後回しにしているチームはパッチ日までにマイナー更新の検証を済ませておく
-- 2026-12-15 の月次リリースは v16.5.2 / v15.5.31 で、予告に数えていた 2 件は Proxy バイパスとして脆弱性から外され（Proxy バイパスは今後バグとして通常リリースで直す方針）、High 5・Medium 3 件の修正になった。影響条件は設定依存のものが多い（`distDir` を静的配信のルートと重ねると Server Action の暗号鍵が露出する、HEAD を明示しないストリーミング GET Route Handler の DoS、攻撃者が影響を与える `<Link>` 先の prefetch による XSS など）。件数が予告から減っても、自アプリの設定と照合して当日中に更新する（Route Handler 側の対策は `nextjs/routing.md` #15、Proxy の扱いは `nextjs/middleware.md` #1）
+- 2026-12-15 の月次リリースは v16.5.2 / v15.5.31 で、予告に数えていた 2 件は Proxy バイパスとして脆弱性から外され（Proxy バイパスは今後バグとして通常リリースで直す方針）、High 5・Medium 3 件の修正になった。影響条件は設定依存のものが多い（`distDir` を静的配信のルートと重ねると Server Action の暗号鍵が露出する、HEAD を明示しないストリーミング GET Route Handler の DoS、攻撃者が影響を与える `<Link>` 先の prefetch による XSS など）。件数が予告から減っても、自アプリの設定と照合して当日中に更新する（Route Handler 側の対策は `nextjs/routing.md` #9、Proxy の扱いは `nextjs/middleware.md` #1）
 - 16.4 以降の脆弱性通知と `next upgrade --agent` も `npm audit` と同じ脆弱性データを参照するため、データベースへの掲載ラグの間は黙る（Rule #2 の掲載ラグと同じ構造）。12-15 のリリース 3 日後の 12-18 に 16.5.1 のアプリで試した記事では、`npm audit` は 0 件、16.5.1 の CLI の `npx next upgrade --agent` は "No security update is needed for Next.js 16.5.1." と表示されたと報告されている（著者は公式ガイドの `next@canary` では未検証）。告知直後のパッチは通知を待たず、`npm ls next` で実際の版を確かめて `npm install next@16.5.2` のように系列の修正版を指定して上げる
 
 **運用への組み込み方**:

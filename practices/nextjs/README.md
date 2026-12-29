@@ -4,14 +4,14 @@ Next.js の App Router、Server Components、Server Actions、ルーティング
 
 ## トピック
 
-- `server-components.md` - Server Components の活用
-- `data-fetching.md` - データ取得戦略
-- `routing.md` - App Router 設計
-- `caching.md` - キャッシュ戦略
-- `server-actions.md` - Server Actions の活用
-- `middleware.md` - Proxy（旧 Middleware、v16 の `proxy.ts`）の運用
+- `server-components.md` - Server / Client の境界、渡せる props、Hydration のずれ、Cookie の書き込み場所
+- `data-fetching.md` - 並列の取得、Suspense による分割、N+1、実行時に読むファイル
+- `routing.md` - props の型、モーダル、メタデータ、HTTP ステータス、先読み、Route Handler（ストリーム・Webhook・Cron）
+- `caching.md` - キャッシュの方式の選択、無効化、ユーザー固有データ、効いているかの確認
+- `server-actions.md` - 認証・認可・入力検証、フォームの状態、公開範囲、暗号鍵、ファイルの上限
+- `middleware.md` - Proxy（旧 Middleware、v16 の `proxy.ts`）の役割とテスト
 - `security-headers.md` - `headers()` API による静的セキュリティヘッダー設定（静的ヘッダーの値の正本。CSP は `../security/csp.md`）と Route Handler の CORS
-- `self-hosting.md` - Vercel 以外で動かすときのサーバープロセスの設定（keep-alive など）
+- `self-hosting.md` - Vercel 以外で動かすときの設定（keep-alive、中継の上限、メモリの解放）
 - `../architecture/data-access-layer.md` - DAL（データアクセスの単一出入り口）
 
 ## 設計判断の優先順位
@@ -23,7 +23,7 @@ Next.js の App Router、Server Components、Server Actions、ルーティング
 
 - データの読み書きは必ず DAL を経由する（コンポーネント・Server Action から直接 fetch/DB アクセスしない）
 - `"use server"` は HTTP エンドポイント公開と等価。export 関数は最小化し、関数内で必ず認可・バリデーション
-- レイアウトでの認可チェックは禁止（並行レンダリングで漏洩リスクがあり、クライアント遷移では再実行もされない）。認可は page.tsx 冒頭 + DAL の二重で実施し、最終判定は DAL に置く。Proxy は楽観的チェックのみ
+- レイアウトでの認可チェックは禁止（並行レンダリングで漏洩リスクがあり、クライアント遷移では再実行もされない）。認可は page の保護する部分の冒頭 + DAL の二重で実施し（Cache Components が有効なら、`<Suspense>` の内側のコンポーネントの冒頭）、最終判定は DAL に置く。Proxy は楽観的チェックのみ
 - `server-only` / `client-only` でモジュール境界を保護
 
 ### B. アーキテクチャ（破ると手戻り大）
@@ -45,4 +45,4 @@ Next.js の App Router、Server Components、Server Actions、ルーティング
 **取り込み元**: 別プロジェクト sstf-5461-admin-app チームドキュメント (2026-05-16 手動取り込み、akfm_sato 氏の Zenn book を原典として参照)
 
 **バージョン**: Next.js 16+
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29

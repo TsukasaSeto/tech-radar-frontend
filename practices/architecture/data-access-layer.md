@@ -295,6 +295,8 @@ export const getUser = cache(async (id: string) => {
 **根拠**:
 - 2025 年 3 月公表の **CVE-2025-29927**（CVSS 9.1）で、`x-middleware-subrequest` ヘッダによる middleware 認証バイパスが現実に発生した。フレームワーク側脆弱性が出てもアプリ側で止められる構造が必要
 - 公式ガイドは layout でのチェックに注意を促し、「layout はナビゲーションで再レンダリングされない」「layout は残りのルートがレンダリングされるかを制御しない（子セグメントや並列ルートのスロットはルーターがレンダリングし、RSC Payload にも載る）」として、データソースの近く（DAL）でチェックするよう勧めている。layout 単独の認可では子ルートを守れないため、このリポジトリでは layout で認可しない
+- 既存の layout に `redirect()` のガードがある場合、移動先を同じ layout の配下に置くと、クライアント遷移で無限ループになった報告がある（Next.js 15.1.7〜16.4 系で再現、GitHub issue #99568。原因は未確定）。ガードを page と DAL へ移す
+- Next.js は 2026 年 12 月から、Proxy の回避を脆弱性ではなく通常のバグとして扱う。Proxy は認可の境界ではないと明言している
 - 各層が独立して効くため、1 層が抜けても他層で止まる（defense-in-depth）
 - 書き込み用 Mutation DAL を分離すると、Server Action のテストは「認可・バリデーション・タグ無効化の順序」だけに集中でき、書き込みロジックは Mutation DAL の単体テストでカバーできる
 
@@ -393,11 +395,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
 - [CVE-2025-29927: Authorization Bypass in Next.js Middleware](https://nvd.nist.gov/vuln/detail/CVE-2025-29927) (NVD)
 - [Next.js Docs: How to implement authentication — Layouts and auth checks](https://nextjs.org/docs/app/guides/authentication#layouts-and-auth-checks) (Next.js公式、layout でのチェックへの注意・Proxy は楽観的チェックに限る・Server Action は公開エンドポイントとして扱う) ※2026-10-25 確認
 - [OWASP Cheat Sheet Series: Next.js Security Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/commit/057627b3df718979f972bf7491a772f422229a37) (OWASP公式、「Proxy/middlewareのみへの依存を避ける」多層認可原則の公式裏付け) ※2026-08-31に実際にfetch成功
+- [vercel/next.js#99568: Layout redirect loops on Link navigation despite returned middleware response](https://github.com/vercel/next.js/issues/99568) (GitHub issue、open。layout の redirect 先が同じ layout の配下にあるとき、Link での遷移で `?_rsc=` リクエストが繰り返される。前身の #76308 はアプリ側の不備として close されたが、その修正後も再現するという報告) ※2026-10-25 確認
+- [December 2026 Security Release](https://nextjs.org/blog/december-2026-security-release) (Next.js 公式ブログ、Proxy バイパスを脆弱性として分類しない方針と、重複クエリパラメータによる Proxy 認可バイパス) ※2026-12-16 fetch
 
 **取り込み元**: 別プロジェクト sstf-5461-admin-app チームドキュメント (2026-05-16 手動取り込み、akfm_sato 氏の Zenn book を原典として参照)
 
 **バージョン**: Next.js 16+
 **確信度**: 高（Next.js 公式ガイド + 実在 CVE + OWASP公式チートシート）
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
