@@ -1,257 +1,166 @@
 # Real User Monitoring（RUM）のベストプラクティス
 
+> 指標の改善方法は [`performance/core-web-vitals.md`](../performance/core-web-vitals.md) を参照。
+
 ## ルール
 
-### 1. web-vitals ライブラリで LCP・INP・CLS を本番環境で計測する
+### 1. Web Vitals は `web-vitals` で実ユーザーから集め、1 つの指標を 1 件として送る
 
-`web-vitals` ライブラリを使い、実際のユーザー環境での Core Web Vitals を
-継続的に計測してアナリティクスエンドポイントに送信する。
-Next.js App Router では組み込みの `useReportWebVitals`（`next/web-vitals`）を `'use client'` の専用コンポーネントで呼び、
-root layout は Server Component のまま、そのコンポーネントを置くだけにする。
-RUM の計測と送信はこのルールを正本とする（閾値と評価方法は #3 を参照）。
+Next.js では `useReportWebVitals` を、専用の Client Component で呼ぶ。指標は途中で更新されるので、ID ごとに最新の値を持っておき、ページが隠れるときにまとめて送る。
 
 **根拠**:
-- Lab データ（Lighthouse 等）は原因の特定に使い、実ユーザーの体験と SEO 評価は Field データ（RUM / CrUX）で判断する
-- `web-vitals` は Chrome が Core Web Vitals の計測に使うものと同じロジックを使用する
-- `rating` フィールドで「good / needs-improvement / poor」の三段階で評価できる
-- `navigator.sendBeacon` はページ離脱時にも送信をキューに積める。ただしキューに積めなかったときは `false` を返す（キューに積めるデータは合計 64KiB まで）ので、戻り値を見て `fetch` の `keepalive` に切り替える
-- 指標ごとに送らず、Set などに溜めて `visibilitychange` で `document.visibilityState === 'hidden'` になったときにまとめて送ると、離脱時の送信漏れを防ぎつつリクエスト数を減らせる（web-vitals README のバッチ送信パターン）
-- `useReportWebVitals` に渡す関数の参照が変わると、それまでの指標が再度渡されて重複送信になる。モジュールのトップレベルで定義した関数を渡す
-- 送信データにデバイス種別などのセグメント情報を含めると「モバイルの特定ルートで INP が悪化している」といった絞り込みができる。ページはルートテンプレートに正規化してから集計する（#3）
-- 遅い原因の診断情報（attribution ビルド）は #4、JS ブロッキングの特定は #5 を参照
+- 同じ指標のコールバックは複数回呼ばれることがある。届くたびに `value` を分布へ足すと、途中の値も別の 1 件として数えられ、p75 がずれる
+- 値が届いたときには、すでに次の画面へ移っていることがある。`window.location` ではなく、指標が持つ `navigationURL` を使う
+- Next.js 16.5.3 の `useReportWebVitals` は、画面遷移（soft navigation）の指標も報告する。`navigationType` も送り、ページの読み込みと分けて集計する（#5）
+- `useReportWebVitals` に渡す関数の参照が変わると、指標が重複して届く。モジュールの直下で定義した関数を渡す
+- `sendBeacon` は、キューに積めないと `false` を返す。そのときは `fetch` の `keepalive` で送る
 
 **コード例**:
 ```ts
 // lib/web-vitals.ts
-import { onCLS, onFCP, onINP, onLCP, onTTFB } from 'web-vitals';
-
-// web-vitals と next/web-vitals のどちらの Metric も渡せるよう、送信に使う項目だけを受け取る
-export type ReportableMetric = {
+type VitalMetric = {
+  id: string;
   name: string;
   value: number;
   rating: 'good' | 'needs-improvement' | 'poor';
-  delta: number;
-  id: string;
-  navigationType?: string;
+  navigationType: string;
+  navigationURL?: string;
 };
 
-export function sendToAnalytics(metric: ReportableMetric) {
-  const body = JSON.stringify({
+const latest = new Map<string, object>();
+const sent = new Set<string>();
+
+export function collectVital(metric: VitalMetric) {
+  if (sent.has(metric.id)) return; // 1 指標 1 件。送信後の更新は捨てる
+  latest.set(metric.id, {
+    id: metric.id,
     name: metric.name,
-    value: metric.value,         // 実測値（ms または スコア）
-    rating: metric.rating,       // 'good' | 'needs-improvement' | 'poor'
-    delta: metric.delta,         // 前回レポートからの変化量
-    id: metric.id,               // このメトリクスの一意ID（重複排除に使用）
+    value: metric.value,
+    rating: metric.rating,
     navigationType: metric.navigationType,
-    // ページ情報
-    page: window.location.pathname,
-    // ビルドバージョン（リグレッション検知に使用）
-    version: process.env.NEXT_PUBLIC_APP_VERSION,
-  });
-
-  // sendBeacon はキューに積めなかったとき false を返すので、そのときは fetch（keepalive）で送る
-  if (navigator.sendBeacon?.('/api/vitals', body)) return;
-
-  fetch('/api/vitals', {
-    method: 'POST',
-    body,
-    headers: { 'Content-Type': 'application/json' },
-    keepalive: true,
+    path: new URL(metric.navigationURL ?? location.href, location.origin).pathname,
   });
 }
 
-// Next.js 以外（Vite などの SPA）では、ページ読み込みごとに 1 回だけ呼ぶ
-export function measureWebVitals() {
-  onCLS(sendToAnalytics);   // Cumulative Layout Shift
-  onFCP(sendToAnalytics);   // First Contentful Paint
-  onINP(sendToAnalytics);   // Interaction to Next Paint
-  onLCP(sendToAnalytics);   // Largest Contentful Paint
-  onTTFB(sendToAnalytics);  // Time to First Byte
+export function flushVitals() {
+  if (document.visibilityState !== 'hidden' || latest.size === 0) return;
+  const body = JSON.stringify([...latest.values()]);
+  for (const id of latest.keys()) sent.add(id);
+  latest.clear();
+  if (navigator.sendBeacon('/api/vitals', body)) return;
+  void fetch('/api/vitals', { method: 'POST', body, keepalive: true });
 }
 ```
 
 ```tsx
-// app/_components/web-vitals.tsx — Next.js App Router
+// app/_components/web-vitals.tsx（layout.tsx に <WebVitals /> を置く）
 'use client';
-
 import { useReportWebVitals } from 'next/web-vitals';
-import { sendToAnalytics } from '@/lib/web-vitals';
+import { useEffect } from 'react';
+import { collectVital, flushVitals } from '@/lib/web-vitals';
 
 export function WebVitals() {
-  // 参照が変わらないモジュールトップレベルの関数を渡す（重複送信を防ぐ）
-  useReportWebVitals(sendToAnalytics);
+  useReportWebVitals(collectVital);
+  useEffect(() => {
+    // web-vitals は capture 段階で最後の値を報告するので、capture を付けずに受ければその後に動く
+    window.addEventListener('visibilitychange', flushVitals);
+    return () => window.removeEventListener('visibilitychange', flushVitals);
+  }, []);
   return null;
 }
 ```
 
-```tsx
-// app/layout.tsx — Server Component のまま、クライアント境界は WebVitals だけにする
-import type { ReactNode } from 'react';
-import { WebVitals } from './_components/web-vitals';
-
-export default function RootLayout({ children }: { children: ReactNode }) {
-  return (
-    <html lang="ja">
-      <body>
-        <WebVitals />
-        {children}
-      </body>
-    </html>
-  );
-}
-```
+タブを隠した後に CLS や INP が悪化した分は、この方法では入らない。含めたい場合は更新のたびに送り、受信側で ID ごとに最新の 1 件へまとめる。
 
 **出典**:
-- [web-vitals GitHub](https://github.com/GoogleChrome/web-vitals) (GoogleChrome / GitHub) ※2026-10-25 確認（バッチ送信パターン）
-- [web.dev: User-centric performance metrics](https://web.dev/articles/user-centric-performance-metrics) (web.dev)
-- [Next.js Docs: useReportWebVitals](https://nextjs.org/docs/app/api-reference/functions/use-report-web-vitals) (Next.js公式) ※2026-10-25 確認
-- [MDN: Navigator.sendBeacon()](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/sendBeacon) (MDN) ※2026-10-25 確認
+- [web-vitals](https://github.com/GoogleChrome/web-vitals) (GoogleChrome公式、まとめて送る方法、`navigationURL`) ※2026-12-29 確認
+- [useReportWebVitals](https://nextjs.org/docs/app/api-reference/functions/use-report-web-vitals) (Next.js公式) ※2026-10-25 確認
+- [Next.js 16.5.3 の web-vitals.ts](https://github.com/vercel/next.js/blob/v16.5.3/packages/next/src/client/web-vitals.ts) (Next.js公式リポジトリ、`reportSoftNavs`) ※2026-12-29 確認
+- [Navigator.sendBeacon()](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/sendBeacon) (MDN) ※2026-10-25 確認
 
-**バージョン**: web-vitals 4+, Next.js 16（App Router の `useReportWebVitals`）
+**バージョン**: web-vitals 6、Next.js 16.5
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 
-### 2. サンプリング戦略でデータ量とコストを管理する
+### 2. RUM の抽出率は費用で決め、率を変えたページは分けて評価する
 
-全ユーザーのデータを送信するのではなく、サンプリングレートを設定して
-統計的に有効なデータを収集しながらコストを抑える。
+抽出するかどうかは、ページの読み込みかセッションの単位で 1 回だけ決める。重要なページだけ率を上げるなら、全体の集計に混ぜない。
 
 **根拠**:
-- 高トラフィックサービスで全セッションを計測するとコストが急増する
-- Web Vitals のサンプリングはランダムサンプリングでも統計的に有効な結果が得られる
-- Sentry や Datadog RUM のサンプリング設定と組み合わせることで全体のコストを管理できる
-- 特定のページや操作は 100% 計測し、その他を低サンプリングにすることで重要データを逃さない
+- 指標ごとに抽選すると、同じ訪問の LCP と INP がそろわず、原因を調べられない
+- 決済ページだけを 100% 集めて全体の p75 に混ぜると、決済ページの割合が実際より大きくなり、数字が偏る。ページごとに見るか、抽出率で重みを付ける
+- Datadog の `sessionReplaySampleRate` は、抽出済みのセッションに対する割合。`sessionSampleRate: 10` と `5` の組み合わせなら、録画されるのは全体の 0.5%
+- 件数が少ないと p75 は大きく揺れる。アクセスの少ないページは率を上げるか、集計期間を延ばす
 
 **コード例**:
 ```ts
-// lib/web-vitals-sampling.ts
-import { onCLS, onINP, onLCP } from 'web-vitals';
-import type { Metric } from 'web-vitals';
 import { datadogRum } from '@datadog/browser-rum';
-import { sendToAnalytics } from '@/lib/web-vitals'; // #1 の送信関数
 
-// サンプリングレート: 本番 10%、ステージング 100%
-const SAMPLE_RATE = process.env.NODE_ENV === 'production' ? 0.1 : 1.0;
-
-function shouldSample(): boolean {
-  return Math.random() < SAMPLE_RATE;
-}
-
-// ページ単位でサンプリング判定（セッション開始時に1度だけ決定）
-const isSampled = shouldSample();
-
-function sendToAnalyticsIfSampled(metric: Metric) {
-  // critical ページは常に計測
-  const criticalPaths = ['/checkout', '/payment', '/login'];
-  const isCriticalPage = criticalPaths.some(path =>
-    window.location.pathname.startsWith(path),
-  );
-
-  if (!isSampled && !isCriticalPage) return;
-
-  sendToAnalytics(metric);
-}
-
-onLCP(sendToAnalyticsIfSampled);
-onINP(sendToAnalyticsIfSampled);
-onCLS(sendToAnalyticsIfSampled);
-
-// Datadog RUM のサンプリング設定
 datadogRum.init({
   applicationId: process.env.NEXT_PUBLIC_DD_APPLICATION_ID!,
   clientToken: process.env.NEXT_PUBLIC_DD_CLIENT_TOKEN!,
-  site: 'datadoghq.com',
-  service: 'tech-radar-frontend',
-  sessionSampleRate: 10,         // 10% のセッションを計測
-  sessionReplaySampleRate: 5,    // 5% のセッションをリプレイ記録
-  trackUserInteractions: true,
-  trackResources: true,
-  trackLongTasks: true,
-  defaultPrivacyLevel: 'mask-user-input',  // フォーム入力をマスク
+  sessionSampleRate: 10,       // 全セッションの 10%
+  sessionReplaySampleRate: 5,  // そのうちの 5%（全体の 0.5%）
+  defaultPrivacyLevel: 'mask-user-input',
 });
 ```
 
 **出典**:
-- [web.dev: RUM and Synthetic Monitoring](https://web.dev/articles/rum-and-synthetic-monitoring) (web.dev)
-- [Datadog Browser RUM](https://docs.datadoghq.com/real_user_monitoring/browser/) (Datadog公式)
+- [Configure Your Setup for Browser RUM Sampling](https://docs.datadoghq.com/real_user_monitoring/guide/sampling-browser-plans/) (Datadog公式、2 つの率の関係) ※2026-12-29 確認
 
-**バージョン**: web-vitals 4+, @datadog/browser-rum 5+
+**バージョン**: ツール非依存（例は @datadog/browser-rum 5+）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 
-### 3. Web Vitals のデータをパーセンタイル（p75）で評価する
+### 3. Web Vitals は p75 で評価し、ページのテンプレートと遷移の種類ごとに分けて集計する
 
-Web Vitals の評価は平均値ではなく 75 パーセンタイル（p75）で行う。
-Google が Core Web Vitals を判定する基準もp75。
-
-良好と判定する閾値は、LCP 2.5 秒以下、INP 200ms 以下、CLS 0.1 以下。`web-vitals` の `LCPThresholds` などを使い、自前で数値を持たない。
+良好と判定する閾値は、LCP 2.5 秒以下、INP 200ms 以下、CLS 0.1 以下で、いずれも p75 で見る。`web-vitals` の `LCPThresholds` などを使い、自前で数値を持たない。
 Lighthouse は原因の調査に使い、総合スコアを目標にしない。
 
 **根拠**:
-- 平均値は外れ値（極端に遅いケース）に引っ張られ、実態を反映しない場合がある
-- Google の CrUX（Chrome UX Report）と PageSpeed Insights は p75 を基準に評価する
+- Google は Core Web Vitals を p75 で判定し、検索のランキングシステムでも使う。ただし、良好なら上位に表示されるという保証はない
 - Lighthouse の総合スコアは複数の指標の加重平均で、INP を含まない。どの指標が悪いかが見えず、実ユーザーの体験とも一致しないことがある
-- p75 の改善が検索ランキングへの影響に直結する
-- 「good」の割合をKPIとするのも有効（全セッションの何%が good 以上か）
-- ページのタグは `/products/123` のような生のパスではなく `/products/[id]` のようなルートテンプレートに正規化する。生のパスはタグの種類が際限なく増え、集計コストと p75 の母数の両方が崩れる
+- 生のパスで集計すると、1 ページあたりの件数が足りず p75 が安定しない。タグの種類も増え続ける。数字や UUID の置き換えだけでは、記事の slug などが残るので、ルートの一覧と照合する
+- 受信 API は誰でも呼べる。指標名と数値の範囲を検証し、知らないパスは `other` にまとめる
 
 **コード例**:
 ```ts
-// app/api/vitals/route.ts - Web Vitals 収集 API
-import { NextRequest } from 'next/server';
-import { sendMetricToDatadog } from '@/lib/datadog'; // Datadog への送信ラッパー（各自の実装）
+// app/api/vitals/route.ts
+import { z } from 'zod';
+import { recordVital } from '@/lib/metrics'; // 分布として記録する自前の関数
 
-interface VitalReport {
-  name: string;
-  value: number;
-  rating: 'good' | 'needs-improvement' | 'poor';
-  id: string;
-  page: string;
-  version?: string;
-}
+const Vitals = z.array(z.object({
+  name: z.enum(['LCP', 'INP', 'CLS', 'FCP', 'TTFB']),
+  value: z.number().nonnegative().max(600_000),
+  navigationType: z.string().max(32),
+  path: z.string().max(2048),
+})).max(50);
 
-// 数値や UUID のセグメントを [id] に置き換え、ルート単位に集約する（生のパスはタグのカーディナリティが爆発する）
-function toRouteTemplate(pathname: string): string {
-  return pathname
-    .split('/')
-    .map((segment) =>
-      /^\d+$/.test(segment) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(segment)
-        ? '[id]'
-        : segment,
-    )
-    .join('/');
-}
+const ROUTES: [RegExp, string][] = [
+  [/^\/$/, '/'],
+  [/^\/products\/[^/]+$/, '/products/[slug]'],
+];
 
-export async function POST(request: NextRequest) {
-  const vital = await request.json() as VitalReport;
+export async function POST(request: Request) {
+  const parsed = Vitals.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return new Response(null, { status: 400 });
 
-  // Datadog カスタムメトリクスとして送信（p75 計算はDatadog側で実施）
-  await sendMetricToDatadog({
-    metric: `web_vitals.${vital.name.toLowerCase()}`,
-    value: vital.value,
-    tags: [
-      `rating:${vital.rating}`,
-      `page:${toRouteTemplate(vital.page)}`,
-      `version:${vital.version ?? 'unknown'}`,
-    ],
-    type: 'distribution',  // distribution 型でパーセンタイルを計算可能
-  });
-
+  for (const { name, value, navigationType, path } of parsed.data) {
+    const route = ROUTES.find(([pattern]) => pattern.test(path))?.[1] ?? 'other';
+    recordVital(name, value, { route, navigationType });
+  }
   return new Response(null, { status: 204 });
 }
-
-// Grafana クエリ例（参考）
-// histogram_quantile(0.75, rate(web_vitals_lcp_bucket[5m]))
 ```
 
 **出典**:
-- [web.dev: Defining the Core Web Vitals metrics thresholds](https://web.dev/articles/defining-core-web-vitals-thresholds) (web.dev)
-- [Google CrUX: Field Data Methodology](https://developer.chrome.com/docs/crux/methodology/) (Chrome Developers)
-- [web-vitals: Rating Thresholds](https://github.com/GoogleChrome/web-vitals#rating-thresholds) (GoogleChrome、閾値のエクスポート) ※2026-10-25 確認
+- [Defining the Core Web Vitals metrics thresholds](https://web.dev/articles/defining-core-web-vitals-thresholds) (web.dev)
+- [web-vitals: Rating Thresholds](https://github.com/GoogleChrome/web-vitals#rating-thresholds) (GoogleChrome公式、閾値のエクスポート) ※2026-10-25 確認
+- [Understanding page experience](https://developers.google.com/search/docs/appearance/page-experience) (Google検索セントラル、ランキングでの扱い) ※2026-12-29 確認
 - [Lighthouseのパフォーマンススコアが改善の手がかりにならない理由](https://zenn.dev/miyanaga/articles/zenn-2026-12-25) (Zenn、加重平均で失われる情報) ※2026-12-25 fetch
 
 **バージョン**: web-vitals 4+
@@ -260,188 +169,88 @@ export async function POST(request: NextRequest) {
 
 ---
 
-### 4. INP（Interaction to Next Paint）を重点的に計測し改善する
+### 4. 遅い INP は、attribution ビルドで操作した要素と原因のスクリプトを突き止める
 
-2024年3月に FID を置き換えた INP を優先的に計測・改善する。
-200ms 超のインタラクションを特定して最適化する。
+`web-vitals/attribution` の `onINP` は、操作された要素、遅れの内訳、最も長く動いたスクリプトを返す。INP が 200ms を超えたときだけ、必要な項目を送る。改善方法は [`performance/core-web-vitals.md`](../performance/core-web-vitals.md) #3 を参照。
+
+| 長い部分 | 疑うもの |
+|---|---|
+| `inputDelay` | 操作の前から動いていた別の処理 |
+| `processingDuration` | イベントハンドラの中の処理 |
+| `presentationDelay` | 再レンダリング、レイアウト、大きな DOM |
 
 **根拠**:
-- INP は Core Web Vitals の最新指標であり、ユーザーインタラクションへの応答性を測定する
-- 200ms 以下が「good」、500ms 超が「poor」と評価される
-- 長いタスク・大きな DOM・不必要なレンダリングが主な原因
-- `web-vitals` の `onINP` は`attribution`ビルドで詳細な原因分析ができる
+- 数値だけでは、どの操作を直せばよいか分からない
+- 原因のスクリプトは Long Animation Frames API から得ている。対応は Chrome 123 以降で、ほかのブラウザでは `longestScript` が空になる
+- 別オリジンのスクリプトや、ごく短い実行は記録されないことがある
+- INP はページごとの代表値なので、`onINP` で遅い操作をすべて列挙できるわけではない
+- `processedEventEntries` は web-vitals 6 から既定で空になった。使うなら `includeProcessedEventEntries: true` を渡す
 
 **コード例**:
 ```ts
-// lib/web-vitals.ts - attribution ビルドで INP の詳細を取得
 import { onINP } from 'web-vitals/attribution';
 
-onINP(({ name, value, rating, attribution }) => {
-  // INP のインタラクション詳細を収集
-  const { interactionTarget, interactionType, loadState } = attribution;
-
-  sendToAnalytics({
-    name,
+onINP(({ id, value, attribution }) => {
+  if (value <= 200) return;
+  const script = attribution.longestScript;
+  navigator.sendBeacon('/api/slow-interactions', JSON.stringify({
+    id, // #1 と同じく、受信側で ID ごとに最新の 1 件へまとめる
     value,
-    rating,
-    // 遅い操作の原因を特定するための情報
-    target: interactionTarget,           // どの要素が遅いか
-    interactionType,                     // 'pointer' | 'keyboard'
-    loadState,                           // ページロード状態
-    processedEventEntries: attribution.processedEventEntries,
-  });
-
-  // 200ms 超のインタラクションを警告
-  if (value > 200) {
-    console.warn(`Slow INP detected: ${value}ms on ${interactionTarget}`);
-  }
+    target: attribution.interactionTarget,
+    inputDelay: attribution.inputDelay,
+    processingDuration: attribution.processingDuration,
+    presentationDelay: attribution.presentationDelay,
+    script: script && {
+      url: script.entry.sourceURL,
+      invoker: script.entry.invoker,
+      subpart: script.subpart,
+    },
+  }));
 });
 ```
 
 **出典**:
-- [web.dev: INP](https://web.dev/articles/inp) (web.dev)
-- [web-vitals: Attribution](https://github.com/GoogleChrome/web-vitals#attribution-build) (GoogleChrome / GitHub)
+- [web-vitals: Attribution build](https://github.com/GoogleChrome/web-vitals#attribution-build) (GoogleChrome公式) ※2026-12-29 確認
+- [web-vitals CHANGELOG](https://github.com/GoogleChrome/web-vitals/blob/main/CHANGELOG.md) (GoogleChrome公式、v6 の既定値の変更) ※2026-12-29 確認
+- [Long Animation Frames API](https://developer.chrome.com/docs/web-platform/long-animation-frames) (Chrome for Developers)
 
-**バージョン**: web-vitals 4+（attribution ビルド）
+**バージョン**: web-vitals 6（`longestScript`）、Chrome 123+
 **確信度**: 高
-**最終更新**: 2026-05-05
+**最終更新**: 2026-12-29
 
 ---
 
-### 5. Long Animation Frames API でJSブロッキングの根本原因を特定する
+### 5. SPA の画面遷移の Web Vitals は、ページの読み込みと分けて評価する
 
-`PerformanceObserver` で `long-animation-frame` エントリを監視し、
-50ms 超の長いアニメーションフレームを引き起こすスクリプトを特定して報告する。
+ページの読み込みと、JavaScript だけで切り替わる画面遷移（soft navigation）を 1 つの p75 に混ぜない。ダッシュボードとアラートは `navigationType` などで絞り込む。
 
 **根拠**:
-- Long Animation Frames（LoAF）API は Long Tasks API の後継で、レンダリングまで含めたブロッキングを計測できる
-- `web-vitals` attribution ビルドの `longAnimationFrameEntries` で INP との相関を確認できる
-- LoAF エントリには `scripts` 配列が含まれ、どのスクリプトがブロッキングしたかのソースURLと実行時間を提供する
-- Chrome 123+ でサポートされる。`PerformanceObserver` の `durationThreshold` は Event Timing（`PerformanceEventTiming`）用のオプションで LoAF には効かないため、報告対象はコード例のように `duration` で間引く
+- 画面遷移は HTML の取得がなく JavaScript も実行済みなので、LCP が速く出やすい。混ぜると、何も改善していないのに全体の値が良くなる
+- 分けて計測しないと、遷移後に起きた CLS や INP が、最初に開いたページの値に含まれる
+- ページの読み込み用の閾値を、画面遷移の LCP にそのまま当てはめない
+- 報告するのは Chromium 151 以降だけで、判定条件は今後変わる可能性がある。結果は一部の利用者のもの
+- 計測ツールの更新で既定が変わることがある。Sentry SDK v11 と `@vercel/speed-insights` 2.1 以降は、既定で画面遷移も計測する。更新した前後の値を、改善の成果として比べない。課金対象の件数が増えることもある
 
 **コード例**:
 ```ts
-// Good
-// lib/loaf-observer.ts - Long Animation Frames の監視
-export function observeLongAnimationFrames() {
-  if (!('PerformanceLongAnimationFrameTiming' in window)) {
-    return; // 未サポートブラウザはスキップ
-  }
+import { onLCP } from 'web-vitals';
 
-  const observer = new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) {
-      const loaf = entry as PerformanceLongAnimationFrameTiming;
+// Good: 遷移の種類を付けて記録し、集計で分ける
+onLCP(({ value, navigationType }) => {
+  record('lcp', value, { navigationType }); // 画面遷移なら 'soft-navigation'
+}, { reportSoftNavs: true });
 
-      // 100ms 超のフレームのみ報告（ノイズ削減）
-      if (loaf.duration < 100) continue;
-
-      const scripts = loaf.scripts.map((s) => ({
-        sourceURL: s.sourceURL,
-        invokerType: s.invokerType,   // 'event-listener' | 'user-callback' | 'resolve-promise' etc.
-        duration: s.duration,
-        executionStart: s.executionStart,
-      }));
-
-      sendToAnalytics({
-        type: 'long-animation-frame',
-        duration: loaf.duration,
-        blockingDuration: loaf.blockingDuration,
-        scripts,
-        renderStart: loaf.renderStart,
-        styleAndLayoutStart: loaf.styleAndLayoutStart,
-      });
-    }
-  });
-
-  observer.observe({ type: 'long-animation-frame', buffered: true });
-  return () => observer.disconnect();
-}
-
-// Bad
-// Long Tasks API のみ使う（レンダリング時間を含まないため原因特定が困難）
-const observer = new PerformanceObserver((list) => {
-  for (const entry of list.getEntries()) {
-    // Long Tasks はスクリプトのソース情報を持たない
-    console.warn('Long task detected', entry.duration);
-  }
-});
-observer.observe({ type: 'longtask' }); // LoAF に移行することを推奨
+// Bad: 種類を捨てて 1 つの p75 にまとめる
+// onLCP(({ value }) => record('lcp', value), { reportSoftNavs: true });
 ```
-
-**出典**:  
-- [Long Animation Frames API](https://developer.chrome.com/docs/web-platform/long-animation-frames) (Chrome Developers / 2024)
-- [web-vitals: longAnimationFrameEntries](https://github.com/GoogleChrome/web-vitals/blob/main/README.md#attribution) (GoogleChrome / GitHub)
-- [MDN: PerformanceObserver.observe()](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceObserver/observe) (MDN、`durationThreshold` の適用対象) ※2026-10-25 確認
-
-**バージョン**: Chrome 123+, web-vitals 4+（attribution ビルド）
-**確信度**: 中
-**最終更新**: 2026-10-25
-
----
-
-### 6. SPA のルート遷移（soft navigation）の Web Vitals は、ブラウザが報告する遷移単位の LCP・CLS・INP で計測し、ページロードと分けて評価する
-
-ページロード単位の Web Vitals は「ユーザーが着地したページ」しか測れない。SPA ではその後の遷移（soft navigation）が閲覧の大半を占めるため、遷移ごとの LCP・CLS・INP を計測し、Sentry v11 などの計測ツールでは遷移種別（ページロード / soft navigation / bfcache 復元）で分けて評価する。
-Vercel Speed Insights も 2026-11-17 から soft navigation を既定で計測するため、Navigation Type フィルタ（All / Hard / Soft）で分けて見る。
-
-**根拠**:
-- Chrome は soft navigation を「ユーザー操作で開始され、URL が目に見えて変わり、画面が描画される遷移」と定義している。この判定ヒューリスティクスは確定版ではなく、ブラウザごとに異なりうる（Sentry）
-- 遷移スパンの終了は「アプリがアイドルになった時点」で、ユーザーが新ルートを見られた時点とは一致しない。Sentry の例では、LCP は 0.65s、遷移スパンは 2.85s で終わっており、ルート単位の体感はスパン長では測れない
-- ページロードの CLS / INP は「ページを開いている間ずっと」を対象にするため、SPA では後から遷移した先のレイアウトシフトが着地ページのスコアに混ざる。soft navigation の Web Vitals を有効にすると、ページロードの Vitals は最初の soft navigation で確定し、以降は遷移先ルートに帰属する（Sentry）
-- 設定ページや決済の 2 ステップ目のように、クリックでしか到達しないページは、ページロード単位の Vitals にはほぼ載らない。Sentry の自社アプリでは、ページビューの約 62% が soft navigation（Sentry）
-- soft navigation は文書リクエストがなく JS が既に実行中のため、ページロードより速く出やすい。混在させると全体スコアが見かけ上改善する（Sentry の例: 全遷移の p75 LCP 2.48s に対し soft navigation のみで 1.17s）。両者は比較せず、ページロード用の good / poor 閾値を soft navigation に当てはめない
-- 既存のダッシュボード・アラートは遷移種別（Sentry では `browser.navigation.type` 属性。soft navigation は `soft-navigation`、bfcache 復元は `back-forward-cache`）で絞り込む。ページロードのアラートを維持するには、この 2 値を除外する
-- 制約: Chromium 151 以降のみが soft navigation を報告する（記事執筆時点）。結果はその割合のユーザーを表し、ブラウザの判定はルーターの遷移と一致しない（Sentry の自社アプリでは Chrome のルート変更の約 4 分の 3 が該当）
-- Vercel Speed Insights（`@vercel/speed-insights` 2.1.0+）は soft navigation で LCP・FCP・INP・CLS を取り、Real Experience Score に含める。文書リクエストが無いので TTFB は取らない。Chromium 系ブラウザのみが対象。soft navigation のデータ点も使用量（Speed Insights Plus の課金対象）に数えるため、更新後はイベント数と費用の増加を確認する（公式）
-
-**コード例**:
-```ts
-// Good: Sentry JavaScript SDK v11。browserTracingIntegration で soft navigation の LCP / CLS / INP が既定で有効
-import * as Sentry from '@sentry/browser';
-
-Sentry.init({
-  dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
-  tracesSampleRate: 1.0, // 本番では Rule #2 のサンプリング戦略に従う
-  integrations: [Sentry.browserTracingIntegration()],
-});
-
-// ページ全体の寿命で 1 組の Vitals に戻したい場合のみ、soft navigation を無効化する
-// integrations: [Sentry.browserTracingIntegration(), Sentry.webVitalsIntegration({ softNavigations: false })]
-
-// Vercel Speed Insights（@vercel/speed-insights 2.1.0+）は soft navigation の計測が既定で有効。
-// 止めたいときだけ softNavs={false} を渡して再デプロイする
-// <SpeedInsights softNavs={false} />  または  injectSpeedInsights({ softNavs: false });
-
-// Bad: soft navigation を含む全遷移を 1 つの p75 にまとめて、ページロード用の閾値で評価する
-// （遷移種別で絞り込まないダッシュボード / アラート）
-```
-
-**アンチパターン**:
-- SPA のルート遷移の速さを「遷移スパンの長さ」だけで判断する（アプリがアイドルになった時点で終わるため、ユーザーが見えた時点とずれる）
-- v11 へ上げた後に全体スコアが改善した理由を調べず、成果として報告する（遷移種別の構成が変わっただけの可能性がある）
-
-**出典引用**:
-> "Chrome now reports web vitals for soft navigations, and JavaScript SDKs v11 capture Largest Contentful Paint (LCP), Cumulative Layout Shift (CLS), and Interaction to Next Paint (INP) for each one."
-> ([Measuring soft navigation web vitals](https://blog.sentry.io/measuring-soft-navigation-web-vitals/), Sentry Blog、セクション "TL;DR") ※2026-10-29に実際にfetch成功
-
-> "Soft navigations are Chromium-only for now, and the heuristics for what counts as one may still change."
-> ([Measuring soft navigation web vitals](https://blog.sentry.io/measuring-soft-navigation-web-vitals/), Sentry Blog、セクション "Measuring the whole journey") ※2026-10-29に実際にfetch成功
-
-> "Speed Insights captures LCP, FCP, INP, and CLS for soft navigations and includes these measurements in your Real Experience Score. TTFB is not captured because there is no new document request."
-> ([Speed Insights now measures soft navigations](https://vercel.com/changelog/speed-insights-now-measures-soft-navigations), Vercel Changelog、本文) ※2026-11-18に実際にfetch成功
 
 **出典**:
-- [Measuring soft navigation web vitals](https://blog.sentry.io/measuring-soft-navigation-web-vitals/) (Sentry Blog、Sentry SDK v11 の soft navigation Web Vitals) ※2026-10-29に実際にfetch成功
-- [Speed Insights now measures soft navigations](https://vercel.com/changelog/speed-insights-now-measures-soft-navigations) (Vercel Changelog、Speed Insights の soft navigation 既定計測・Navigation Type フィルタ・課金) ※2026-11-18 fetch
-- [Speed Insights Configuration with @vercel/speed-insights](https://vercel.com/docs/speed-insights/package) (Vercel 公式 docs、`softNavs` オプション。2.1.0+) ※2026-11-18 fetch
+- [web-vitals: Report metrics for soft navigations](https://github.com/GoogleChrome/web-vitals#report-metrics-for-soft-navigations) (GoogleChrome公式) ※2026-12-29 確認
+- [Measuring soft navigation web vitals](https://blog.sentry.io/measuring-soft-navigation-web-vitals/) (Sentry公式ブログ) ※2026-10-29 fetch
+- [Speed Insights now measures soft navigations](https://vercel.com/changelog/speed-insights-now-measures-soft-navigations) (Vercel公式) ※2026-11-18 fetch
 
-**バージョン**: Sentry JavaScript SDK v11+（`browserTracingIntegration`）、`@vercel/speed-insights` 2.1.0+（`softNavs`）、soft navigation の報告は Chromium 151+
-**確信度**: 高（Sentry SDK・Vercel Speed Insights の挙動はそれぞれ提供元の公式情報。soft navigation のブラウザ仕様は発展途上のため変更の可能性あり）
-**最終更新**: 2026-11-18
+**バージョン**: web-vitals 6、Chromium 151+
+**確信度**: 高
+**最終更新**: 2026-12-29
 
 ---
-
-## 関連プラクティス
-
-- [`performance/core-web-vitals.md`](../performance/core-web-vitals.md) - LCP・INP・CLS の最適化手法
-- [`observability/metrics.md`](./metrics.md) - カスタムメトリクスとのデータ統合

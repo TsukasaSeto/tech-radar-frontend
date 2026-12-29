@@ -354,7 +354,7 @@ export default function DashboardPage() {
 - React の Error Boundary は render 中の例外のみキャッチし、イベントハンドラ内の例外はキャッチしない（別途処理が必要）
 - フォールバックなしでは画面が空白になりユーザー体験を著しく損なう
 - Error Boundary を置いていない SPA では、`lazy` import したルートのモジュールトップレベルで例外が出ると、レイアウトごとツリーが外れて画面全体が白くなると報告されている（zod 4.3 以降の `.pick()` が refine 済みスキーマで例外を投げた事例。型チェック・lint・ビルドは通っていた）。ルート単位の境界を置けば影響を該当画面に閉じ込められる
-- `react-error-boundary` の `onError` コールバックで Sentry 等への報告を一元化できる
+- `react-error-boundary` の `onError` コールバックで Sentry 等への報告を一元化できる。Sentry だけを使うなら `Sentry.ErrorBoundary` でもよく、`beforeCapture` で機能名のタグを付けられる。どちらも関数の props を受け取るので、Client Component のラッパーに包む。両方を重ねると二重に報告される
 
 **コード例**:
 ```tsx
@@ -426,7 +426,7 @@ export function AppErrorBoundary({ children }: { children: React.ReactNode }) {
 
 **バージョン**: react-error-boundary 4+, React 18+
 **確信度**: 高
-**最終更新**: 2026-11-01
+**最終更新**: 2026-12-29
 
 ---
 

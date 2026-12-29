@@ -312,7 +312,7 @@ process.exit(leaked ? 1 : 0);
 ```
 
 **カバレッジ補足**:
-- 環境変数だけでなく、Source Map にコメントで PII / コメントが残るケースもある → Source Map をクライアント配信しない（Sentry へアップロードする場合は SDK の既定でアップロード後にクライアントの `.map` が削除される。`practices/observability/error-tracking.md` #4・#9）
+- 環境変数だけでなく、Source Map にコメントで PII / コメントが残るケースもある → Source Map をクライアント配信しない（Sentry へアップロードする場合は `sourcemaps.delete: true` で消す。`practices/observability/error-tracking.md` #4）
 - `.env.local` を accidentally commit する事故は `.gitignore` + pre-commit hook で防ぐ
 - Vercel・Cloudflare のビルドログにもシークレットを `***` で伏字化する機能あり
 
@@ -334,7 +334,7 @@ process.exit(leaked ? 1 : 0);
 
 #### 追加根拠 (2026-05-16)
 
-`.map` をデプロイに残す構成（ブラウザの DevTools でも本番のソースを読みたい場合）でのアクセス制限は、Vercel なら Protected Source Maps（`practices/observability/error-tracking.md` #9）を使う。Sentry SDK の既定のようにアップロード後に `.map` を削除していれば、配信される `.map` は残らない。
+`.map` をデプロイに残す構成（ブラウザの DevTools でも本番のソースを読みたい場合）でのアクセス制限は、Vercel なら Protected Source Maps（`practices/observability/error-tracking.md` #4）を使う。Sentry SDK の `sourcemaps.delete: true` で `.map` を削除していれば、配信される `.map` は残らない。
 
 **Vercel 以外の対応（参考）**:
 ```nginx

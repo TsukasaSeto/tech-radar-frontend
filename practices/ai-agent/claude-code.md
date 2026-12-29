@@ -2443,6 +2443,7 @@ Sentry MCP または Sentry CLI でエラーの詳細（スタックトレース
 - エージェントの自律修正のボトルネックは知能ではなく「何が壊れたかを知らないこと」
 - Sentry MCP はエラーデータをエージェントが直接読める形式で提供し、IDE 内で修正まで完結する
 - draft PR + 人間レビューにより、エージェントの過誤が本番コードに直接入ることを防ぐ
+- エージェントに渡した内容は、外部のモデル提供者に送られ、会話ログにも残る。渡すのは個人情報を除去した Sentry のイベントだけにし（`observability/error-tracking.md` #3）、環境変数の値や生のリクエストログを貼り付けない
 - Sentry MCP は Claude Code・Cursor・Windsurf・VS Code の各エージェントで動作する
 
 **コード例**:
@@ -2453,6 +2454,9 @@ claude mcp add --transport http sentry https://mcp.sentry.dev/mcp
 
 # または Sentry CLI を直接インストール
 curl https://cli.sentry.dev/install -fsS | bash
+
+# CLI なら、必要なイシューだけを JSON で取り出して渡せる
+sentry issue view CHECKOUT-P1 --json
 ```
 
 複数のコーディングエージェントにまとめて登録する `npx add-mcp https://mcp.sentry.dev/mcp` という方法もあるが、`add-mcp` は Sentry や Anthropic のツールではないサードパーティの npm パッケージ（neon-solutions/add-mcp）なので、使う場合は中身と書き込み先の設定ファイルを確認してから実行する。
@@ -2476,9 +2480,10 @@ Sentry が社内実装している `repro` スキルの設計原則: issue URL �
 - [Works on my machine: how we use AI to reproduce reported bugs](https://blog.sentry.io/ai-bug-reproduction/) (Sentry公式ブログ、バグ再現スキルの設計) ※2026-06-08に実際にfetch成功
 - [Sentry MCP Server](https://mcp.sentry.dev/) (Sentry 公式、docs.sentry.io/ai/mcp/ の転送先。Claude Code は `claude mcp add --transport http sentry https://mcp.sentry.dev/mcp/{organizationSlug}/{projectSlug}`・ベース URL は `https://mcp.sentry.dev/mcp`・接続は OAuth) ※2026-10-25 確認
 - [add-mcp（npm）](https://www.npmjs.com/package/add-mcp) (neon-solutions/add-mcp のサードパーティ製 CLI。Sentry の MCP ページには記載なし) ※2026-10-25 確認
+- [Sentry CLI: issue](https://cli.sentry.dev/commands/issue/) (Sentry公式、`issue view` と `--json`) ※2026-10-25 確認
 
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-29
 
 ---
 
