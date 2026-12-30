@@ -156,11 +156,13 @@ export default async function Page() {
 | React の `cache()` | 1 回の描画 | 同じ描画の中で、ORM などの取得を重複させない |
 | `'use cache'` | リクエスト間 | 共有してよいデータ。Cache Components が有効なときの標準 |
 | `'use cache: remote'` | 全インスタンス | 遅い処理や、回数に制限がある API（#11） |
+| `fetch` の `next.revalidate` / `force-cache` | リクエスト間 | Cache Components が無効のときの、`fetch` の取得 |
 | `unstable_cache` | リクエスト間 | Cache Components が無効のときの、`fetch` 以外の取得 |
 | キャッシュしない | - | 常に最新が必要なデータ |
 
 **根拠**:
-- 同じ URL とオプションの GET の `fetch` は、描画の中で自動的に 1 回にまとまる。`cache()` が要るのは ORM や SDK の呼び出し
+- 同じ URL とオプションの GET の `fetch` は、描画の中で自動的に 1 回にまとまる。`cache()` が要るのは、ORM や SDK の呼び出しと、`signal` を渡した `fetch`
+- `fetch` の応答は、指定しなければ保存されない。保存するなら `next.revalidate` か `cache: 'force-cache'` と、無効化に使う `next.tags` を書く
 - `cache()` は React の描画の中でだけ働く。Route Handler では重複を防げない
 - `unstable_cache` は Next.js 16 で `'use cache'` に置き換えられたが、今も動く。急いで移行しなくてよい
 - `'use cache'` の値がデプロイの後も使えるのは、Turbopack の本番ビルドで、永続する保存先があるときだけ（#10）。webpack のビルドで残したいデータには `unstable_cache` を使う
@@ -181,7 +183,16 @@ export async function getCategories() {
   return db.category.findMany();
 }
 
-// Cache Components が無効
+// Cache Components が無効: fetch の場合
+export async function getProducts() {
+  const res = await fetch('https://api.example.com/products', {
+    next: { revalidate: 60, tags: ['products'] },
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return productsSchema.parse(await res.json());
+}
+
+// Cache Components が無効: fetch 以外の場合
 export const getCategoriesLegacy = unstable_cache(
   async () => db.category.findMany(),
   ['categories'],
@@ -195,12 +206,13 @@ export const getCategoriesLegacy = unstable_cache(
 
 **出典**:
 - [unstable_cache](https://nextjs.org/docs/app/api-reference/functions/unstable_cache) (Next.js公式、後継と、使い続ける条件) ※2026-12-29 確認
+- [fetch](https://nextjs.org/docs/app/api-reference/functions/fetch) (Next.js公式、`next.revalidate` / `next.tags` と、重複をまとめる条件) ※2026-12-31 確認
 - [use cache: remote](https://nextjs.org/docs/app/api-reference/directives/use-cache-remote) (Next.js公式、デプロイをまたぐ条件) ※2026-12-29 確認
 - [cache](https://react.dev/reference/react/cache) (React公式、描画の外では働かない) ※2026-12-29 確認
 
 **バージョン**: Next.js 16+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-31
 
 ---
 

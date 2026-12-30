@@ -1,6 +1,6 @@
 # データフェッチのベストプラクティス
 
-> `fetch` のキャッシュの指定は [`api-client/rest.md`](../api-client/rest.md) #5、キャッシュの方式は [`caching.md`](./caching.md) #4 を参照。
+> キャッシュの方式と `fetch` の指定は [`caching.md`](./caching.md) #4 を参照。
 
 ## ルール
 

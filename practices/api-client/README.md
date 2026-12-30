@@ -5,12 +5,12 @@ REST / GraphQL / gRPC など、フロントエンドからのAPI通信に関す�
 
 ## トピック
 
-- `rest.md` - REST API クライアント（fetch, ky, axios, openapi-fetch等）
-- `graphql.md` - GraphQL クライアント（Apollo, urql, GraphQL Code Generator等）
-- `grpc.md` - gRPC / gRPC-Web / Connect クライアント
-- `error-handling.md` - APIエラーの分類と処理パターン
-- `caching.md` - APIレスポンスキャッシュ（TanStack Query, SWR, RTK Query等）
-- `type-safety.md` - スキーマ駆動開発、型生成、ランタイム検証
+- `rest.md` - REST の共通クライアント、中断と上限時間、OpenAPI からの生成
+- `graphql.md` - GraphQL のフラグメント、型の生成、更新後のキャッシュ、CDN
+- `grpc.md` - gRPC / Connect の transport の選択とストリーミング
+- `error-handling.md` - API エラーの分類と再試行の判断
+- `caching.md` - クライアント側のキャッシュ（TanStack Query, SWR）
+- `type-safety.md` - 契約の形式の選択、応答の検証、CI での契約の確認
 
 ## 関連カテゴリ
 

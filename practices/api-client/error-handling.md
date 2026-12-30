@@ -1,574 +1,266 @@
 # API エラー処理のベストプラクティス
 
-> **層責任**: このファイルは **HTTP / API 層**（4xx・5xx 分類、リトライ判定、認証エラー処理、トランスポートエラー）を扱う。
-> - **UI 層**（Error Boundary、`error.tsx`、Result 型、回復 UI）→ [`architecture/error-handling.md`](../architecture/error-handling.md)
-> - **観測 / 集計層**（Sentry キャプチャ、ノイズ削減、PII スクラブ）→ [`observability/error-tracking.md`](../observability/error-tracking.md)
->
-> 流れは `HTTP エラー検知（ここ）→ 分類 → 回復 UI → ログ・Sentry 通知` の方向。
+> HTTP / API 層のエラー（分類、再試行の判断）を扱う。画面での表示と回復は [`architecture/error-handling.md`](../architecture/error-handling.md)、監視への送信は [`observability/error-tracking.md`](../observability/error-tracking.md) を参照。
 
 ## ルール
 
-### 1. HTTP ステータスコードを分類してエラー種別を判定する
+### 1. HTTP の失敗は、共通の `ApiError` に変換して throw する
 
-HTTP レスポンスのステータスコードを 4xx（クライアントエラー）と 5xx（サーバーエラー）に
-分類し、それぞれに適した処理を行う。
+状態コード、エラーの種類を表すコード、再試行までの待ち時間を 1 つの型にまとめる。画面に出す文言への変換は、UI の側で行う（[`architecture/error-handling.md`](../architecture/error-handling.md) #5）。
 
 **根拠**:
-- 4xx はクライアント起因（バリデーションエラー、認証エラー等）でユーザーへの表示が必要
-- 5xx はサーバー起因でリトライやフォールバックが有効なケースが多い
-- 429 Too Many Requests はレートリミットのため `Retry-After` ヘッダーを尊重すべき。`Retry-After` は秒数と HTTP-date の 2 形式があるので、`Number()` ではなく #3 の `parseRetryAfter` で解釈する（HTTP-date だと `Number()` は NaN になる）
-- エラー種別を統一した型で表現することでエラー処理が一貫する
+- `fetch` は、4xx / 5xx でも reject しない。変換する場所が散らばると、確認の漏れが起きる
+- 成否は `response.ok` で判断する。本文の有無や中身では判断しない
+- 失敗したときの本文は、JSON とは限らない。プロキシの HTML や空の本文、`null` でも、状態コードを失わないようにする
+- `Retry-After` は、秒数か日時のどちらかで届く。別のオリジンの API では、サーバーが `Access-Control-Expose-Headers` に加えないと読めない
 
 **コード例**:
 ```ts
-// lib/api-error.ts
+// Good: lib/api-error.ts
+import { z } from 'zod';
+
 export class ApiError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly code: string,
-    message: string,
-    public readonly retryAfterMs?: number,
-  ) {
+  override readonly name = 'ApiError';
+  readonly status: number;
+  readonly code: string;
+  readonly retryAfterMs: number | undefined;
+
+  constructor(status: number, code: string, message: string, retryAfterMs?: number) {
     super(message);
-    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.retryAfterMs = retryAfterMs;
   }
 
-  get isClientError() { return this.status >= 400 && this.status < 500; }
-  get isServerError() { return this.status >= 500; }
-  get isUnauthorized() { return this.status === 401; }
-  get isForbidden() { return this.status === 403; }
-  get isNotFound() { return this.status === 404; }
-  get isRateLimited() { return this.status === 429; }
-}
-
-// lib/http.ts - エラーの分類と変換
-import { ApiError } from './api-error';
-import { parseRetryAfter } from './retry-after'; // #3 で定義（秒数と HTTP-date の両方に対応）
-
-export async function handleResponse<T>(response: Response): Promise<T> {
-  if (response.ok) return response.json() as Promise<T>;
-
-  const body = await response.json().catch(() => ({}));
-
-  throw new ApiError(
-    response.status,
-    (body as { code?: string }).code ?? 'UNKNOWN',
-    (body as { message?: string }).message ?? `HTTP ${response.status}`,
-    parseRetryAfter(response.headers.get('Retry-After')) ?? undefined,
-  );
-}
-
-// コンポーネントでのエラー処理
-async function handleSubmit(data: FormData) {
-  try {
-    await createUser(data);
-  } catch (error) {
-    if (error instanceof ApiError) {
-      if (error.isUnauthorized) {
-        redirectToLogin();
-      } else if (error.status === 422) {
-        showValidationErrors(error);
-      } else if (error.isRateLimited) {
-        showMessage(
-          error.retryAfterMs !== undefined
-            ? `${Math.ceil(error.retryAfterMs / 1000)}秒後に再試行してください`
-            : 'しばらく経ってから再試行してください',
-        );
-      } else if (error.isServerError) {
-        showMessage('サーバーエラーが発生しました。しばらく経ってから再試行してください。');
-      }
-    }
+  get isServerError() {
+    return this.status >= 500;
   }
+}
+
+const errorBody = z.object({ code: z.string(), message: z.string() }).partial().catch({});
+
+export function toApiError(res: Response, body: unknown): ApiError {
+  const { code = 'UNKNOWN', message = `HTTP ${res.status}` } = errorBody.parse(body);
+  return new ApiError(res.status, code, message, parseRetryAfter(res.headers.get('Retry-After')));
+}
+
+export function parseRetryAfter(value: string | null): number | undefined {
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const date = / GMT$/.test(value) ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
+}
+
+export async function assertOk(res: Response): Promise<void> {
+  if (res.ok) return;
+  throw toApiError(res, await res.json().catch(() => undefined));
 }
 ```
 
-**出典**:
-- [MDN: HTTP response status codes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status) (MDN Web Docs)
-- [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (IETF)
+```ts
+// Bad: 本文が HTML だと SyntaxError になり、502 だったことが分からなくなる
+const body = await res.json();
+if (!res.ok) throw new Error(body.message);
+```
 
-**バージョン**: 全バージョン（HTTP仕様）
+**出典**:
+- [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-15) (IETF、状態コード) ※2026-12-31 確認
+- [RFC 9110: Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3) (IETF、秒数と日時の 2 形式) ※2026-12-31 確認
+- [Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers) (MDN、別のオリジンから読めるヘッダー) ※2026-12-31 確認
+
+**バージョン**: 全バージョン（コード例は Zod 4+）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-31
 
 ---
 
-### 2. ネットワークエラーとサーバーエラーを区別して処理する
+### 2. 応答が届かない失敗は、中断・時間切れ・通信の失敗に分ける
 
-`fetch` が reject されるネットワークエラー（オフライン、DNS失敗等）と、
-レスポンスが返る HTTP エラーを別々に扱う。
+`fetch` の reject には、違う原因が混ざる。画面を離れたことによる中断は失敗として扱わず、時間切れと通信の失敗だけを利用者に伝える。
 
 **根拠**:
-- ネットワークエラーはユーザーへ「接続を確認してください」のメッセージが適切
-- サーバーエラーは「しばらくしてから再試行」が適切
-- それぞれリトライ可能かどうかの判断が異なる
-- `navigator.onLine` と組み合わせてオフライン検知を改善できる
+- 中断は `AbortError`、`AbortSignal.timeout()` の時間切れは `TimeoutError` になる。どちらも `DOMException`
+- 通信の失敗は `TypeError` になるが、URL の誤りや CSP による拒否も同じ型で届く。原因を断定する文言にしない
+- `try` で囲むのは `fetch` だけにする。JSON の解析の失敗まで含めると、通信の失敗と区別できない
+- `navigator.onLine` が `true` でも、インターネットにつながるとは限らない。文言の補助に使い、再試行の判断には使わない
 
 **コード例**:
 ```ts
-// lib/fetch-with-error-handling.ts
-type NetworkError = { type: 'network'; message: string };
-type HttpError = { type: 'http'; status: number; message: string };
-type FetchError = NetworkError | HttpError;
+// Good: 通信の失敗だけを NetworkError に変え、中断と時間切れはそのまま投げる
+import { assertOk } from '@/lib/api-error'; // #1
 
-async function safeFetch<T>(
-  url: string,
-  options?: RequestInit,
-): Promise<{ data: T; error: null } | { data: null; error: FetchError }> {
+export class NetworkError extends Error {
+  override readonly name = 'NetworkError';
+}
+
+export async function send(input: string, init: RequestInit = {}): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(url, options);
-  } catch (err) {
-    // キャンセル（AbortError）は障害ではないので、そのまま呼び出し元へ投げる
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    // TypeError: Failed to fetch → ネットワークエラー
-    return {
-      data: null,
-      error: {
-        type: 'network',
-        message: navigator.onLine
-          ? 'サーバーに接続できませんでした'
-          : 'インターネット接続を確認してください',
-      },
-    };
+    res = await fetch(input, init);
+  } catch (error) {
+    if (init.signal?.aborted) throw error; // AbortError か TimeoutError
+    throw new NetworkError('応答を受け取れませんでした', { cause: error });
   }
-
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    return {
-      data: null,
-      error: {
-        type: 'http',
-        status: res.status,
-        message: (body as { message?: string }).message ?? `HTTP ${res.status}`,
-      },
-    };
-  }
-  // JSON の解析失敗はネットワーク障害ではないので、try の外で例外のまま投げる
-  return { data: (await res.json()) as T, error: null };
+  await assertOk(res);
+  return res;
 }
 
-// 使用例
-const { data, error } = await safeFetch<User>('/api/users/123');
-if (error) {
-  if (error.type === 'network') {
-    showOfflineMessage(error.message);
-  } else {
-    showHttpError(error.status, error.message);
-  }
+export const isCanceled = (error: unknown) =>
+  error instanceof DOMException && error.name === 'AbortError';
+```
+
+```ts
+// Bad: 利用者が画面を離れただけでも、エラーを表示する
+try {
+  await send('/api/users', { signal });
+} catch {
+  showError('インターネット接続を確認してください');
 }
 ```
 
 **出典**:
-- [MDN: TypeError: Failed to fetch](https://developer.mozilla.org/en-US/docs/Web/API/fetch#exceptions) (MDN Web Docs)
+- [Window: fetch() - Exceptions](https://developer.mozilla.org/en-US/docs/Web/API/Window/fetch#exceptions) (MDN、reject する条件) ※2026-12-31 確認
+- [AbortSignal: timeout()](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static) (MDN、`TimeoutError` と `AbortError` の違い) ※2026-12-31 確認
+- [Navigator: onLine](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/onLine) (MDN、`true` は接続を保証しない) ※2026-12-31 確認
 
-**バージョン**: 全モダンブラウザ
+**バージョン**: 全モダンブラウザ（`TimeoutError` の区別は Chrome 124+）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-31
 
 ---
 
-### 3. 指数バックオフ＋ジッターでリトライ戦略を実装する
+### 3. 再試行は 1 つの層だけで行い、重ねて実行しても安全なリクエストに限る
 
-サーバーエラー（5xx）やネットワークエラーのリトライには、
-固定間隔ではなく指数バックオフ＋ランダムジッターを使う。
+再試行してよいかは、「失敗が一時的か」と「2 回実行されても結果が変わらないか」の両方で決める。間隔は指数バックオフにばらつき（ジッター）を加え、回数に上限を付ける。
+
+| 失敗 | GET / HEAD / PUT / DELETE | POST / PATCH |
+|---|---|---|
+| 429、503 | `Retry-After` を待って再試行 | サーバーが重複を防ぐ場合だけ |
+| 408、500、502、504、通信の失敗、時間切れ | 回数を絞って再試行 | サーバーが重複を防ぐ場合だけ |
+| 401 | トークンを更新して 1 回だけ（[`security/auth-token-storage.md`](../security/auth-token-storage.md) #5） | 同左 |
+| 409 | 最新の状態を取得し、利用者かアプリが競合を解決してから | 同左 |
+| 400、403、404、422 | しない | しない |
 
 **根拠**:
-- 固定間隔のリトライは多数のクライアントが同時にサーバーを叩く「Thundering Herd」問題を引き起こす
-- ジッターを加えることでリトライのタイミングを分散させ、サーバーへの負荷集中を防ぐ
-- ky の `retry` は指数バックオフが既定で、ジッターは `jitter: true` を指定したときだけ掛かる（既定は無効）。`Retry-After` は `afterStatusCodes`（既定は 413 / 429 / 503）のステータスで ky が自動的に尊重し、その場合はジッターを掛けない
-- べき等でない操作（POST / PATCH）は、`Idempotency-Key` を付けるなどサーバー側で重複実行を防げる場合だけリトライする（下の判定表と冪等性チェックリストを参照）
-- 手動で実装する場合、リトライしないステータス（400 / 401 / 403 / 404 / 422 など）で投げた例外を同じ `try` の `catch` が拾うと、意図に反して再試行してしまう。`try` は `fetch` の呼び出しだけを囲み、再試行しないエラーはその外で投げる
-- **失敗を待ってからリトライするのではなく、遅延しきい値で予防的にバックアップリクエストを送る「Hedged Requests」も有効な補完策**: LLM/STT API 等テール遅延（p95/p99）が長いべき等な呼び出しでは、`hedgeAfterMs` 経過時点でバックアップリクエストを追加送信し、先に完了した方を採用・残りをキャンセルする。通常の指数バックオフ＋ジッターは「失敗後」のリカバリ、Hedged Requests は「遅延時」の先制対応という異なる軸の戦略であり、べき等性とキャンセル処理の実装が前提になる
+- 通信ライブラリと TanStack Query の両方で再試行すると、回数が掛け算になる。どちらかを 0 にする
+- 失敗の応答でも、サーバーでは処理が終わっていることがある。POST の再試行には、サーバーが重複を防ぐ仕組み（`Idempotency-Key` など）が要る。ヘッダーを付けるだけでは防げない
+- 重複を防ぐキーは、利用者の 1 回の操作につき 1 つ作り、再試行でも同じ値と同じ本文を送る。結果が分からないまま失敗したら、次に押されたときも同じキーを使う
+- 間隔をそろえると、障害から戻ったサーバーに全員が同時に再送する
+- `Retry-After` が待てる長さを超えたら、短く切り詰めて送らず、失敗として扱う
+- 時間切れの `signal` は使い回せない。試すたびに作る（[`rest.md`](./rest.md) #1）
 
 **コード例**:
 ```ts
-// ky を使ったリトライ設定（推奨）
-import ky from 'ky';
+// Good: 再試行は TanStack Query に任せ、ky 側は retry: 0 にする
+import { ApiError } from '@/lib/api-error'; // #1
+import { NetworkError } from '@/lib/send'; // #2
 
-export const http = ky.create({
-  retry: {
-    limit: 3,
-    methods: ['get', 'head'],  // べき等なメソッドのみ
-    statusCodes: [408, 429, 500, 502, 503, 504],
-    backoffLimit: 3000,  // 最大待機時間 3秒
-    delay: attemptCount => 0.3 * 2 ** (attemptCount - 1) * 1000,  // 300ms, 600ms, 1200ms
-    jitter: true,  // 既定は無効。true で 0〜計算値の範囲にばらす（フルジッター）
-  },
-});
-```
+const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
+const MAX_WAIT_MS = 30_000;
 
-```ts
-// lib/fetch-with-retry.ts - 手動実装（ky が使えない場合）
-import { ApiError } from './api-error';
-import { parseRetryAfter } from './retry-after';
-
-const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS']);
-const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
-
-// POST / PATCH は Idempotency-Key があるときだけ再送する
-function isSafeToRetry(options: RequestInit): boolean {
-  const method = (options.method ?? 'GET').toUpperCase();
-  return IDEMPOTENT_METHODS.has(method) || new Headers(options.headers).has('Idempotency-Key');
-}
-
-function backoffWithJitter(attempt: number): number {
-  return Math.random() * Math.min(1000 * 2 ** attempt, 10_000);  // フルジッター
-}
-
-export async function fetchWithRetry<T>(
-  url: string,
-  options: RequestInit = {},
-  maxRetries = 3,
-): Promise<T> {
-  const canRetry = isSafeToRetry(options);
-  let lastError: unknown;
-
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const isLastAttempt = !canRetry || attempt === maxRetries;
-
-    let res: Response;
-    try {
-      res = await fetch(url, options);
-    } catch (err) {
-      // キャンセルは再送しない。それ以外は fetch が reject したネットワークエラー
-      if (err instanceof DOMException && err.name === 'AbortError') throw err;
-      lastError = err;
-      if (isLastAttempt) break;
-      await new Promise(resolve => setTimeout(resolve, backoffWithJitter(attempt)));
-      continue;
-    }
-
-    if (res.ok) return (await res.json()) as T;
-
-    const retryAfterMs = parseRetryAfter(res.headers.get('Retry-After'));
-    const error = new ApiError(res.status, 'HTTP_ERROR', `HTTP ${res.status}`, retryAfterMs ?? undefined);
-
-    // 400 / 401 / 403 / 404 / 422 などは再試行せず、すぐ呼び出し元へ投げる
-    if (!RETRYABLE_STATUSES.has(res.status)) throw error;
-
-    lastError = error;
-    if (isLastAttempt) break;
-    // Retry-After があればそれを優先し、なければ指数バックオフ＋ジッター
-    await new Promise(resolve => setTimeout(resolve, retryAfterMs ?? backoffWithJitter(attempt)));
+export function shouldRetry(failureCount: number, error: Error): boolean {
+  if (failureCount >= 2) return false;
+  if (error instanceof ApiError) {
+    return RETRYABLE.has(error.status) && (error.retryAfterMs ?? 0) <= MAX_WAIT_MS;
   }
-
-  throw lastError;
+  return error instanceof NetworkError || error.name === 'TimeoutError';
 }
+
+export function retryDelay(failureCount: number, error: Error): number {
+  if (error instanceof ApiError && error.retryAfterMs !== undefined) return error.retryAfterMs;
+  return Math.random() * Math.min(1000 * 2 ** failureCount, MAX_WAIT_MS);
+}
+
+// new QueryClient({ defaultOptions: { queries: { retry: shouldRetry, retryDelay } } }) として使う
+// 更新（useMutation）は、既定では再試行しない
 ```
 
 ```ts
-// Bad: 固定間隔リトライ（Thundering Herd の原因）
-for (let i = 0; i < 3; i++) {
-  await new Promise(resolve => setTimeout(resolve, 1000));  // 全クライアントが同時にリトライ
-  try { return await fetch(url); } catch {}
-}
+// Good: 重複を防ぐ API だけ、更新も再試行する。キーは variables に入れ、再試行でも変えない
+export const usePurchase = () =>
+  useMutation({
+    mutationFn: ({ order, idempotencyKey }: { order: Order; idempotencyKey: string }) =>
+      postOrder(order, { 'Idempotency-Key': idempotencyKey }),
+    retry: shouldRetry,
+    retryDelay,
+  });
 ```
 
-**HTTP ステータスコード別リトライ判定表**:
-
-クライアント側で「リトライしてよいか」を一義的に判断するための表。
-リトライの可否は **冪等性** と **エラーの一時性** の 2 軸で決まる。
-
-| ステータス | 意味 | 冪等メソッド (GET/HEAD/PUT/DELETE) | 非冪等メソッド (POST/PATCH) |
-|---|---|---|---|
-| **408** Request Timeout | クライアント送信が間に合わなかった | ✅ 再試行 | ⚠️ Idempotency-Key 必須 |
-| **425** Too Early | early data 拒否 | ✅ 再試行 | ✅ 再試行 |
-| **429** Too Many Requests | レート制限 | ✅ `Retry-After` ヘッダー尊重 | ⚠️ Idempotency-Key があるか、サーバーが未処理を保証する場合のみ（`Retry-After` を尊重） |
-| **500** Internal Server Error | サーバー側エラー | ✅ 再試行（1〜3 回） | ❌ サーバー側で処理済の可能性あり、冪等性キー必須 |
-| **502** Bad Gateway | 上流サーバー応答異常 | ✅ 再試行 | ⚠️ Idempotency-Key 必須 |
-| **503** Service Unavailable | 一時的障害 | ✅ `Retry-After` 尊重 | ⚠️ Idempotency-Key があるか、サーバーが未処理を保証する場合のみ（`Retry-After` を尊重） |
-| **504** Gateway Timeout | 上流タイムアウト | ✅ 再試行 | ⚠️ サーバー側到達確認後に再試行 |
-| **400** Bad Request | リクエスト不正 | ❌ リトライ不可 | ❌ リトライ不可 |
-| **401** Unauthorized | 認証失敗 | ⚠️ トークンリフレッシュ後 1 回のみ | ⚠️ トークンリフレッシュ後 1 回のみ |
-| **403** Forbidden | 認可失敗 | ❌ リトライ不可 | ❌ リトライ不可 |
-| **404** Not Found | リソース不在 | ❌ リトライ不可 | ❌ リトライ不可 |
-| **409** Conflict | 楽観ロック競合等 | ⚠️ 最新版を取得して再試行（ロジック側で判断） | ⚠️ 最新版を取得して再試行 |
-| **410** Gone | 削除済み | ❌ リトライ不可 | ❌ リトライ不可 |
-| **422** Unprocessable Entity | バリデーション失敗 | ❌ リトライ不可 | ❌ リトライ不可 |
-| Network error | DNS/TCP/TLS 失敗 | ✅ 再試行 | ⚠️ Idempotency-Key 必須 |
-
-凡例: ✅ リトライしてよい / ⚠️ 条件付き / ❌ リトライ不可
-
-`Retry-After` は「いつ再送してよいか」を示すだけで、同じリクエストを 2 回実行しても安全であることは保証しない。非冪等メソッドでは待機時間に関係なく冪等性の条件を確認する。
-
-**冪等性チェックリスト（非冪等メソッドをリトライする前に確認）**:
-
-1. **`Idempotency-Key` ヘッダーをサーバーが受け付けるか？**
-   - Stripe / Square / 主要決済 API は対応。重複リクエストを検出してくれる
-   - 自社 API なら同等の仕組みを実装する
-2. **クライアント側で `crypto.randomUUID()` を生成しているか？**
-   - リクエスト ID を Mutation 単位で固定（UI 上の 1 操作 = 1 ID）
-   - リトライしても同じ ID を再送する
-3. **副作用が外部に伝播する操作か？**
-   - メール送信、課金、外部 webhook → 冪等性キー必須
-   - 内部 DB 更新のみ → サーバー側で重複排除しているなら緩めて良い
-4. **タイムアウト後の状態が判明しているか？**
-   - 504 後に「リソース作成済みか」を GET で確認してから再試行する設計が安全
-
-**コード例（Idempotency-Key）**:
 ```ts
-import ky from 'ky';
-
-async function purchase(item: Item, quantity: number) {
-  const idempotencyKey = crypto.randomUUID(); // 1 操作 = 1 ID
-
-  return ky.post('/api/purchase', {
-    json: { itemId: item.id, quantity },
-    headers: { 'Idempotency-Key': idempotencyKey },
-    retry: {
-      limit: 3,
-      methods: ['post'], // 通常 ky は POST をリトライしないが、Idempotency-Key 付きなら可
-      statusCodes: [408, 425, 429, 500, 502, 503, 504],
-    },
-  }).json();
-}
-```
-
-**`Retry-After` ヘッダーの尊重**:
-
-サーバーが `Retry-After: 30`（秒）または HTTP-date 形式で返したら、それを尊重する。
-固定指数バックオフよりサーバーが指定した値を優先することで、レート制限解除を最短で待てる。
-
-ky は `afterStatusCodes`（既定 413 / 429 / 503）のステータスで `Retry-After` を読み、その時間だけ待ってから再試行する。`afterResponse` フックで待機を足すと、ky 自身の待機と合わせて二重に待つことになるので書かない。待機の上限は `maxRetryAfter` で決める。
-
-```ts
-import ky from 'ky';
-
-export const rateLimitedHttp = ky.create({
-  retry: {
-    limit: 5,
-    statusCodes: [429, 503],
-    maxRetryAfter: 60_000,  // サーバー指定の待機が長すぎるときの上限
-    jitter: true,           // Retry-After がないときのバックオフにだけ掛かる
-  },
-});
-```
-
-手動実装や `ApiError` を組み立てる箇所（#1・#5）では、次のパーサーを共通で使う。
-
-```ts
-// lib/retry-after.ts - 秒数と HTTP-date の両形式を解釈し、ミリ秒で返す
-export function parseRetryAfter(header: string | null): number | null {
-  if (!header) return null;
-  const seconds = Number(header);
-  if (!Number.isNaN(seconds)) return seconds * 1000;
-  const date = Date.parse(header);
-  if (!Number.isNaN(date)) return Math.max(0, date - Date.now());
-  return null;
-}
+// Bad: 試すたびにキーが変わるので、二重に購入される
+mutationFn: (order: Order) => postOrder(order, { 'Idempotency-Key': crypto.randomUUID() }),
 ```
 
 **出典**:
-- [AWS: Exponential Backoff and Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/) (AWS Architecture Blog / 2015)
-- [ky README: retry](https://github.com/sindresorhus/ky#retry) (sindresorhus/ky / GitHub、`jitter` の既定は無効・`afterStatusCodes` での `Retry-After` の扱い・ヘッダーがあるときはジッターを掛けない) ※2026-10-25 確認（ky 2.2.0 の README）
-- [RFC 9110: HTTP Semantics - Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#field.retry-after) (IETF)
-- [RFC 9110: HTTP Semantics - Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) (IETF)
-- [Stripe API: Idempotent Requests](https://docs.stripe.com/api/idempotent_requests) (Stripe Docs)
-- [TypeScriptでHedged Requestsを実装する：LLM/STT APIの尾遅延を面接で説明する](https://qiita.com/Karentia/items/21c03624da1be9c7e4fc) (Qiita Karentia、遅延しきい値でのバックアップリクエスト送信・冪等性とキャンセル処理の実装例) ※2026-07-08に実際にfetch成功
+- [RFC 9110: Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) (IETF、自動で再送してよいメソッド) ※2026-12-31 確認
+- [Exponential Backoff And Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/) (AWS Architecture Blog、ばらつきを加える理由) ※2026-12-31 確認
+- [Stripe API: Idempotent requests](https://docs.stripe.com/api/idempotent_requests) (Stripe公式、同じキーと同じ本文で送る) ※2026-12-31 確認
+- [TanStack Query: Query Retries](https://tanstack.com/query/latest/docs/framework/react/guides/query-retries) (TanStack公式、`retry` と `retryDelay`) ※2026-12-31 確認
 
-**バージョン**: ky 2.0+（`jitter` を使う例。手動実装と判定表はバージョン非依存）
+**バージョン**: TanStack Query 5+（コード例）
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-31
 
 ---
 
-### 4. GraphQL エラーは HTTP 200 でも発生することを考慮する
+### 4. GraphQL は HTTP 200 でも失敗を含むので、`errors` と `data` の両方を確かめる
 
-GraphQL API は HTTP 200 でレスポンスを返しつつ、
-`errors` フィールドにエラーを含めることがある。HTTP ステータスだけで成否を判定しない。
+GraphQL の応答は、`data` と `errors` を同時に持てる。部分的に成功した結果を使うかどうかを、クエリごとに決める。
 
 **根拠**:
-- GraphQL 仕様では部分成功（`data` と `errors` が共存）が許容される
-- `response.ok` が true でも `data.errors` が存在する場合がある
-- urql / Apollo は `errors` フィールドを自動的に処理するが、素の fetch では手動チェックが必要
+- 失敗した項目は `null` になり、理由は `data` と同じ階層の `errors` に入る。`errors` を見ないと、「データがない」のか「取得に失敗した」のか区別できない
+- 新しい形式（`application/graphql-response+json`）では、4xx / 5xx でも本文に `errors` が入る。HTML のエラー画面と、`Content-Type` で見分ける
+- Apollo Client は、既定（`errorPolicy: 'none'`）では部分的なデータを捨てる。使うなら `'all'` を指定する
+- urql は、`data` と `error` の両方を返す。`error` があるだけで画面全体をエラーにしない
 
 **コード例**:
-```ts
-// GraphQL レスポンスの型
-interface GraphQLResponse<T> {
-  data?: T;
-  errors?: Array<{ message: string; locations?: unknown[]; path?: unknown[] }>;
-}
+```tsx
+// Good: 取得できた部分は表示し、失敗したことも伝える（Apollo Client）
+import { useQuery } from '@apollo/client/react';
 
-// 素の fetch で GraphQL を呼ぶ場合
-async function graphqlFetch<T>(
-  query: string,
-  variables?: Record<string, unknown>,
-): Promise<T> {
+export function Dashboard() {
+  const { data, error, loading } = useQuery(DashboardQuery, { errorPolicy: 'all' });
+  if (loading) return <p>読み込み中です</p>;
+  return (
+    <>
+      {error && <p role="alert">一部の情報を読み込めませんでした</p>}
+      {data?.sales && <SalesChart sales={data.sales} />}
+    </>
+  );
+}
+```
+
+```ts
+// Good: 素の fetch で呼ぶ場合
+export async function graphqlRequest(query: string, variables: Record<string, unknown>) {
   const res = await fetch('/api/graphql', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/graphql-response+json, application/json;q=0.9',
+    },
     body: JSON.stringify({ query, variables }),
   });
-
-  const json = await res.json() as GraphQLResponse<T>;
-
-  // HTTP エラーチェック
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-  // GraphQL エラーチェック（HTTP 200 でも発生する）
-  if (json.errors?.length) {
-    throw new Error(json.errors.map(e => e.message).join(', '));
-  }
-
-  if (!json.data) throw new Error('No data returned');
-  return json.data;
-}
-
-// urql / Apollo を使えば自動的に処理される
-const [{ data, error }] = useQuery({ query: MyQuery });
-//                  ^^^^^ GraphQL errors も error に含まれる
-```
-
-**出典**:
-- [GraphQL Spec: Errors](https://spec.graphql.org/October2021/#sec-Errors) (GraphQL仕様)
-
-**バージョン**: GraphQL 16+
-**確信度**: 高
-**最終更新**: 2026-05-05
-
----
-
-### 5. HTTPステータスコード別の回復戦略を実装する
-
-HTTP エラーを「種別ごとに異なる回復アクション」にマッピングし、
-ユーザー体験を最大化する。401は認証リダイレクト、
-5xx系はサーキットブレーカーで過負荷時の障害拡大を防ぐ。
-再試行してよいかの判定は #3 の判定表に集約し、このルールでは #3 にない回復アクション（認証フローへの誘導とサーキットブレーカー）を扱う。
-
-**根拠**:
-- エラーごとに適切な回復戦略が異なり、一律の処理ではUXが低下する
-- 401は即座に認証フローへ誘導することでユーザーが迷わない
-- 429 / 5xx の再試行は 1 か所（下の例では TanStack Query の `retry` / `retryDelay`）にまとめ、回数に上限を設ける。fetch 関数の中で再帰的に再試行すると上限がなくなり、TanStack Query の `retry` とも二重になる。`Retry-After` は #3 の `parseRetryAfter` で解釈する
-- サーキットブレーカーは5xxが連続する障害時にリクエストを遮断し、システム全体の回復を助ける。half-open では復旧確認のリクエストを 1 本に絞らないと、復旧直後のサーバーに再び負荷が集中する
-
-**コード例**:
-```ts
-// lib/recovery-strategy.ts
-import { ApiError } from './api-error';
-import { parseRetryAfter } from './retry-after';
-import { refreshTokenOrRedirect } from './auth';
-
-// サーキットブレーカーの状態
-type CircuitState = 'closed' | 'open' | 'half-open';
-
-class CircuitBreaker {
-  private state: CircuitState = 'closed';
-  private failureCount = 0;
-  private openedAt = 0;
-
-  constructor(
-    private readonly threshold = 5,       // 失敗N回でopen
-    private readonly resetTimeout = 30_000, // 30秒後にhalf-openへ
-  ) {}
-
-  // true のときはリクエストを送らない
-  isOpen(): boolean {
-    if (this.state === 'closed') return false;
-    // open / half-open では resetTimeout ごとに 1 本だけ復旧確認のリクエストを通す
-    if (Date.now() - this.openedAt < this.resetTimeout) return true;
-    this.state = 'half-open';
-    this.openedAt = Date.now();
-    return false;
-  }
-
-  recordSuccess() {
-    this.failureCount = 0;
-    this.state = 'closed';
-  }
-
-  recordFailure() {
-    this.failureCount++;
-    if (this.state === 'half-open' || this.failureCount >= this.threshold) {
-      this.state = 'open';
-      this.openedAt = Date.now();
-    }
-  }
-}
-
-const breaker = new CircuitBreaker();
-
-// ステータスコード別の回復戦略（再試行はしない。呼び出し側の retry に任せる）
-export async function fetchWithRecovery<T>(url: string, options?: RequestInit): Promise<T> {
-  // サーキットブレーカーが開いている場合はリクエストを遮断
-  if (breaker.isOpen()) {
-    throw new ApiError(503, 'CIRCUIT_OPEN', 'Service temporarily unavailable (circuit open)');
-  }
-
-  let res: Response;
-  try {
-    res = await fetch(url, options);
-  } catch (err) {
-    // ネットワークエラー（TypeError）もサーキットブレーカーに記録
-    if (err instanceof TypeError) breaker.recordFailure();
-    throw err;
-  }
-
-  const retryAfterMs = parseRetryAfter(res.headers.get('Retry-After')) ?? undefined;
-
-  // 5xx: サーキットブレーカーに記録
-  if (res.status >= 500) {
-    breaker.recordFailure();
-    throw new ApiError(res.status, 'SERVER_ERROR', `HTTP ${res.status}`, retryAfterMs);
-  }
-  breaker.recordSuccess();  // 4xx でもサーバーは応答している
-
-  if (res.ok) return (await res.json()) as T;
-
-  // 401: 認証リダイレクト
-  if (res.status === 401) {
-    await refreshTokenOrRedirect();  // トークン更新を試み、失敗時は /login へ
-    throw new ApiError(401, 'UNAUTHORIZED', 'Session expired');
-  }
-
-  throw new ApiError(
-    res.status,
-    res.status === 429 ? 'RATE_LIMITED' : 'CLIENT_ERROR',
-    `HTTP ${res.status}`,
-    retryAfterMs,
-  );
+  const isGraphQL = res.headers.get('Content-Type')?.startsWith('application/graphql-response+json');
+  if (!isGraphQL) await assertOk(res); // #1
+  const { data, errors } = responseSchema.parse(await res.json());
+  if (errors?.length) throw new Error(errors.map((error) => error.message).join('\n'));
+  return data;
 }
 ```
 
 ```ts
-// features/users/hooks/use-users.ts - TanStack Query との統合例
-import { useQuery } from '@tanstack/react-query';
-import { ApiError } from '@/lib/api-error';
-import { fetchWithRecovery } from '@/lib/recovery-strategy';
-import type { User } from '@/features/users/types';
-
-export function useUsers() {
-  return useQuery({
-    queryKey: ['users'],
-    queryFn: () => fetchWithRecovery<User[]>('/api/users'),
-    retry: (failureCount, error) => {
-      if (!(error instanceof ApiError)) return failureCount < 2;  // ネットワークエラー
-      if (error.code === 'CIRCUIT_OPEN') return false;           // 遮断中は再試行しない
-      if (error.isRateLimited || error.isServerError) return failureCount < 3;
-      if (error.isUnauthorized) return failureCount < 1;  // トークン更新後に 1 回だけ
-      return false;  // その他の 4xx は再試行しない（#3 の判定表）
-    },
-    retryDelay: (attempt, error) =>
-      error instanceof ApiError && error.retryAfterMs !== undefined
-        ? error.retryAfterMs                                      // Retry-After を優先
-        : Math.random() * Math.min(1000 * 2 ** attempt, 32_000), // 指数バックオフ＋ジッター
-  });
-}
+// Bad: 200 なら成功とみなす
+if (res.ok) return (await res.json()).data;
 ```
 
 **出典**:
-- [Martin Fowler: Circuit Breaker](https://martinfowler.com/bliki/CircuitBreaker.html) (martinfowler.com)
-- [AWS: Exponential Backoff and Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/) (AWS Architecture Blog)
-- [RFC 6585: 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585) (IETF)
+- [GraphQL Specification: Response](https://spec.graphql.org/September2025/#sec-Response) (GraphQL仕様、`data` と `errors`) ※2026-12-31 確認
+- [GraphQL over HTTP](https://graphql.github.io/graphql-over-http/draft/) (GraphQL の草案、`Content-Type` と状態コード) ※2026-12-31 確認
+- [Apollo Client: Handling operation errors](https://www.apollographql.com/docs/react/data/error-handling) (Apollo公式、`errorPolicy`) ※2026-12-31 確認
 
-**バージョン**: 全バージョン（パターン）、TanStack Query 5+（統合例）
+**バージョン**: Apollo Client 4+、urql 5+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-31
 
 ---
-
-## 関連プラクティス
-
-- [`architecture/error-handling.md`](../architecture/error-handling.md) - アプリ全体のエラー処理
-- [`api-client/rest.md`](./rest.md) - REST クライアントのリトライ設定
-- [`observability/error-tracking.md`](../observability/error-tracking.md) - エラーの監視・追跡
