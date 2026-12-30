@@ -451,6 +451,8 @@ Lighthouse のアクセシビリティの点数が高くても、支援技術で
 **根拠**:
 - Lighthouse の通常の検査は、読み込み直後の画面が対象。メニューやモーダルなど、操作して現れる部分は検査されない
 - `div` で作ったボタンは、見た目が正しくても、ツリーにはボタンとして出ない
+- axe などの自動検査は CI の必須チェックにし、違反があればマージを止める。開いたモーダルや入力エラーなど、操作した後の状態も検査する
+- axe のタグは、WCAG の版ごとに分かれている。`wcag22aa` だけでは、2.2 で増えた項目しか検査されない
 - ARIA スナップショットで分かるのは、役割・名前・状態の変化まで。読み上げの順番や通知、キーボードでの完了は別に確かめる
 - 受け入れ条件は「自動テストの合格」「WCAG への適合」「主な作業の完了」に分けて書く。W3C も、自動テストと人による評価の両方が必要としている
 
@@ -462,6 +464,12 @@ await expect(page.getByRole('dialog', { name: 'カート' })).toMatchAriaSnapsho
   - button "購入を確定する"
 `);
 
+// Good: 開いた状態を axe で検査する（import AxeBuilder from '@axe-core/playwright'）
+const { violations } = await new AxeBuilder({ page })
+  .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+  .analyze();
+expect(violations).toEqual([]);
+
 // Bad: 見た目はボタンでも、ツリーには役割が出ない
 // <div onClick={handleSubmit}>購入を確定する</div>
 ```
@@ -470,10 +478,12 @@ await expect(page.getByRole('dialog', { name: 'カート' })).toMatchAriaSnapsho
 - [Audit the accessibility tree, not only the Lighthouse a11y score](https://dev.to/apogeewatcher/audit-the-accessibility-tree-not-only-the-lighthouse-a11y-score-76e) ※2026-09-13に実際にfetch成功
 - [ARIA snapshots](https://playwright.dev/docs/aria-snapshots) (Playwright公式) ※2026-12-29 確認
 - [Understanding Conformance](https://github.com/w3c/wcag/blob/main/understanding/conformance.html) (W3C、WCAG 2 Understanding。w3.org に接続できないため公式リポジトリの原稿を取得) ※2026-12-23に実際にfetch成功
+- [Playwright: Accessibility testing](https://playwright.dev/docs/accessibility-testing) (Playwright公式、axe と `withTags` の使い方) ※2026-12-30 確認
+- [axe-core API: tags](https://github.com/dequelabs/axe-core/blob/develop/doc/API.md#axe-core-tags) (Deque公式、WCAG の版ごとのタグ) ※2026-12-30 確認
 
-**バージョン**: Playwright 1.49+
+**バージョン**: Playwright 1.49+ / @axe-core/playwright 4
 **確信度**: 中
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-30
 
 ---
 

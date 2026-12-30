@@ -69,7 +69,7 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      # 実運用ではサードパーティ action を SHA でピン留めする（`practices/ci-cd/github-actions.md` #9）
+      # 実運用ではサードパーティ action を SHA でピン留めする（`practices/ci-cd/github-actions.md` #7）
       - uses: amannn/action-semantic-pull-request@v6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -346,7 +346,7 @@ merge し、来週ロールアウトを開始します。
 name: reviewdog
 on: [pull_request]
 
-# 実運用ではサードパーティ action を SHA でピン留めする（`practices/ci-cd/github-actions.md` #9）
+# 実運用ではサードパーティ action を SHA でピン留めする（`practices/ci-cd/github-actions.md` #7）
 jobs:
   eslint:
     runs-on: ubuntu-latest
@@ -446,7 +446,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
-      # 実運用ではサードパーティ action を SHA でピン留めする（`practices/ci-cd/github-actions.md` #9）
+      # 実運用ではサードパーティ action を SHA でピン留めする（`practices/ci-cd/github-actions.md` #7）
       - uses: pnpm/setup@v3  # pnpm v11+ を package.json の packageManager のバージョンで導入
         with: { node-version-file: false, cache: true, install: false }  # Node は setup-node に任せ、install は次のステップで明示する
       - run: pnpm install --frozen-lockfile
@@ -455,7 +455,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-fork からの PR では `GITHUB_TOKEN` が読み取り専用になり、コメントを投稿できない。
+fork からの PR では `GITHUB_TOKEN` が読み取り専用になり、コメントを投稿できない。投稿が要るなら、権限のあるワークフローを分ける（[`ci-cd/github-actions.md`](../ci-cd/github-actions.md) #4）。
+
+バンドルサイズやカバレッジを投稿するときは、実際に測った値と、base との差だけを載せる。同じコメントを更新し、push のたびに増やさない。上限の検査は、コメントではなくジョブの失敗で行う（[`performance/bundle-size.md`](../performance/bundle-size.md) #3）。
 
 **よく自動化される指摘**:
 
@@ -537,7 +539,7 @@ AI agent が生成した PR だからといって人間の PR よりレビュー
 
 **バージョン**: reviewdog v0.20+, Danger.js v12+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-30
 
 ---
 

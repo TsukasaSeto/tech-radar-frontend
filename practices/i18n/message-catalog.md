@@ -310,7 +310,7 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v7
-      # 実運用では SHA でピン留めする（practices/ci-cd/github-actions.md #9）
+      # 実運用では SHA でピン留めする（practices/ci-cd/github-actions.md #7）
       - uses: crowdin/github-action@v3
         with:
           upload_sources: true

@@ -310,7 +310,7 @@ export async function revoke(jwt: string) {
 - PKCE は、ブラウザだけで動くクライアントでは必須。サーバー側の秘密を持つ場合にも勧められている
 - PKCE だけで CSRF を防げるのは、認可サーバーが対応していると確かめたときだけ。それ以外は `state` か OIDC の `nonce` を照合する
 - PKCE が守るのは認可コードだけ。受け取ったトークンの扱いは #1 に従う
-- プレビュー環境ごとの URL は、[`ci-cd/preview-deploy.md`](../ci-cd/preview-deploy.md) #5 を参照
+- プレビュー環境ごとの URL は、[`ci-cd/preview-deploy.md`](../ci-cd/preview-deploy.md) #3 を参照
 
 **コード例**:
 ```ts

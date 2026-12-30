@@ -5,10 +5,10 @@ GitHub Actions・ビルドキャッシュ・プレビューデプロイ・リリ
 
 ## ファイル構成
 
-- `github-actions.md` — GitHub Actions の標準パイプライン構成と最適化
-- `build-cache.md` — Turborepo / Next.js キャッシュ / `actions/cache` の活用
-- `preview-deploy.md` — PR ごとのプレビュー URL と Visual Regression
-- `release-strategy.md` — semantic-release / Changesets / カナリア / ロールバック
+- `github-actions.md` — 標準の構成、必須チェック、権限と secrets、action の固定、定期実行
+- `build-cache.md` — Turborepo / Next.js / TypeScript / ESLint のキャッシュとキーの決め方
+- `preview-deploy.md` — PR ごとのプレビュー、本番との揃え方、環境ごとの URL
+- `release-strategy.md` — バージョンと npm への公開 / 段階的な配信 / ロールバック
 
 ## スコープ
 

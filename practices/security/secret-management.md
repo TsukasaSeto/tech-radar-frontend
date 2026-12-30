@@ -1,6 +1,6 @@
 # シークレット管理のベストプラクティス
 
-> API キーや接続文字列を、サーバーと、必要な人だけが読める状態に保つ。GitHub Actions からの OIDC は [`ci-cd/github-actions.md`](../ci-cd/github-actions.md) #7 を参照。
+> API キーや接続文字列を、サーバーと、必要な人だけが読める状態に保つ。GitHub Actions からの OIDC は [`ci-cd/github-actions.md`](../ci-cd/github-actions.md) #5 を参照。
 
 ## ルール
 

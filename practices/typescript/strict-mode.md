@@ -482,6 +482,9 @@ TypeScript 7.0 系のネイティブ（Go 移植）コンパイラでは `target
 - ベンダー側は「10倍高速」を謳うが、独自ベンチマーク記事では型チェックのみで実測 3.3〜4.1倍にとどまったと報告されており、公称値と実測値に乖離がある。マーケティング数値をそのまま採用せず自プロジェクトで計測する
 - 別の独立ベンチマーク（約10.5万行の実プロジェクト）でも tsc 6.0.3 の 2,457ms に対し tsc 7.0.2 は 535ms（4.6倍）、Go バイナリを直接叩く `tsgo` は 524ms（4.7倍、Node.js 起動オーバーヘッド約86ms を除く）と、複数ソースで「公称10倍」と「実測4〜5倍」の乖離が再現している
 - 並列型チェック用の `--checkers` フラグが新設され、ワーカー数は CPU コア数に合わせるのが目安（4コア機で `--checkers 4` 相当）。既定値は 4 で、Project References のビルド並列度は別途 `--builders` が制御する（両者は掛け算で効く）。デバッグやリソース制約環境では `--singleThreaded` で並列化を切る
+- `--builders` は `tsc --build` のときだけ使える。`tsc --noEmit --builders 4` は `error TS5093` になる（7.1.2 で確認）
+- CI では、時間だけでなくメモリも移行の前後で測る（`tsc --extendedDiagnostics`）。並列度を上げるとメモリも増え、runner のメモリ不足で落ちた例が報告されている
+- エラーが 0 件のままでは、検査の見落としに気づけない。`--noUncheckedIndexedAccess` などを一時的に足してわざとエラーを出し、新旧の出力を `sort` して `diff` で比べてから切り替える
 - 削除される compilerOptions は `target: "es5"` / `moduleResolution: "node"` / `"node10"` / `"classic"` に加えて `baseUrl`・`downlevelIteration`・`module` の `"amd"` / `"umd"` / `"systemjs"` / `"none"`・`esModuleInterop: false` / `allowSyntheticDefaultImports: false`・namespace の `module` キーワード・import の `assert` キーワードにも及ぶ（いずれもハードエラー）
 - 既定値の変更（6.0 から）のうち実害が出やすいのは `types`（`[]` になる）と `rootDir`（`tsconfig.json` のあるディレクトリになる）。前者は `@types/*` を暗黙に拾っていたプロジェクトで型が一斉に消えるため、`"types": ["node", "jest"]` のように明示列挙する
 - テンプレートリテラル型がサロゲートペアを 1 文字として扱うようになり、`HeadTail<"😀abc">` が 6.x の `["\ud83d", "\ude00abc"]` から `["😀", "abc"]` に変わる。文字列型を 1 文字ずつ分解する型ユーティリティは挙動差分を確認する
@@ -512,7 +515,9 @@ TypeScript 7.0 系のネイティブ（Go 移植）コンパイラでは `target
 ```
 ```bash
 # 並列型チェックのワーカー数を明示する（CPUコア数を目安に）
-tsc --checkers 4
+tsc --noEmit --checkers 4
+# Project References のビルドでは、プロジェクトの並列度も指定できる
+tsc --build --builders 2 --checkers 4
 ```
 typescript-eslint が TS 7.0 を拒否する場合は、公式が案内する npm エイリアスで、Compiler API が必要なツールには `typescript` として TS 6 系（`@typescript/typescript6`）を渡し、TS 7 ネイティブコンパイラは別名で入れる（package.json にはコメントを書けないので説明はここに書く）。
 
@@ -559,6 +564,8 @@ typescript-eslint が TS 7.0 を拒否する場合は、公式が案内する np
 - [TypeScript 7に上げたらeslintが1件も走らなくなった話と、公式のalias構成](https://zenn.dev/clopy/articles/typescript7-alias-tsc6) (Zenn、`typescript-eslint` の TS7.0拒否と package alias による回避策の実機検証) ※2026-08-18 fetch
 - [TypeScript 6.0 は「警告」ではなく落ちる](https://zenn.dev/clopy/articles/typescript6-deprecated-tsconfig-already-error) (Zenn、5.9.3/6.0.3/7.0.2 の実機検証で `ignoreDeprecations: "6.0"` が7.0で無効になる点と、TS5101 / TS5102 の出力を確認) ※2026-08-19 fetch、2026-10-25 再確認
 - [TypeScript 7.0 【新機能まとめ】](https://qiita.com/tsubasa_k0814/items/781a2aab64b0289ca750) (Qiita、削除オプションの全量・既定値変更（`types: []` / `rootDir`）・`--builders` / `--singleThreaded`・テンプレートリテラル型の Unicode 対応という追加観点) ※2026-08-28 fetch
+- [Hono RPCの型チェックがメモリ不足？〜TypeScript 7 × モノレポ環境でメモリ使用量を抑える方法〜](https://tech.findy.co.jp/entry/2026/12/22/070000) (Findy Tech Blog、6.0.2 / 7.0.2 のメモリと時間の計測、並列実行での CI のメモリ不足) ※2026-12-22に実際にfetch成功
+- [型チェック・Lint・整形をRust製に替えたら、検査時間が6分から1分半になった話（tsrs・Oxlint・Oxfmt）](https://zenn.dev/zozotech/articles/015c191f0ae8b8) (Zenn ZOZO、わざとエラーを出して新旧の結果を比べる方法) ※2026-12-22に実際にfetch成功
 - [microsoft/TypeScript Releases](https://github.com/microsoft/TypeScript/releases) (GitHub、7.0.2 がリリース済みであることを確認。公開日時は npm で 2026-07-08) ※2026-08-28に実際にfetch成功
 - [TypeScript 7.0への更新を、2つのOSSでマージして1つで見送った理由](https://zenn.dev/yusuke_shiki/articles/typescript-7-compiler-api-in-tests) (Zenn yusuke_shiki、テスト内の `ts.createSourceFile()` 利用と更新 PR 前の検索コマンド) ※2026-12-15 fetch
   > "TypeScript 7.0には、これまでのJavaScript向けコンパイラAPIが同梱されていません。"
@@ -573,7 +580,7 @@ typescript-eslint が TS 7.0 を拒否する場合は、公式が案内する np
 
 **バージョン**: TypeScript 6.0+（非推奨オプションが即エラー化・既定値の変更）/ 7.0（2026-07-08 公式発表。`ignoreDeprecations` は効かない。7.0.2 が同日に npm で公開）
 **確信度**: 高（削除・非推奨オプション、既定値の変更、エイリアス構成は公式リリースノートとブログで確認）/ 高速化の数値と診断コードは 中（情報源間で 3〜4倍・4〜5倍・8〜12倍・8〜13倍・10倍と食い違い、診断コードは 1 記事の実測）
-**最終更新**: 2026-12-20
+**最終更新**: 2026-12-30
 
 ---
 

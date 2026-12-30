@@ -75,7 +75,7 @@ pnpm は CI 環境を検出すると、lockfile がある場合は `--frozen-loc
 - uses: actions/checkout@v7
 - uses: actions/setup-node@v7
   with: { node-version-file: '.nvmrc' }
-# 実運用ではサードパーティ action を SHA でピン留めする（`practices/ci-cd/github-actions.md` #9）
+# 実運用ではサードパーティ action を SHA でピン留めする（`practices/ci-cd/github-actions.md` #7）
 - uses: pnpm/setup@v3          # pnpm v11+ を package.json の packageManager のバージョンで導入
   with: { node-version-file: false, cache: true, install: false }   # Node は setup-node に任せ、install は次のステップで明示する
 

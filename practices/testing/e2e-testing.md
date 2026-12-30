@@ -225,7 +225,9 @@ test('名前を表示する（すべて成功で返す）', async ({ page }) => 
 - アニメーションは、既定で止めた状態で撮られる。止めるための CSS は要らない
 - 日時など毎回変わる部分は `mask` で隠すか、値を固定する（#9）
 - 許容する差は、環境をそろえてから必要な分だけ広げる。画面全体の 2% を許すと、小さなボタンの崩れを見逃す
-- 基準の画像を更新するときは、差分を人が見る。エラー画面を正解として保存していないかを確かめる
+- 基準の画像を更新するときは、差分を人が見る。エラー画面を正解として保存していないかを確かめる。まとめて定期的に更新すると、崩れた画面も正解になる
+- 基準の画像を Git LFS に置くなら、CI の checkout に `lfs: true` を付ける。付けないと、画像ではなく参照用の小さなファイルと比べて失敗する
+- 保護されたプレビューを撮るには、テスト用の鍵で保護を通る。通れないと、ログイン画面を撮ってしまう
 
 **コード例**:
 ```ts
@@ -248,10 +250,32 @@ test('商品の一覧を撮る', async ({ page }) => {
 });
 ```
 
+Vercel のプレビューで動かすときは、鍵を最初の 1 回だけ送り、Cookie を受け取る。設定の `extraHTTPHeaders` に書くと、外部のサイトへの通信にも鍵が付く。
+```ts
+// e2e/preview.ts — テストではこの test を使う
+import { test as base } from '@playwright/test';
+
+export const test = base.extend({
+  context: async ({ context, baseURL }, use) => {
+    const secret = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+    if (secret && baseURL) {
+      await context.request.get(baseURL, {
+        maxRedirects: 0,
+        headers: { 'x-vercel-protection-bypass': secret, 'x-vercel-set-bypass-cookie': 'true' },
+      });
+    }
+    await use(context);
+  },
+});
+```
+
+`baseURL` には、デプロイごとの URL を渡す（[`ci-cd/preview-deploy.md`](../ci-cd/preview-deploy.md) #1）。CI で URL が空なら、`localhost` に切り替えずに失敗させる。
+
 **出典**:
 - [Playwright Docs: Visual Comparisons](https://playwright.dev/docs/test-snapshots) (Playwright公式)
 - [Playwright API: toHaveScreenshot](https://playwright.dev/docs/api/class-pageassertions#page-assertions-to-have-screenshot-1) (Playwright公式、`animations` の既定は `"disabled"`) ※2026-10-25 確認
 - [Playwright API: Page.waitForLoadState](https://playwright.dev/docs/api/class-page#page-wait-for-load-state) (Playwright公式、`'networkidle'` は "DISCOURAGED") ※2026-10-25 確認
+- [Protection Bypass for Automation](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation) (Vercel公式、保護を通るヘッダーと Cookie) ※2026-12-30 確認
 
 **バージョン**: Playwright 1.40+
 **確信度**: 高
