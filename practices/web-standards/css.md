@@ -2209,3 +2209,57 @@ body {
 **最終更新**: 2026-12-29
 
 ---
+
+### 36. 見出しやボタンの文字の上下の余りを `text-box` で落とすときは、足し直す余白を同じ `@supports` に書く — 端末の書体ごとの手調整を余白に入れない
+
+行の中で文字が来る高さは書体の寸法で決まるため、書体を配信せず端末の書体に任せると、`padding: 11px 5px 6px` のような手調整は 1 つの書体にしか合わない。
+`text-box: trim-both cap alphabetic` は、最初の行の上を大文字の上端まで、最後の行の下をベースラインまで落とす。落とした分 `(1lh - 1cap) / 2` を上下に足し直せば、枠の高さを変えずに文字の位置の基準だけをそろえられる。
+
+**根拠**:
+- MDN: 書体ごとに行の高さが違うため、同じ `font-size` でも行の箱の高さと見た目の間隔が変わる
+- 落ちるのは上下を合わせて「1 行の高さ − 大文字の高さ」なので、半分ずつ足せば枠の高さは元と同じになる（Chromium 159 と 5 書体で、前後とも 62px のままと確認）
+- 4 つの書体（ヒラギノ・Noto Sans JP・游ゴシック・Android 想定）で、上下の空きの差のばらつきが Chrome で 8.5px → 2px に縮んだと報告されている（32px・2 行の題）
+- 効果は書体と文字で変わる。手元の別の 5 書体（Noto Sans CJK JP・IPA ゴシック・WenQuanYi Zen Hei・Inter・DejaVu Sans）では元のばらつきが 2.5px と小さく、適用後は 4px になった。漢字やかなは欧文の線からはみ出すので、差は 0 にならない
+
+**コード例**:
+```css
+/* Good: 余りを落とす指定と、足し直す余白を必ず一緒に切り替える */
+.heading {
+  line-height: 1.4;
+  padding-block: 8.5px;
+}
+@supports (text-box: trim-both cap alphabetic) {
+  .heading {
+    text-box: trim-both cap alphabetic;
+    padding-block: calc(8.5px + (1lh - 1cap) / 2);
+  }
+}
+
+/* Bad: 足し直す余白を @supports の外に書く。未対応ブラウザで枠が高くなる */
+.heading {
+  text-box: trim-both cap alphabetic;
+  padding-block: calc(8.5px + (1lh - 1cap) / 2);
+}
+```
+
+**アンチパターン**:
+- 自分の端末の書体だけで見て決める。訪問者の端末にある書体へ差し替え、上下の空きを測ってから採用する
+- `padding` をほかの CSS や `style` 属性が上書きする見出しに当てる（`text-box` だけが効いて枠が低くなる）
+
+**出典引用**:
+> "Different fonts have different base line-heights, meaning that lines of text with the same font-size will produce line boxes of differing heights"
+> ([text-box - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-box), セクション "Description") ※2026-12-30に実際にfetch成功
+
+> "text-box と余白は必ず同じ @supports の中に書きます。"
+> ([端末の書体が違っても、見出しの文字を真ん中に: CSS の text-box](https://zenn.dev/annrie/articles/css-text-box-heading), セクション "対応していないブラウザ") ※2026-12-30に実際にfetch成功
+
+**出典**:
+- [text-box - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-box) (MDN、値の意味) ※2026-12-30に実際にfetch成功
+- [browser-compat-data: text-box.json](https://github.com/mdn/browser-compat-data/blob/main/css/properties/text-box.json) (MDN BCD、対応ブラウザ) ※2026-12-30に実際にfetch成功
+- [端末の書体が違っても、見出しの文字を真ん中に: CSS の text-box](https://zenn.dev/annrie/articles/css-text-box-heading) (Zenn annrie、書体・エンジン別の計測と余白の計算) ※2026-12-30に実際にfetch成功
+
+**バージョン**: Chrome / Edge 133+, Safari 18.2+, Firefox 154+
+**確信度**: 中（値の意味と対応状況は MDN / BCD。ばらつきが縮む効果は 1 記事の計測で、手元の書体では縮まなかった）
+**最終更新**: 2026-12-30
+
+---

@@ -6747,3 +6747,61 @@ claude -p < ask.txt
 **最終更新**: 2026-12-27
 
 ---
+
+### 79. `--add-dir` で足したフォルダの CLAUDE.md と rules は既定では読み込まれない — 指示も使うなら `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` を付ける
+
+`--add-dir` は、別のリポジトリのファイルを読み書きできるようにする指定で、設定の読み込み元を増やす指定ではない。共有リポジトリの規約を守らせるつもりで `--add-dir` だけを付けると、ファイルは見えるのに CLAUDE.md は渡っていない状態になる。
+一方で Skills・コマンド・サブエージェントは追加の設定なしで読み込まれる。何が入るかを種類ごとに分けて考える。
+
+**根拠**:
+
+| 追加フォルダにあるもの | `--add-dir` だけ | 環境変数 `=1` も付ける |
+|---|---|---|
+| `CLAUDE.md` / `.claude/CLAUDE.md` / `CLAUDE.local.md` / `.claude/rules/*.md`（`paths` なし） | 入らない | 入る |
+| `paths` を指定した `.claude/rules/*.md` | 入らない | 入らない |
+| Skills・コマンド・サブエージェント | 入る | 入る |
+| `.claude/settings.json` | `enabledPlugins` と `extraKnownMarketplaces` だけ | 同左 |
+
+- 上の表は公式 docs の記述。v2.1.353 で起動時のリクエストを調べた記事の結果（コマンドと settings は対象外）とも一致する
+- settings の `permissions.additionalDirectories` は、ファイルへのアクセスを広げるだけの設定。`~/.claude/settings.json` に書いた検証では、環境変数を付けても CLAUDE.md・Skills・サブエージェントのどれも入らなかったと報告されている。Skills などを読み込みたい場合は、`.claude/settings.local.json` に書いてフォルダを信頼する手順がある（v2.1.349+、公式）
+- 再開時は `--add-dir` を付け直す（公式）。環境変数を外して再開しても、最初に読み込んだ指示は会話の履歴に残っていたと報告されている。指示を外したいときは新しいセッションを始める
+
+**コード例**:
+```bash
+# Good: 共有リポジトリの指示も読み込む
+CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1 claude --add-dir ../shared-config
+
+# Bad: ファイルは読めるが、../shared-config/CLAUDE.md の規約は渡らない
+claude --add-dir ../shared-config
+```
+
+```json
+// ~/.claude/settings.json — 毎回読み込むなら env に書く（--add-dir は起動時に付ける）
+{
+  "env": {
+    "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1"
+  }
+}
+```
+
+**アンチパターン**:
+- 内容を確かめていないリポジトリを `--add-dir` で足す。環境変数を付けなくても、Skills とサブエージェントの説明は読み込まれる
+
+**出典引用**:
+> "By default, CLAUDE.md files from these directories are not loaded."
+> ([How Claude remembers your project](https://code.claude.com/docs/en/memory), セクション "Load from additional directories") ※2026-12-30に実際にfetch成功
+
+> "Adding a directory extends where Claude can read and edit files. It doesn't make that directory a full configuration root"
+> ([Configure permissions](https://code.claude.com/docs/en/permissions), セクション "Additional directories grant file access, not configuration") ※2026-12-30に実際にfetch成功
+
+**出典**:
+- [How Claude remembers your project](https://code.claude.com/docs/en/memory) (Claude Code 公式、環境変数と読み込まれるファイル) ※2026-12-30に実際にfetch成功
+- [Configure permissions](https://code.claude.com/docs/en/permissions) (Claude Code 公式、追加フォルダから読み込まれる設定の一覧) ※2026-12-30に実際にfetch成功
+- [Manage sessions](https://code.claude.com/docs/en/sessions) (Claude Code 公式、再開時に付け直すフラグ) ※2026-12-30に実際にfetch成功
+- [Claude Code の --add-dir は CLAUDE.md を既定では読み込まない](https://qiita.com/supportapp3/items/30d101c0fcfa8a421322) (Qiita supportapp3、v2.1.353 の起動・再開直後のリクエストの検証) ※2026-12-30に実際にfetch成功
+
+**バージョン**: Claude Code（`settings.local.json` からの Skills 読み込みは v2.1.349+。記事の検証は v2.1.353）
+**確信度**: 高（読み込まれる範囲は公式。`~/.claude/settings.json` と再開時の結果は 1 記事の報告）
+**最終更新**: 2026-12-30
+
+---

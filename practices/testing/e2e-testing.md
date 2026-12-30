@@ -1065,3 +1065,65 @@ export default defineConfig({
 **最終更新**: 2026-12-26
 
 ---
+
+### 15. ポーリングをやめた・間隔を変えた画面の E2E は `page.clock.runFor()` で時計を進めて呼び出し回数を数える — `fastForward()` では回数を検査できない
+
+「別のウィンドウを見ている間は API を呼ばない」のような仕様は、実時間で待たずに確かめられる。`page.clock.install()` を `page.goto` の前に呼び、`runFor()` で時計を進めて、その間の API の呼び出し回数を数える。
+`fastForward()` は、期限の来たタイマーを最大 1 回しか動かさない。無操作でのログアウトの確認には向くが、「10 分間に何回呼ばれたか」の確認には使えない。日付の表示を固定するだけなら #12 の `setFixedTime` を使う。
+
+**根拠**:
+- 公式: `runFor` は時間に関わるコールバックをすべて動かす。`fastForward` は期限の来たタイマーを最大 1 回だけ動かし、ノート PC を閉じてしばらく後に開いた状態に相当する
+- 1 分ごとの `setInterval` を残した画面で 10 分進めると、初回を含む呼び出しは `runFor` で 11 回、`fastForward` で 2 回だった（Playwright + Chromium 159 で確認）
+- 画面の表示だけを見ると、同じ内容を返す余分な呼び出しに気づけない。回数と表示の両方を確かめる
+
+**コード例**:
+```ts
+import { test, expect } from '@playwright/test';
+
+test('定期取得をせず、focus を受けたら取り直す', async ({ page }) => {
+  let label = '処理中';
+  let calls = 0;
+  await page.route('**/api/status', async (route) => {
+    calls += 1;
+    await route.fulfill({ json: { label } });
+  });
+
+  await page.clock.install(); // goto の前に入れる
+  await page.goto('/exports');
+  await expect(page.getByRole('status')).toHaveText('処理中');
+  expect(calls).toBe(1);
+
+  label = '完了'; // 次の取得が画面に反映されたと分かるように、先に変えておく
+  await page.clock.runFor('10:00'); // 削除した定期取得の間隔より長く進める
+  await expect(page.getByRole('status')).toHaveText('処理中');
+  expect(calls).toBe(1);
+
+  await page.evaluate(() => window.dispatchEvent(new FocusEvent('focus')));
+  await expect(page.getByRole('status')).toHaveText('完了');
+  expect(calls).toBe(2);
+});
+
+// Bad: 1 分ごとの定期取得が何回分たまっていても、最大 1 回しか動かない
+// await page.clock.fastForward('10:00');
+```
+
+**アンチパターン**:
+- 元の間隔より短い時間しか進めない（15 分ごとの定期取得が復活しても、10 分では気づけない）
+- `dispatchEvent` だけで「タブに戻った」ことまで確かめたと考える。届くのはイベントだけで、フォーカスや `document.visibilityState` は変わらない
+
+**出典引用**:
+> "Advance the clock by jumping forward in time. Only fires due timers at most once."
+> ([Playwright Docs: class Clock](https://github.com/microsoft/playwright/blob/main/docs/src/api/class-clock.md), セクション "Clock.fastForward") ※2026-12-30に実際にfetch成功
+
+> "元のタイマーが少なくとも一度は動く長さを選び、回数を数える対象と、取得後に変わるはずの表示を決めます。"
+> ([Playwrightの仮想時計で、定期取得をやめた画面をテストする](https://qiita.com/innovatelink/items/a80cb06b7bfd2ad75848), セクション "実際に待たずに、10分間の呼び出しを確かめる") ※2026-12-30に実際にfetch成功
+
+**出典**:
+- [Playwright Docs: class Clock](https://github.com/microsoft/playwright/blob/main/docs/src/api/class-clock.md) (Playwright 公式 docs のソース、`runFor` と `fastForward` の違い) ※2026-12-30に実際にfetch成功
+- [Playwrightの仮想時計で、定期取得をやめた画面をテストする](https://qiita.com/innovatelink/items/a80cb06b7bfd2ad75848) (Qiita innovatelink、呼び出し回数と表示を分けて確かめるテストと、壊したときの失敗の仕方) ※2026-12-30に実際にfetch成功
+
+**バージョン**: Playwright 1.45+（`page.clock`）
+**確信度**: 高
+**最終更新**: 2026-12-30
+
+---

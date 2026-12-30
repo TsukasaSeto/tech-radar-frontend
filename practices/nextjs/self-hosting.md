@@ -1,6 +1,6 @@
 # セルフホストのベストプラクティス
 
-> **役割分担**: このファイルは Next.js を Vercel 以外（コンテナ・ロードバランサーの背後など）で動かすときの **サーバープロセスの設定** を扱う。
+> **役割分担**: このファイルは Next.js を Vercel 以外（コンテナ・ロードバランサーの背後など）で動かすときの **サーバープロセスの設定と静的アセットの配信** を扱う。
 > Server Actions の暗号化キーは [`server-actions.md`](./server-actions.md) #8、リトライ判定などクライアント側の 5xx の扱いは [`api-client/error-handling.md`](../api-client/error-handling.md) を参照。
 
 ## ルール
@@ -182,5 +182,56 @@ export async function getServerApp() {
 **バージョン**: Next.js 15.1+（`after()` の安定版）、Firebase JS SDK（`initializeServerApp`）
 **確信度**: 高（解放の責任は Firebase、`after()` の挙動は Next.js の公式情報。メモリの数値と `releaseOnDeref` の結果は 1 記事の計測）
 **最終更新**: 2026-12-28
+
+---
+
+### 4. `/_next/static/*` に `immutable` を付けるときは、404 の応答に付いていないことを確かめる — 公開直後の 404 が Chromium に残り、再読み込みでも直らない
+
+ハッシュ付きのファイルに `Cache-Control: public, max-age=31536000, immutable` を付ける設定は、配信基盤によっては URL の形だけで決まり、存在しないファイルの 404 にも付く。新しい版が全拠点に行き渡るまでの数秒間に 404 を受け取ったブラウザは、その 404 を 1 年間保存し、ファイルが届くようになっても取りに行かない。
+CDN や静的ホスティングで自分でキャッシュヘッダーを書いているなら、存在しないファイルを 1 つ要求して応答を見る。
+
+**根拠**:
+- Cloudflare Workers の公式 docs: デプロイの変更が全拠点に届くまで最大で数秒かかり、新しい HTML を受け取ったブラウザの JS の要求が、古い版の拠点に届いて 404 になりうる
+- 静的書き出しを Cloudflare Workers で配信する構成で、`_headers` に書いた `immutable` が 404 にも付いていたと報告されている
+- 404 に `immutable` を付けると、Chromium 159 では再読み込みでも開き直しでもサーバーに要求が届かず、404 のままだった。404 を `no-store` にすると次の再読み込みで直った（手元の Node.js サーバーと Playwright で確認）。記事の計測では WebKit 26.6 は再読み込みで直っており、Safari だけで確かめると見逃す
+
+**コード例**:
+```bash
+# Good: 公開後の確認に入れる。存在しないファイルの応答に immutable が付いていたら失敗させる
+headers=$(curl -sSI "$SITE_URL/_next/static/does-not-exist.js") || exit 1
+if printf '%s' "$headers" | grep -i '^cache-control:' | grep -qi 'immutable'; then
+  echo 'ERROR: 404 に immutable が付いている'
+  exit 1
+fi
+```
+
+```txt
+# Bad: Cloudflare の _headers。パスだけで決まるので、404 にも付くと報告されている
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+```
+
+**対策の選び方**:
+- 応答コードで分けられる配信元なら、成功した応答にだけ `immutable` を付け、404 は `no-store` にする
+- 分けられない場合は 2 回に分けて公開する。先に今の HTML のまま新旧両方のアセットを配信し、次のデプロイで HTML を切り替える（Cloudflare の公式 docs の例。固定の待ち時間や 1 拠点の確認では、全拠点に届いた証明にならない）
+- すでに保存された 404 は `fetch(url, { cache: 'reload' })` で上書きできる（Chromium 159 で確認）。読み込み失敗を拾って取り直す処理を入れるなら、再試行の回数に上限を付ける
+
+**アンチパターン**:
+- 古い版のアセットを残すだけで済ませる（開きっぱなしの古いページには効くが、新しい HTML の要求が古い版の拠点に届く場合は防げない）
+
+**出典引用**:
+> "Deployment changes take up to a few seconds to reach every location on Cloudflare's network."
+> ([Version skew and static assets](https://github.com/cloudflare/cloudflare-docs/blob/production/src/content/docs/workers/versions-and-deployments/version-skew.mdx), セクション "Versions, deployments, and asset sets") ※2026-12-30に実際にfetch成功
+
+> "このルールが見ているのは URL の形だけで、200か404かは関係ありません。"
+> ([「そのファイルは無いです」を、Chromeは1年間信じる。immutableが付いた404で画面が直らなくなった](https://zenn.dev/koenigwolf/articles/immutable-404-stuck-in-chrome), セクション "犯人は、親切すぎる404") ※2026-12-30に実際にfetch成功
+
+**出典**:
+- [Version skew and static assets](https://github.com/cloudflare/cloudflare-docs/blob/production/src/content/docs/workers/versions-and-deployments/version-skew.mdx) (Cloudflare 公式 docs のソース、版の食い違いが起きる条件と 2 段階の公開) ※2026-12-30に実際にfetch成功
+- [「そのファイルは無いです」を、Chromeは1年間信じる。immutableが付いた404で画面が直らなくなった](https://zenn.dev/koenigwolf/articles/immutable-404-stuck-in-chrome) (Zenn BrightBroom、再現コード・ブラウザ別の結果・取り直しの実装) ※2026-12-30に実際にfetch成功
+
+**バージョン**: Next.js の静的アセットを自前の CDN・静的ホスティングで配信する構成（記事は Next.js 15 の `output: 'export'` + Cloudflare Workers）
+**確信度**: 中（版の食い違いは Cloudflare の公式情報。404 が残る挙動は記事の計測と Chromium 159 での確認。`_headers` が 404 に付くことは記事の報告で、手元では確認していない）
+**最終更新**: 2026-12-30
 
 ---

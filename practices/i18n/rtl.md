@@ -328,6 +328,8 @@ Tailwind v3 から RTL モディファイアが標準サポート。
 - 論理プロパティは margin / padding / border / text-align 等の「方向対応のあるプロパティ」だけ自動反転する
 - transform / animation 等は手動で RTL 別スタイルが必要。一方で grid の列（`grid-template-columns` の並び）や flex の並びはインライン方向に従うので、RTL では自動的に右から並ぶ
 - `rtl:` 修飾子は `dark:` と同様にプレフィックスで適用、保守性が高い
+- Tailwind v4 の `rtl:` は `:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)` に展開される。Next.js の既定の対象ブラウザ（Chrome 111 など）は `:dir()`（Chrome 120+）より古く、Lightning CSS が `:dir(rtl)` を `:lang(ar)` などの言語の一覧へ置き換えると報告されている。`:lang(ar)` は `ar-Latn-LB` にも一致するので、ラテン文字で書いたアラビア語（`dir="ltr"`）にも `rtl:` のスタイルが当たる
+- 配信中の CSS に `:lang(ae)` があれば、`rtl:` が言語に依存している。`lang` と `dir` が食い違う文章（`ar-Latn` / `fa-Latn` / `ur-Latn`）を扱うなら `rtl` バリアントを `dir` 属性だけで定義し直す。その場合、`dir="auto"` で右から左になった要素には当たらなくなる
 
 **Tailwind 設定**:
 ```ts
@@ -408,6 +410,13 @@ const config: Config = {
 }
 ```
 
+**`lang` と `dir` が食い違う文章がある場合（Tailwind v4）**:
+```css
+/* Good: 言語に置き換えられる :dir() を使わず、dir 属性だけで判定する */
+@import "tailwindcss";
+@custom-variant rtl (&:where([dir="rtl"], [dir="rtl"] *));
+```
+
 **Tailwind 以外のフレームワーク（CSS Modules / styled-components）**:
 ```css
 /* CSS Modules */
@@ -447,7 +456,11 @@ test('RTL: arrow icon is mirrored', () => {
 **出典**:
 - [Tailwind CSS: Right-to-Left Support](https://tailwindcss.com/docs/hover-focus-and-other-states#rtl-support) (Tailwind)
 - [CSS Logical Properties](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_logical_properties_and_values) (MDN Web Docs)
+- [Tailwind's rtl: flipped an arrow in left-to-right text. The CSS compiler had swapped direction for language](https://dev.to/sahilsblend90/tailwinds-rtl-flipped-an-arrow-in-left-to-right-text-the-css-compiler-had-swapped-direction-for-3ibc) (dev.to Sahil Kumar、Tailwind 4.3.3 + Lightning CSS 1.32.0 で対象ブラウザ別に 5 通りを比較) ※2026-12-30に実際にfetch成功
+  > "But :lang(ar) also matches every longer tag that starts with ar, and ar-Latn-LB is one of them." (セクション "What the browser gets")
+- [tailwindcss: variants.ts](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/src/variants.ts) (Tailwind 公式ソース、`rtl` バリアントの定義) ※2026-12-30に実際にfetch成功
+- [Next.js Docs: Supported Browsers](https://nextjs.org/docs/architecture/supported-browsers) (Next.js 公式、既定の対象は Chrome 111 / Edge 111 / Firefox 111 / Safari 16.4) ※2026-12-30に実際にfetch成功
 
 **バージョン**: Tailwind CSS 3.3+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-30
