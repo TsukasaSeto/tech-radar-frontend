@@ -12,6 +12,8 @@ Next.js 16 で `middleware.ts` / `export function middleware` は非推奨にな
 - Proxy はプリフェッチを含む全ルートで実行されるので、DB アクセスや重い処理を入れると全リクエストが遅くなる。公式は Cookie からセッションを読むだけの楽観的チェックにとどめ、DB でのチェックを避けるよう求めている
 - Server Function（Server Action）は独立したルートではなく、使われているルートへの POST として処理される。matcher で除外したパスでは Server Function の呼び出しも Proxy を通らないので、Proxy だけに頼らず各 Server Function の中で認証・認可を確認する（公式）
 - Proxy は Node.js ランタイム固定（v15 以前の `middleware.ts` は Edge が既定）。Edge 前提のコードを移すときは後述の注意点を確認する
+- Proxy の動きは実行基盤でも変わる。Next.js 16.5.3 の `proxy.ts` を Cloudflare 向けの 3 手段で 37 通り比べた報告では、OpenNext 1.21.2 が matcher の `has` / `missing` を見ずに Proxy を動かし、最初の設定では `public/` のファイルが Proxy を通らなかった。matcher は URL の形を絞るだけに使い、クエリや Cookie の条件は Proxy の中で確かめる
+- クエリの値で確認の要否を決めるときは `get()` ではなく `getAll()` で全部の値を見る。2026-12 の Next.js 本体の修正（15.5.31 / 16.5.2）も、同じ名前のクエリを重ねて Proxy の認可を避ける問題を含む
 
 **コード例**:
 ```ts
@@ -40,14 +42,26 @@ export const config = {
 };
 ```
 
+```ts
+// Good: クエリで「確認を省いてよいか」を決めるなら、全部の値を見る
+const modes = req.nextUrl.searchParams.getAll('mode');
+// 値が無いと every() は true を返すので、件数も条件に入れる
+const isPublicPreview = modes.length > 0 && modes.every((mode) => mode === 'public');
+
+// Bad: 最初の値しか見ない。?mode=public&mode=private で確認を避けられる
+// const isPublicPreview = req.nextUrl.searchParams.get('mode') === 'public';
+```
+
 **出典**:
 - [Next.js Docs: proxy.js](https://nextjs.org/docs/app/api-reference/file-conventions/proxy) (Next.js 公式、Node.js ランタイム固定・`runtime` 指定はエラー・Server Function は matcher の除外の影響を受ける) ※2026-10-25 確認
   > "Always verify authentication and authorization inside each Server Function rather than relying on Proxy alone."
 - [Next.js Docs: Authentication — Optimistic checks with Proxy](https://nextjs.org/docs/app/guides/authentication#optimistic-checks-with-proxy-optional) (Next.js 公式、Proxy では Cookie からのセッション読み取りだけを行い DB チェックを避ける) ※2026-10-25 確認
+- [Next.js の proxy.ts は Cloudflare で同じように動くか、37通りで比べた](https://zenn.dev/pkuroq/articles/ikigeek-notes-nextjs-proxy-on-cloudflare) (Zenn yusuke-kurosawa、Upwind 0.11.0 / vinext 1.4.9 / OpenNext 1.21.2 と素の Next.js の違い。測定は AI が手元のプレビューと Cloudflare の実環境で行ったと明記) ※2026-12-30に実際にfetch成功
+  > "matcher は URL の形を絞るだけにし、クエリや Cookie の条件は proxy.ts の中で確かめる" (セクション "書くときの備え方")
 
 **バージョン**: Next.js 16+（`proxy.ts`）。v15 以前は `middleware.ts`
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-30
 
 #### 追加根拠 (2026-05-16) — 手動取り込み
 

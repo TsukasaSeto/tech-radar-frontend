@@ -388,6 +388,7 @@ strictPeerDependencies: true  # 不一致を error にする
 - `knip` / `depcheck` は静的解析で未使用 export / 未使用 deps を検出
 - CI に組み込めば自動防御
 - テストからだけ import されているファイルは既定モードでは「使用中」と判定され消し忘れが残る。Knip の production mode（`knip --production`、`entry` / `project` の本番パターンに `!` を付ける）は出荷するコードだけを解析し、テスト専用になったコードも未使用として報告する（公式）。CI では既定モードと production mode の両方を回す運用が報告されている
+- 更新 PR が来た依存は、版を上げる前に使う入口（`scripts`・ワークフロー・実際の呼び出し先）をたどる。`esbuild` の更新 PR をマージせずに調べ、呼び出し先のスクリプトがもう存在しない `build:bundle` と一緒に削除した事例がある。CI の成功だけでは残したビルドが動いた証拠にならないので、ジョブのログで実行されたコマンドを確かめる
 
 **`knip` セットアップ**:
 ```bash
@@ -506,10 +507,12 @@ pnpm dlx license-checker --failOn 'GPL;AGPL'
   > (セクション冒頭)
 - [使われなくなったコードを、Knip で検出する](https://zenn.dev/gobo_cello/articles/detect-unused-code-with-knip) (Zenn、呼び出し元を消した後にテストだけが参照するファイルを production mode で検出する例) ※2026-12-02 fetch
   > "production mode の利点は、テストからは参照されているが本番では使用されていないコードを dead code として検出できることにある。"
+- [依存を更新する前に、実際に呼ばれるビルドを確認した](https://zenn.dev/yusuke_shiki/articles/dependency-update-unused-build) (Zenn 志岐勇介、更新ではなく未使用のビルド経路ごと削除した OSS の事例) ※2026-12-30に実際にfetch成功
+  > "依存の更新を検討するときは、そのパッケージを使う入り口を先にたどってみるのがよいと思います。" (セクション "更新と削除は別の選択肢")
 
 **バージョン**: knip 5+
 **確信度**: 高
-**最終更新**: 2026-12-02
+**最終更新**: 2026-12-30
 
 ---
 

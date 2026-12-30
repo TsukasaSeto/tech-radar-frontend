@@ -389,6 +389,8 @@ React は `<ViewTransition>` コンポーネントで `document.startViewTransit
 - React では `useEffect` のクリーンアップ関数でキャンセルするパターンが標準的
 - 単純な時間経過での打ち切りだけなら `AbortSignal.timeout(ms)` が `AbortController` を手動生成せずにタイムアウト付き signal を返す。内部タイムアウトと呼び出し元からのキャンセルを同時に扱いたい場合は `AbortSignal.any([...])` で複数 signal を1つに合成できる
 - 一度 abort した `AbortSignal` は abort 済み状態のまま再利用できない。同じ signal を使い回すと後続の `fetch` が即座に reject されるため、リクエストごとに signal を作り直す
+- effect のクリーンアップは、その effect が始めた取得しか捨てない。初回表示・再読み込みボタン・エラー後の再試行が同じ一覧を書き換えるなら、入口ごとの判定では先に送った取得が後から届いて上書きする。書き換え先の状態ごとに 1 つの連番を持ち、送るときに進めて、届いたときに最後の番号と比べる
+- 番号は成功だけでなく失敗でも比べる。比べないと、古い取得の失敗が新しい一覧をエラー表示に変える。signal を受け取れない API クライアントでも使え、通信も止めたいときは `AbortController` と併用する
 
 **コード例**:
 ```tsx
@@ -464,11 +466,41 @@ async function fetchWithTimeout(url: string, callerSignal?: AbortSignal) {
 }
 ```
 
+```tsx
+// Good: 複数の入口から同じ一覧を取り直すときは、一覧ごとに 1 つの連番で「最後に送った取得か」を判定する
+const latest = useRef(0);
+
+const reload = useCallback(async () => {
+  const requestNumber = ++latest.current; // 送る前に進める
+  setState({ kind: 'loading' });
+  let next: ListState;
+  try {
+    next = { kind: 'ready', rows: await fetchRows() };
+  } catch {
+    next = { kind: 'error' };
+  }
+  if (requestNumber === latest.current) setState(next); // 成功も失敗もここで照合する
+}, [fetchRows]);
+
+useEffect(() => {
+  void reload();
+  return () => {
+    latest.current += 1; // 取得先の変更・アンマウントで、途中の応答を無効にする
+  };
+}, [reload]);
+// 再読み込みボタンもエラー画面の再試行も、同じ reload を呼ぶ
+```
+
 **出典**:
 - [MDN: AbortController](https://developer.mozilla.org/en-US/docs/Web/API/AbortController) (MDN Web Docs)
 - [MDN: Fetch API - Canceling a request](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch#canceling_a_request) (MDN Web Docs)
 - [MDN: AbortSignal.timeout()](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static) (MDN Web Docs、ブラウザ対応版。MDN の browser-compat-data で Chrome 124 / Firefox 100 / Safari 16 を確認) ※2026-10-25 確認
 - [MDN: EventSource.close()](https://developer.mozilla.org/en-US/docs/Web/API/EventSource/close) (MDN Web Docs)
+- [読み込み直した一覧が古い表示に戻る。最後に送った要求だけを反映する](https://zenn.dev/miyakona/articles/latest-list-request-wins) (Zenn miyakona、入口別の番号と共通の連番の比較、応答の順番を入れ替える 5 つのテスト) ※2026-12-30に実際にfetch成功
+  > "入口ごとに独立して最新の要求を覚える形にしても、入口をまたいだ順序は分かりません。" (セクション "どの読み込みが一覧を書き換えていたか")
+- [Reactで古い応答が新しい表示を上書きするのを防ぐ｜取得に番号を付けるuseRefの実装とテスト](https://qiita.com/nelore/items/2636d6508a3fbdabffee) (Qiita nelore、失敗時の照合と `AbortController` との使い分け) ※2026-12-30に実際にfetch成功
+  > "成功したときだけ比べると、古い取得の失敗が新しい一覧を消したり、まだ続いている取得の inflight を下ろしたりします。" (セクション "取得に番号を付ける")
+- [React Docs: useEffect](https://react.dev/reference/react/useEffect) (React 公式、応答は送った順に届くとは限らない) ※2026-12-30に実際にfetch成功
 
 **出典引用**:
 > "Once aborted, an AbortSignal remains in aborted state, causing subsequent fetch calls using the same signal to immediately reject."
@@ -476,7 +508,7 @@ async function fetchWithTimeout(url: string, callerSignal?: AbortSignal) {
 
 **バージョン**: Chrome 66+, Firefox 57+, Safari 12.1+ / `AbortSignal.timeout` は Chrome 124+（103〜123 はタイムアウト時に `TimeoutError` ではなく `AbortError` になる）, Firefox 100+, Safari 16+ / `AbortSignal.any` は Chrome 116+, Firefox 124+, Safari 17.4+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-30
 
 ---
 

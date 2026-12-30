@@ -122,6 +122,7 @@ export async function GET(request: Request) {
 - 本番環境で `debug` ログを出力するとコストと I/O が無駄になる
 - 出力レベルをアラート対象のレベルまで絞ると、事後調査に必要な `info` の業務イベントが本番に残らない
 - ログ集計ツールでレベルフィルタリングを使うためにレベルの一貫性が重要
+- 検証の結果は、成功・失敗・未完了を 1 つのイベント名にまとめず、結果ごとに分けてレベルを付ける。OWASP は `upload_validation` を非推奨にし、`upload_validation_success`（INFO）/ `_fail`（マルウェア検知は CRITICAL、それ以外は WARN）/ `_incomplete`（WARN）に分けた。検査が終わらなかったファイルを検証済みとして扱わないためで、未完了を成功や失敗に混ぜると見落とす
 
 **コード例**:
 ```ts
@@ -150,12 +151,34 @@ logger.error('User not found');  // これは warn か info が適切
 logger.error('Validation failed');  // 予期されるエラーは warn
 ```
 
+```ts
+// Good: 結果ごとにイベント名とレベルを分ける
+type ScanResult = 'clean' | 'malware' | 'timeout';
+
+function logScanResult(fileId: string, result: ScanResult) {
+  const fields = { fileId, check: 'virusscan' };
+  switch (result) {
+    case 'clean':
+      logger.info({ ...fields, event: 'upload_validation_success' }, 'Validation passed');
+      break;
+    case 'malware': // OWASP の CRITICAL。ここではアラート対象の error に割り当てる
+      logger.error({ ...fields, event: 'upload_validation_fail' }, 'Malware detected');
+      break;
+    case 'timeout':
+      logger.warn({ ...fields, event: 'upload_validation_incomplete' }, 'Validation did not finish');
+      break;
+  }
+}
+```
+
 **出典**:
 - [Pino Docs: Levels](https://getpino.io/#/docs/api?id=levels) (Pino公式)
+- [OWASP Logging Vocabulary Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Logging_Vocabulary_Cheat_Sheet.md) (OWASP 公式、アップロード検証イベントを結果ごとに分割した 2026-12-29 の[更新](https://github.com/OWASP/CheatSheetSeries/commit/7b985053553067acbba123c49394f1beef20ffef)) ※2026-12-30に実際にfetch成功
+  > "Log this event when a required validation check does not finish, so the file cannot be treated as validated." (セクション "upload_validation_incomplete")
 
 **バージョン**: Pino 9+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-30
 
 ---
 

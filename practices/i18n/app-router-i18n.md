@@ -465,6 +465,7 @@ export default async function LocaleLayout({ children, params }) {
 - `/about` と `/en/about` が両方存在する設計だと canonical / hreflang の指定が複雑化し、検索エンジンが正規版を誤認する
 - どちらかに統一すれば実装も SEO 設定もシンプル
 - Google は「ロケールごとに固有 URL」を推奨。デフォルト言語にもパスを付けるのが SEO 上は無難
+- パターン B（`as-needed`）で一部の言語にしか無いページを置くと、別の言語の訪問者だけが 404 になる。next-intl は、パスにロケールが無いとき Cookie などのロケール判定で `/ur/...` のような接頭辞付きの URL へリダイレクトしうるが、そのロケールのページは生成されていない。単一言語のセクションは next-intl の処理より前に振り分け、既定以外のロケールの Cookie を付けて確かめる
 
 **3 つのパターンと比較**:
 
@@ -513,6 +514,36 @@ export const routing = defineRouting({
 });
 ```
 
+**単一言語のセクションを先に振り分ける（パターン B）**:
+```ts
+// proxy.ts（v15 以前は middleware.ts）
+import createMiddleware from 'next-intl/middleware';
+import { NextResponse, type NextRequest } from 'next/server';
+import { routing } from '@/i18n/routing';
+
+const handleI18n = createMiddleware(routing);
+const otherLocales = routing.locales.filter((locale) => locale !== routing.defaultLocale);
+const DEFAULT_LOCALE_ONLY = new RegExp(`^(?:/(${otherLocales.join('|')}))?(/(?:categories|convert)(?:/.*)?)$`);
+
+export function proxy(request: NextRequest) {
+  const match = DEFAULT_LOCALE_ONLY.exec(request.nextUrl.pathname);
+  if (!match) return handleI18n(request);
+
+  const url = request.nextUrl.clone();
+  if (match[1]) {
+    url.pathname = match[2]; // /ur/convert/x → /convert/x に統一する
+    return NextResponse.redirect(url, 308);
+  }
+  url.pathname = `/${routing.defaultLocale}${match[2]}`; // Cookie に関係なく既定の言語で返す
+  return NextResponse.rewrite(url);
+}
+```
+
+```bash
+# 既定以外のロケールの Cookie を付けて、200 が返ることを確かめる
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Cookie: NEXT_LOCALE=ur' http://localhost:3000/convert/kg-to-lbs
+```
+
 **hreflang の設定（パターン A）**:
 
 canonical と `languages` は #1 の `localeAlternates` でページごとに作る（`x-default` は、検索エンジンがどのロケールにも該当しないユーザーに出す URL）。
@@ -541,7 +572,11 @@ export async function generateMetadata({
 **出典**:
 - [Google: URL structures for multilingual sites](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites#url-structures) (Google Search Central)
 - [next-intl: Routing](https://next-intl-docs.vercel.app/docs/routing) (next-intl)
+- [next-intl Docs: Routing configuration](https://github.com/amannn/next-intl/blob/main/docs/src/pages/docs/routing/configuration.mdx) (next-intl 公式 docs のソース、`as-needed` では Cookie の値に基づいてリダイレクトされうる) ※2026-12-30に実際にfetch成功
+  > "potentially redirect users to the latest locale that was matched based on the cookie value" (セクション "`localePrefix: 'as-needed'`")
+- [My new pages worked for everyone except people whose browser speaks Urdu](https://dev.to/talha_ramzan_3878156fea8c/my-new-pages-worked-for-everyone-except-people-whose-browser-speaks-urdu-53mb) (dev.to Talha Ramzan、英語だけのページが 404 になった事例と、next-intl の前で振り分ける修正) ※2026-12-30に実際にfetch成功
+  > "If you use next-intl with as-needed prefixes and have any page that isn't in every locale, test it with a non-default locale cookie." (セクション "The fix: handle English-only sections before next-intl")
 
 **バージョン**: Next.js 15+, next-intl 4+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-30

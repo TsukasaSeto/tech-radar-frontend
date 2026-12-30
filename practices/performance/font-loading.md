@@ -168,6 +168,7 @@ Web フォントとフォールバックフォントは字幅・行高が異な�
 - Safari は `size-adjust` に 17 から、`ascent-override` / `descent-override` / `line-gap-override` に 27.3 から対応した（MDN の互換性データ。`ascent-override` のページは Baseline 2026 Newly available の表示）。Safari 17〜27.2 では縦方向の補正が効かず、幅の調整だけになる
 - ずれの原因は「文字幅の差による折り返しの変化」と「行の高さの差」の 2 つに分かれる。Arial → Manrope で、幅 280〜640px の 91 通りを Chrome 159 で測った報告では、`line-height: normal` のとき調整なしで最大 59px、`size-adjust` だけで最大 21px、4 つとも指定で 0px だった。`line-height: 1.5` のときは `size-adjust` だけで 0px になった
 - 代替フォントの `src` には `url()` ではなく `local()` を使う。`url()` の代替フォントはそれ自体の読み込みが終わるまで使われず、応答を 5 秒遅らせた実測では補正が効かなかったと報告されている。`local()` は 1 つのフォントフェイスを指すので、太字は別の `@font-face` に分ける
+- 幅を `ch` で決めた箱は、文章が変わらなくてもフォントの差し替えで幅が変わり、折り返しと下の要素の位置がずれる。`ch` は書体の `0`（U+0030）の送り幅だから。本文に合わせた `size-adjust` では `0` の幅が合わないことがあるので、`unicode-range: U+0030` に限った代替フォントの定義を、ほかの代替フォントの定義より**後ろ**に足す（前に置くと効かないことを Chromium 159 で確認）
 
 **コード例**:
 ```css
@@ -191,6 +192,17 @@ body {
   font-family: 'CustomFont';
   src: url('/fonts/custom.woff2') format('woff2');
   font-display: swap;
+}
+```
+
+**`ch` で幅を決めた箱がある場合**:
+```css
+/* 代替フォントの定義をすべて書いた後に置く。0 だけ Web フォントの送り幅に合わせる */
+@font-face {
+  font-family: 'CustomFont-Fallback';
+  src: local('Arial');
+  unicode-range: U+0030;
+  size-adjust: 123%; /* Web フォントの 0 の送り幅 ÷ 代替フォントの 0 の送り幅（例: 683 / 556） */
 }
 ```
 
@@ -230,10 +242,13 @@ const { fontFamily, fontFaces } = createFontStack([inter, arial]);
 - [Webフォントの切り替えで起きるレイアウトのずれを、代替フォントの寸法調整で減らす](https://zenn.dev/hiro_ghap1/articles/css-font-fallback-metrics-guide) (Zenn HASEGAWA Yoshihiro、4 つの値の測り方と調整前後の実測) ※2026-12-26に実際にfetch成功
   > "幅を合わせるだけでは足りず、行の寸法も合わせる必要があります。"
   > (セクション "ずれの原因は、折り返しの変化と行の高さの差")
+- [How a single digit pushed our homepage CLS to 0.67](https://dev.to/vsynary/how-a-single-digit-pushed-our-homepage-cls-to-067-2i49) (dev.to Emmanuel Orta、`ch` 幅の箱が 616px → 762px に広がった事例。低速条件のテストで CLS 0.67 → 0.003 以下) ※2026-12-30に実際にfetch成功
+  > "If a block moves when a font loads, measure its width before and after the swap." (セクション "The fix applied to one character")
+- [MDN: length](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/length) (MDN、`ch` は `0` の送り幅) ※2026-12-30に実際にfetch成功
 
 **バージョン**: `size-adjust` は Chrome 92+ / Firefox 92+ / Safari 17+、`ascent-override` / `descent-override` / `line-gap-override` は Chrome 87+ / Firefox 89+ / Safari 27.3+
 **確信度**: 高
-**最終更新**: 2026-12-26
+**最終更新**: 2026-12-30
 
 ---
 
