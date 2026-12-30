@@ -6,7 +6,7 @@
 
 ### 1. HTTP の失敗は、共通の `ApiError` に変換して throw する
 
-状態コード、エラーの種類を表すコード、再試行までの待ち時間を 1 つの型にまとめる。画面に出す文言への変換は、UI の側で行う（[`architecture/error-handling.md`](../architecture/error-handling.md) #5）。
+状態コード、エラーの種類を表すコード、再試行までの待ち時間を 1 つの型にまとめる。画面に出す文言への変換は、UI の側で行う（[`architecture/error-handling.md`](../architecture/error-handling.md) #4）。
 
 **根拠**:
 - `fetch` は、4xx / 5xx でも reject しない。変換する場所が散らばると、確認の漏れが起きる

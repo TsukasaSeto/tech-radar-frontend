@@ -1,6 +1,6 @@
 # バンドルサイズ最適化のベストプラクティス
 
-> Client Component に入るコードを減らす設計は [`nextjs/server-components.md`](../nextjs/server-components.md) #2、バレルファイルの扱いは [`architecture/directory-structure.md`](../architecture/directory-structure.md) #5 を参照。
+> Client Component に入るコードを減らす設計は [`nextjs/server-components.md`](../nextjs/server-components.md) #2、バレルファイルの扱いは [`architecture/directory-structure.md`](../architecture/directory-structure.md) #3 を参照。
 
 ## ルール
 

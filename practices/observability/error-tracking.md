@@ -139,6 +139,7 @@ SDK v11 の既定は、Cookie・IP アドレス・リクエスト本文などを
 - `setUser()` などで付けたデータは、`dataCollection` の設定に関係なく送られる
 - 名前に `auth` や `token` などを含むヘッダーとクエリの値は SDK が伏せるが、本文や独自のデータは対象外
 - スタックトレースには、既定で変数の値も付く。パスワードなどを受け取る関数で例外が起きると、その値が送られる
+- 呼び出す場所ごとに伏せると、漏れが出る。ブラウザから外部へ送る経路が複数あるなら（監視、アクセス解析、独自のログ）、それぞれの送信の直前で同じ検査を通す
 - URL のパスは必ず送られる。パスにメールアドレスやトークンを入れない
 - `ExhaustiveDataCollection` 型を付けると、SDK の更新で収集カテゴリが増えたときに型エラーで気づける
 
@@ -193,7 +194,7 @@ export function beforeSend(event: ErrorEvent): ErrorEvent {
 
 **バージョン**: @sentry/nextjs 11.26+（`ExhaustiveDataCollection`）。`dataCollection` は 10.57+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-31
 
 ---
 
@@ -290,7 +291,7 @@ Sentry.init({
 **根拠**:
 - `filterKeys` はドメインではなく、ビルド時に自社コードへ埋め込んだキーと照合する。一致しないと、自社のエラーもすべて第三者の扱いになる
 - `exclusively` の付く設定を使う。付かないほうは、自社コードを経由するエラーも対象になる
-- 通信エラーとチャンクの読み込み失敗は、`ignoreErrors` で一律に除外しない。API の障害やデプロイの不整合に気づけなくなる。自動で回復できた場合だけ送らないようにする（[`architecture/error-handling.md`](../architecture/error-handling.md) #6）
+- 通信エラーとチャンクの読み込み失敗は、`ignoreErrors` で一律に除外しない。API の障害やデプロイの不整合に気づけなくなる。自動で回復できた場合だけ送らないようにする（[`architecture/error-handling.md`](../architecture/error-handling.md) #5）
 - `ignoreErrors` の文字列は部分一致なので、短い語を入れると広く消える
 
 **コード例**:

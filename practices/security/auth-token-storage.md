@@ -1,6 +1,6 @@
 # 認証トークン管理のベストプラクティス
 
-> Server Action の認証と認可は [`nextjs/server-actions.md`](../nextjs/server-actions.md) #4、データごとの認可は [`architecture/data-access-layer.md`](../architecture/data-access-layer.md) #2・#4 を参照。
+> Server Action の認証と認可は [`nextjs/server-actions.md`](../nextjs/server-actions.md) #4、データごとの認可は [`architecture/data-access-layer.md`](../architecture/data-access-layer.md) #2 を参照。
 
 ## ルール
 

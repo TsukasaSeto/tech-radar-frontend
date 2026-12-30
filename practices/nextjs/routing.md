@@ -1,6 +1,6 @@
 # Next.js ルーティングのベストプラクティス
 
-> layout に認可を置かない理由と各層の分担は [`architecture/data-access-layer.md`](../architecture/data-access-layer.md) #4、Route Groups は [`architecture/directory-structure.md`](../architecture/directory-structure.md) #4 を参照。
+> layout に認可を置かない理由と各層の分担は [`architecture/data-access-layer.md`](../architecture/data-access-layer.md) #2、Route Groups は [`architecture/directory-structure.md`](../architecture/directory-structure.md) #2 を参照。
 
 ## ルール
 

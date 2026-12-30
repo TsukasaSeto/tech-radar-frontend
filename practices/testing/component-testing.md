@@ -207,7 +207,7 @@ vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('[]'));
 
 ### 5. async Server Component は E2E で確かめ、表示だけの部品を単体でテストする
 
-Vitest は async Server Component に対応していない。データの取得と表示を分け（[directory-structure.md](../architecture/directory-structure.md) #6）、props を受け取るだけの部品を Testing Library でテストする。ページ全体は E2E で確かめる。
+Vitest は async Server Component に対応していない。データを取得する部品と表示する部品を分け、props を受け取るだけの部品を Testing Library でテストする。ページ全体は E2E で確かめる。
 
 **根拠**:
 - `render(<Page />)` に async コンポーネントを渡しても描画できない。`render(await Page())` は通ることもあるが、中に別の async コンポーネントがあると失敗する。Suspense やストリーミングの動きも確かめられない
@@ -216,6 +216,23 @@ Vitest は async Server Component に対応していない。データの取得�
 - `vitest-plugin-rsc` は、ブラウザの中で Next.js のページを描画してテストできる。alpha 版で、Next.js 16.4 以上、Vite 8 以上、Vitest 5.0.4 以上が必要。本番のビルドは確かめられないので、E2E の代わりにはしない
 
 **コード例**:
+```tsx
+// Good: 取得は async の部品、表示は props だけを受け取る部品に分ける
+export async function PostContainer({ postId }: { postId: string }) {
+  const post = await getPost(postId); // DAL の関数
+  return post ? <PostPresentational post={post} /> : <p>記事が見つかりません</p>;
+}
+
+export function PostPresentational({ post }: { post: { title: string; body: string } }) {
+  return (
+    <article>
+      <h1>{post.title}</h1>
+      <p>{post.body}</p>
+    </article>
+  );
+}
+```
+
 ```tsx
 import { render, screen } from '@testing-library/react';
 
@@ -238,7 +255,7 @@ test('記事のページを表示する', () => {
 
 **バージョン**: Next.js 16+
 **確信度**: 高
-**最終更新**: 2026-12-30
+**最終更新**: 2026-12-31
 
 ---
 

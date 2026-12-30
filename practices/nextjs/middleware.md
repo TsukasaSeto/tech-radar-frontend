@@ -34,7 +34,7 @@ export const config = { matcher: ['/dashboard/:path*'] };
 // if (pathname.startsWith('/dashboard')) { ... }
 ```
 
-各層の分担とコード例は [`architecture/data-access-layer.md`](../architecture/data-access-layer.md) #4 を参照。
+各層の分担とコード例は [`architecture/data-access-layer.md`](../architecture/data-access-layer.md) #2 を参照。
 
 **出典**:
 - [proxy.js](https://nextjs.org/docs/app/api-reference/file-conventions/proxy) (Next.js公式、matcher と Server Function の関係) ※2026-12-29 確認
