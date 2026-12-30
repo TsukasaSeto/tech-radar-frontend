@@ -5739,5 +5739,20 @@
   "https://engineering.fb.com/2026/12/28/open-source/astryx-building-a-design-system-with-the-community/",
   "https://dev.to/arpa/why-your-auth-effect-cancels-its-own-redirect-and-5-other-real-bugs-from-shipping-local-first-web-e09",
   "https://zenn.dev/valleywag/articles/105d47092f9818",
-  "https://dev.to/namazejplus/printing-arabic-rtl-documents-from-the-browser-the-css-that-actually-survives-a4-4omn"
+  "https://dev.to/namazejplus/printing-arabic-rtl-documents-from-the-browser-the-css-that-actually-survives-a4-4omn",
+  "https://zenn.dev/koenigwolf/articles/immutable-404-stuck-in-chrome",
+  "https://zenn.dev/annrie/articles/css-text-box-heading",
+  "https://qiita.com/supportapp3/items/30d101c0fcfa8a421322",
+  "https://qiita.com/innovatelink/items/a80cb06b7bfd2ad75848",
+  "https://zenn.dev/pkuroq/articles/ikigeek-notes-nextjs-proxy-on-cloudflare",
+  "https://dev.to/sahilsblend90/tailwinds-rtl-flipped-an-arrow-in-left-to-right-text-the-css-compiler-had-swapped-direction-for-3ibc",
+  "https://dev.to/talha_ramzan_3878156fea8c/my-new-pages-worked-for-everyone-except-people-whose-browser-speaks-urdu-53mb",
+  "https://zenn.dev/miyakona/articles/latest-list-request-wins",
+  "https://qiita.com/nelore/items/2636d6508a3fbdabffee",
+  "https://dev.to/vsynary/how-a-single-digit-pushed-our-homepage-cls-to-067-2i49",
+  "https://zenn.dev/yusuke_shiki/articles/dependency-update-unused-build",
+  "https://github.com/OWASP/CheatSheetSeries/commit/7b985053553067acbba123c49394f1beef20ffef",
+  "https://qiita.com/hiro_ghap1/items/9c79c84c81870b1961ce",
+  "https://dev.to/pr0gstar/google-translate-crashed-my-react-app-21o1",
+  "https://dev.to/nima000006/a-canceled-form-reset-should-not-erase-your-custom-controls-1kd3"
 ]
