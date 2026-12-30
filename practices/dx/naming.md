@@ -387,7 +387,7 @@ const handleSubmit = async (e: React.FormEvent) => {
 - [React Docs: Responding to Events](https://react.dev/learn/responding-to-events#naming-event-handler-props) (React 公式)
 - [Airbnb React Style Guide: Naming](https://github.com/airbnb/javascript/tree/master/react#naming) (Airbnb)
 - [typescript-eslint: naming-convention](https://typescript-eslint.io/rules/naming-convention/) (typescript-eslint、`typeProperty` セレクタと `types` オプションは型情報が必要) ※2026-10-25 確認
-- catch 節の `unknown` の絞り込みは [`typescript/strict-mode.md`](../typescript/strict-mode.md) #6 を参照
+- catch 節の `unknown` の絞り込みは [`typescript/inference.md`](../typescript/inference.md) #3 を参照
 
 **バージョン**: React 18+
 **確信度**: 高
@@ -405,6 +405,7 @@ const handleSubmit = async (e: React.FormEvent) => {
 - 定数の SCREAMING_SNAKE_CASE は「再代入されない」「アプリ全体で参照される」の signal
 - TypeScript の `as const` で literal type を定数化する際にも有効
 - ESLint の `naming-convention` でルール化できる
+- 型パラメータは、1 つで意味が明らかなら `T` でよい。複数あって役割が分かりにくい場合は `TKey` / `TValue` のように名付ける
 
 **コード例**:
 ```ts
@@ -476,7 +477,7 @@ function foo() {
 ```ts
 // type を基本とし、宣言マージが必要なら interface（typescript/type-design.md #1 参照）
 type ButtonProps = { ... };       // 推奨デフォルト
-interface Window { customProp: string; }  // declaration merging
+declare global { interface Window { customProp: string } }  // declaration merging
 ```
 
 **ESLint で強制**:
@@ -517,4 +518,4 @@ interface Window { customProp: string; }  // declaration merging
 
 **バージョン**: TypeScript 5+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-30

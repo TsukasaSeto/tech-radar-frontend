@@ -192,7 +192,7 @@ export default nextConfig;
 # Bad: eslint . --cache だけ（更新時刻で判定するので、CI では効かない）
 ```
 
-型検査そのものを速くするには、TypeScript 7 への移行を検討する（[`typescript/strict-mode.md`](../typescript/strict-mode.md) #9）。
+型検査そのものを速くするには、TypeScript 7 への移行を検討する（[`typescript/strict-mode.md`](../typescript/strict-mode.md) #6）。
 
 **出典**:
 - [TypeScript: --incremental](https://www.typescriptlang.org/tsconfig#incremental) (TypeScript 公式)
