@@ -3,7 +3,7 @@
 > **層責任**: このファイルは**観測 / 集計層**（Sentry での捕捉、サンプリング、個人情報の除去、Source Map、ノイズ削減）を扱う。
 > - **UI 層**（Error Boundary、`error.tsx`、回復 UI）→ [`architecture/error-handling.md`](../architecture/error-handling.md)
 > - **HTTP / API 層**（4xx・5xx の分類、リトライ判定）→ [`api-client/error-handling.md`](../api-client/error-handling.md)
-> - **本番エラーを AI エージェントに渡す方法** → [`ai-agent/claude-code.md`](../ai-agent/claude-code.md) #17
+> - **本番エラーを AI エージェントに渡す方法** → [`ai-agent/claude-code.md`](../ai-agent/claude-code.md) #10
 
 ## ルール
 

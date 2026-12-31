@@ -191,7 +191,7 @@ jobs:
 - 後段では、成果物を信頼できない入力として扱う。実行せず、値の形も確かめる
 - PR のタイトルなど、外部の人が書ける値を `run:` に `${{ }}` で埋め込まない。`env:` に入れ、`"$TITLE"` のようにシェルの変数として読む。`${{ env.TITLE }}` と書くと、埋め込みと同じ危険が残る
 - PR の作成者で分けるときは `github.event.pull_request.user.login` を見る。`github.actor` は最初に実行を起こした人で、PR の作成者とは限らない
-- 権限のあるジョブで AI エージェントを動かすときも同じ。PR のコードを取得せず、使えるツールを絞る（[claude-code.md](../ai-agent/claude-code.md) #13）
+- 権限のあるジョブで AI エージェントを動かすときも同じ。PR のコードを取得せず、使えるツールを絞る（[claude-code.md](../ai-agent/claude-code.md) #23）
 
 **コード例**:
 ```yaml
