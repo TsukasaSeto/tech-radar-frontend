@@ -191,7 +191,7 @@ type CreateUserInput = Omit<User, 'id'>;
 - `satisfies` だけでは、文字列は `string` になることがある。値そのものを型に残すには `as const` と組み合わせる
 - 過不足が分かるのは、キーが Union 型の場合だけ。`Record<string, V>` では、必要なキーがそろっているか分からない
 - どちらもコンパイル時の検査なので、環境変数や API の値は確かめられない。実行時に検証する
-- enum との使い分けは [`dx/naming.md`](../dx/naming.md) #5 を参照
+- 新しいコードでは、enum より `as const` を選ぶ。enum は実行時のコードを作るので、型を消すだけの変換（Node.js の標準の実行や `erasableSyntaxOnly`）で使えない。既に enum でそろっているなら、無理に置き換えない
 
 **コード例**:
 ```ts
@@ -220,7 +220,7 @@ const ROLE_LABELS: Record<string, string> = { admin: '管理者', editor: '編�
 
 **バージョン**: TypeScript 4.9+
 **確信度**: 高
-**最終更新**: 2026-12-30
+**最終更新**: 2026-12-31
 
 ---
 
