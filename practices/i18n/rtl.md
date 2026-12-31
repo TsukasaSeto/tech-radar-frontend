@@ -63,6 +63,7 @@
 - 方向は言語名だけでは決まらない。同じ言語でも文字体系で変わり、`ar-Latn` は左から右、`az-Arab` は右から左になる。対応する言語が決まっているなら、一覧に書くのが確実
 - 方向の分からないユーザー入力は、前後の文と混ざると記号や数字の位置が入れ替わる。`<bdi>` は中身の方向を自動で判定し、周囲から切り離す。入力欄には `dir="auto"` を使う
 - 電話番号のように方向が決まっているものは `<bdi dir="ltr">` にする。`<bdo>` は文字の並べ替えを強制的に上書きするもので、通常の表示には使わない
+- `<code>` だけでは方向は変わらない。右から左の文では、`.env` が `env.`、`C++` が `++C` と表示される。`<code dir="ltr">` で囲む
 
 **コード例**:
 ```ts
@@ -89,6 +90,7 @@ export function Document({ locale, children }: { locale: SupportedLocale; childr
 <!-- Good -->
 <p>投稿者: <bdi>إيان</bdi>（3 件）</p>
 <p dir="rtl">الهاتف: <bdi dir="ltr">+1 (555) 123-4567</bdi></p>
+<p dir="rtl">استخدم <code dir="ltr">.env</code> في المثال.</p>
 ```
 
 ```html
@@ -100,10 +102,11 @@ export function Document({ locale, children }: { locale: SupportedLocale; childr
 - [Structural markup and right-to-left text in HTML](https://www.w3.org/International/questions/qa-html-dir) (W3C) ※2026-12-31 確認
 - [Inline markup and bidirectional text in HTML](https://www.w3.org/International/articles/inline-bidi-markup/) (W3C、bdi と bdo) ※2026-12-31 確認
 - [Intl.Locale.prototype.getTextInfo()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/Locale/getTextInfo) (MDN、任意の言語タグから方向を調べる場合) ※2026-12-31 確認
+- [Why .env turns into env. in an Arabic paragraph, and a small check for it](https://dev.to/akiohirayama/why-env-turns-into-env-in-an-arabic-paragraph-and-a-small-check-for-it-2dep) (dev.to akiohirayama、囲み忘れを探すスクリプト) ※2027-01-01 確認
 
 **バージョン**: HTML Living Standard
 **確信度**: 高
-**最終更新**: 2026-12-31
+**最終更新**: 2027-01-01
 
 ---
 

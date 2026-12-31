@@ -16,6 +16,8 @@ lockfile をリポジトリに入れ、CI では lockfile を書き換えない�
 - pnpm は、`packageManager` に書いた版を自分で取得して実行する。Corepack は Node.js 25 以降に同梱されないが、pnpm だけならなくてよい
 - npm は `packageManager` を見ても自分を切り替えない。`devEngines.packageManager` を書くと、範囲外の版での実行を止められる
 - CI で `lockfile` の不一致が出たら、手元でインストールし直して差分をコミットする。`--no-frozen-lockfile` で通さない
+- 手元の `npm ci` だけが通るなら、`npm config get legacy-peer-deps` を調べる。`~/.npmrc` で `true` だと peer の競合が無視され、CI でだけ失敗することがある
+- その設定を外して `npm install --package-lock-only` で lockfile を作り直す。外せないなら、プロジェクトの `.npmrc` に書いてコミットし、CI とそろえる
 - lockfile の競合は、手で編集しない。`package.json` の競合を直してから `pnpm install` で作り直し、差分を確認する
 
 **コード例**:
@@ -58,10 +60,11 @@ CI での準備の書き方は [`ci-cd/github-actions.md`](../ci-cd/github-actio
 - [pmOnFail](https://pnpm.io/settings/cli#pmonfail) (pnpm、packageManager の版の取得) ※2026-12-31 確認
 - [devEngines](https://docs.npmjs.com/cli/v12/configuring-npm/package-json#devengines) (npm) ※2026-12-31 確認
 - [Corepack](https://github.com/nodejs/corepack) (Node.js、同梱される版) ※2026-12-31 確認
+- [npm ci passed on my machine and failed in CI. The cause was one line in ~/.npmrc](https://dev.to/abhishekjaiswals/npm-ci-passed-on-my-machine-and-failed-in-ci-the-cause-was-one-line-in-npmrc-539g) (dev.to abhishekjaiswals、原因の調べ方と直し方) ※2027-01-01 確認
 
 **バージョン**: pnpm 11+ / npm 10.9+（`devEngines`）/ Node.js 24+
 **確信度**: 高
-**最終更新**: 2026-12-31
+**最終更新**: 2027-01-01
 
 ---
 

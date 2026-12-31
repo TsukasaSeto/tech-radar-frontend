@@ -1116,3 +1116,67 @@ pre, code, kbd, samp, textarea {
 **バージョン**: Chrome / Edge 156+、Firefox 161+、Safari 26.2+
 **確信度**: 高
 **最終更新**: 2026-12-31
+
+---
+
+### 25. 移動距離が変わる動きは、時間を固定せず、距離を速さで割って決める
+
+`animation-duration` が決めるのは時間で、速さではない。同じ `0.3s` でも、短い距離ではのろく、長い距離では急に見える。距離と速さを変数にし、`calc()` で割って時間を出す。
+
+**根拠**:
+- 長さを「長さ ÷ 時間」で割ると、単位が打ち消し合って時間になる
+- `--speed` を使う側は、`(var(--speed))` とかっこで囲む。囲まないと左から順に割られて無効になり、時間が `0s` になる
+- `--distance` に `%` は使えない。親の幅に合わせるなら、親をコンテナにして `100cqi` と書く
+- 新しい機能なので、固定の時間を先に置き、`@supports` の中で上書きする
+
+**コード例**:
+```css
+/* Good: 320px は 0.4 秒、640px は 0.8 秒になり、速さがそろう */
+.drawer {
+  --distance: 320px;
+}
+.drawer-wide {
+  --distance: 640px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .drawer {
+    animation: slide-in 0.3s linear;
+  }
+  @supports (animation-duration: calc(1px / (1px / 1s))) {
+    .drawer {
+      --speed: 800px / 1s;
+      animation-duration: calc(var(--distance) / (var(--speed)));
+    }
+  }
+}
+@keyframes slide-in {
+  from {
+    translate: calc(-1 * var(--distance)) 0;
+  }
+}
+```
+
+```css
+/* Bad: かっこが無く、時間が 0s になって動かない */
+.drawer-bad {
+  --distance: 320px;
+  --speed: 800px / 1s;
+  animation-name: slide-in-bad;
+  animation-duration: calc(var(--distance) / var(--speed));
+}
+@keyframes slide-in-bad {
+  from {
+    translate: -320px 0;
+  }
+}
+```
+
+**出典**:
+- [Using CSS typed arithmetic](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Values_and_units/Using_typed_arithmetic) (MDN、単位どうしの割り算) ※2027-01-01 確認
+- [animation-duration sets the time, not the speed](https://dev.to/leobaniak/animation-duration-sets-the-time-not-the-speed-typed-arithmetic-fills-the-gap-3bbp) (dev.to leobaniak、距離を速さで割る書き方) ※2027-01-01 確認
+
+**バージョン**: Chrome / Edge 140+、Firefox 158+、Safari 26+
+**確信度**: 中
+**最終更新**: 2027-01-01
+
+---

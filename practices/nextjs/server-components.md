@@ -138,6 +138,8 @@ Client Component も、最初はサーバーで描画される。`window` を直
 **根拠**:
 - 食い違うと、React はその部分をブラウザで描画し直す。遅くなり、入力中の内容が消えることもある
 - `<p>` の中の `<div>` のような誤った入れ子も原因になる。ブラウザが HTML を直すので、サーバーの出力と変わる
+- JavaScript が届く前に打った文字は、画面に見えていても `useState` には入らない。`defaultValue` で描画し、送信時に `new FormData(form)` で欄から読む
+- React 19.3 では、初期値のある `<textarea>` は `FormData` で読んでも初期値に戻る。保存済みの文を編集する画面は、JavaScript の配信を止めた E2E で打った文字が残るかを確かめる
 - `useId()` は、一覧の `key` や乱数の代わりにはならない
 - `suppressHydrationWarning` は警告を消すだけ。時刻の表示のように、違って当然の要素に限る
 - 最初に別の配色が一瞬見えるのを防ぐには、描画の前に動く小さなインラインスクリプトが要る
@@ -177,10 +179,11 @@ export function useIsNarrow() {
 - [useId](https://react.dev/reference/react/useId) (React公式、使わない場面) ※2026-12-29 確認
 - [Text content does not match server-rendered HTML](https://nextjs.org/docs/messages/react-hydration-error) (Next.js公式、原因の一覧) ※2026-12-29 確認
 - [Preventing flash before hydration](https://nextjs.org/docs/app/guides/preventing-flash-before-hydration) (Next.js公式、インラインスクリプトと `suppressHydrationWarning`) ※2026-12-29 確認
+- [入力したのに「入力してください」と出る：React の hydration の前に打った文字を useState に渡す](https://qiita.com/SBGGCSAIX/items/1030cfd1757a5a5513de) (Qiita SBGGCSAIX、欄の種類ごとの結果と再現用の E2E) ※2027-01-01 確認
 
 **バージョン**: Next.js 15+、React 19+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2027-01-01
 
 ---
 

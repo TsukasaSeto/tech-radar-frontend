@@ -9,6 +9,7 @@
 **根拠**:
 - E2E テストは、実行にも調査にも時間がかかる。部品や関数のテストで見つけられる不具合は、そちらで確かめる
 - `toBeVisible()` だけのテストは、数や文言が間違っていても通る。値まで比べる
+- `toBeDisabled()` は `aria-disabled="true"` でも通る。`aria-disabled` は処理を止めず、`click()` は有効になるまで待つので、処理が動いてしまう不具合に気づけない。`press('Enter')` で押し、結果が変わらないことを確かめる
 - 書いたテストは、対象の処理を一度わざと壊し、落ちることを確かめる。AI が書いたテストも同じ
 - JavaScript が動かなくても使えることが要件のフォームは、`javaScriptEnabled: false` でも確かめる。すべてのテストで行う必要はない
 
@@ -44,11 +45,12 @@ test('残りの件数が出る', async ({ page }) => {
 
 **出典**:
 - [Playwright Docs: Best Practices](https://playwright.dev/docs/best-practices) (Playwright公式) ※2026-12-29 確認
+- [Playwright Docs: Auto-waiting](https://github.com/microsoft/playwright/blob/main/docs/src/actionability.md#enabled) (Playwright公式、`aria-disabled` を無効とみなす条件) ※2027-01-01 確認
 - [AIが生成したPlaywrightテストは「通る」けど「守らない」― toBeVisible() がバグを見逃した実験](https://zenn.dev/qingshanfeihu/articles/pw-ai-e2e-01-d3xm70) (Zenn qingshanfeihu、MCP で生成したテストの `toBeVisible()` が変異を見逃した実測) ※2026-11-25 fetch
 
 **バージョン**: Playwright 1.40+
 **確信度**: 高
-**最終更新**: 2026-12-30
+**最終更新**: 2027-01-01
 
 ---
 

@@ -349,3 +349,62 @@ export async function GET() {
 **最終更新**: 2026-12-29
 
 ---
+
+### 8. パスワード再設定のリンクは、開いただけでは使用済みにしない
+
+メールのリンクを開く `GET` では、入力フォームを表示するだけにする。トークンは、利用者が送信した `POST` でパスワードの変更が成功したときに使用済みにする。
+
+**根拠**:
+- メールの安全確認の機能が、利用者より先にリンクを開くことがある。`GET` で使用済みにすると、本人が開いたときには無効になっている
+- トークンの確認、使用済みの記録、パスワードの変更は 1 つのトランザクションで行う。パスワードが条件に合わずに失敗したときは、同じリンクでやり直せるようにする
+- トークンは暗号論的に安全な乱数で作り、ハッシュ化して保存し、短い期限を付ける
+- 再設定の画面から外のサイトへ、URL のトークンを漏らさない。Server Action で受け取るなら、`Referrer-Policy` は `no-referrer` ではなく `strict-origin` にする（[`nextjs/security-headers.md`](../nextjs/security-headers.md) #2）
+- 変更した後は自動でログインさせず、ほかのセッションを失効させる
+
+**コード例**:
+```tsx
+// Good: app/reset-password/page.tsx — 表示するだけで、トークンの状態は変えない
+import { resetPassword } from './actions';
+
+export default async function ResetPasswordPage({ searchParams }: PageProps<'/reset-password'>) {
+  const { token } = await searchParams;
+  if (typeof token !== 'string') return <p>リンクが正しくありません。</p>;
+  return (
+    <form action={resetPassword}>
+      <input type="hidden" name="token" value={token} />
+      <label htmlFor="password">新しいパスワード</label>
+      <input id="password" name="password" type="password" autoComplete="new-password" required />
+      <button type="submit">変更する</button>
+    </form>
+  );
+}
+```
+
+```sql
+-- Good: パスワードの変更と同じトランザクションで実行し、1 行も返らなければ変更しない
+UPDATE password_reset_tokens
+SET used_at = now()
+WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
+RETURNING user_id;
+```
+
+```tsx
+// Bad: ページを開いただけで使用済みになる
+import { consumeResetToken } from '@/lib/reset-token';
+
+export default async function ResetPasswordPage({ searchParams }: PageProps<'/reset-password'>) {
+  const { token } = await searchParams;
+  const valid = await consumeResetToken(String(token));
+  return <p>{valid ? '新しいパスワードを入力してください。' : 'リンクは無効です。'}</p>;
+}
+```
+
+**出典**:
+- [Forgot Password Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Forgot_Password_Cheat_Sheet.md#url-tokens) (OWASP、`GET` と `POST` の役割、トークンの条件) ※2027-01-01 確認
+- [Email Templates: Email prefetching](https://supabase.com/docs/guides/auth/auth-email-templates#email-prefetching) (Supabase公式、メールの安全確認がリンクを使い切る例) ※2027-01-01 確認
+
+**バージョン**: 汎用。コード例は Next.js 15.5+
+**確信度**: 高
+**最終更新**: 2027-01-01
+
+---

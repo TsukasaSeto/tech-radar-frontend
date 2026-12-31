@@ -312,3 +312,38 @@ const memberNumber = '12３4'.replace(/\D/g, ''); // '124'
 **最終更新**: 2026-12-31
 
 ---
+
+### 8. 名前や検索語は、NFC にそろえてから保存し、比べる
+
+「が」や「ñ」には、1 つのコードで表す形と、文字と記号を組み合わせる形がある。見た目は同じでも `===` では一致しない。保存する前と検索する前の両方で、`normalize('NFC')` を通す。
+
+**根拠**:
+- 片方だけそろえても一致しない。既に保存した値があるなら、それも変換する
+- 重複の検査は、そろえた後の値で行う
+- `NFKC` は `①` を `1` に変えるなど、元に戻せない置き換えをする。名前の保存には使わず、数字の入力は #7 のように変換する範囲を決める
+- 名前を `[A-Za-z]` で検証しない。`Peña` のような実在の名前を拒否してしまう。空でないことと長さだけを確かめる
+
+**コード例**:
+```ts
+// Good
+export function normalizeText(value: string): string {
+  return value.normalize('NFC').trim();
+}
+
+normalizeText('か\u3099') === normalizeText('が'); // true
+```
+
+```ts
+// Bad: 見た目が同じ名前を、別の値とみなす
+'か\u3099' === 'が'; // false
+```
+
+**出典**:
+- [String.prototype.normalize()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/normalize) (MDN、NFC と NFKC の違い) ※2027-01-01 確認
+- [Peña !== Peña: 4 bugs one letter causes in your app](https://dev.to/copyenyeletter/pena-pena-4-bugs-one-letter-causes-in-your-app-4j12) (dev.to copyenyeletter、保存と検索でそろえる理由と名前の検証) ※2027-01-01 確認
+
+**バージョン**: ECMAScript 2015+
+**確信度**: 高
+**最終更新**: 2027-01-01
+
+---
