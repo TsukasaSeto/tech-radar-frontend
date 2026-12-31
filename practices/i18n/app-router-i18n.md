@@ -1,519 +1,253 @@
 # Next.js App Router での i18n のベストプラクティス
 
-ロケールをルーティングでどう表現するか、Middleware でどう検出するか、ライブラリ選定をどうするか。
+言語ごとの URL、利用者の言語の判定、ライブラリの設定を扱う。
+
+> Proxy の一般的な使い方は [`nextjs/middleware.md`](../nextjs/middleware.md)、`lang` 属性は [`web-standards/html.md`](../web-standards/html.md) #7 を参照。
 
 ## ルール
 
-### 1. ロケールはパスベース（`/en/`, `/ja/`）で表現する
+### 1. ロケールは URL のパスに含め、翻訳が実在するページだけを公開する
 
-ロケールは URL の最初のセグメントに含める。Cookie や Accept-Language ヘッダーだけに依存しない。
+`/ja/about`・`/en/about` のように、言語ごとに別の URL にする。`canonical`・`hreflang`・サイトマップには、翻訳が実在する URL だけを載せる。
+
+既定の言語にもパスを付けるか（`localePrefix: 'always'`）、付けないか（`'as-needed'`）は、最初に決めてそろえる。新しいサイトは `always`、既存の URL を残したいサイトは `as-needed` が向く。
 
 **根拠**:
-- パスベースなら検索エンジンが各言語ページを個別の URL としてインデックスできる
-- URL を共有した時、開いた相手にも同じ言語で表示される（Cookie 依存だと違う言語になる）
-- `hreflang` で言語ごとの URL を明示でき、SEO 効果が高い
-- Cookie ベースは UX シンプルだがアクセシビリティ・SEO で劣る
-- `hreflang`・`sitemap.xml`・`generateStaticParams` には、その記事の翻訳が実在するロケールだけを出す。ライブラリのフォールバックで未翻訳ページが既定言語の本文のまま 200 を返すと、`/ja/...` に英語の記事が並び、`hreflang` も実体の無い翻訳を指す。Fumadocs の `loader()` は既定で `defaultLanguage` にフォールバックし、`fallbackLanguage: null` で無効にできる（公式の型定義）。フォールバックを残したい場合は、一覧・詳細・`hreflang`・sitemap の 4 か所すべてで実ファイルの言語を確認すると報告されている
+- Cookie やブラウザの設定だけで言語を切り替えると、同じ URL の内容が人によって変わる。検索エンジンが各言語のページを見つけられず、共有した相手にも違う言語で表示される
+- `canonical` と `hreflang` は、ページごとに作る。layout に固定の URL を書くと、子ページの正規 URL がすべてトップページになる
+- 各言語のページは、自分自身と、ほかの言語のページを互いに指す必要がある（Google）。`x-default` は任意で、付けるなら実在する URL を指す
+- next-intl は、代替言語の URL を `Link` ヘッダーにも自動で付ける。記事ごとに翻訳の有無が違うなら `alternateLinks: false` にし、下の例のように自分で作る
+- 静的生成の対象から外しただけでは、未翻訳のページは 404 にならない。表示するときにも翻訳の有無を確かめ、無ければ `notFound()` を呼ぶ（生成する件数は [`nextjs/caching.md`](../nextjs/caching.md) #7）
 
-**ルーティング戦略の選択**:
+**コード例**:
+```ts
+// Good: i18n/alternates.ts。実在する翻訳の URL だけを受け取る
+import type { Metadata } from 'next';
+import type { Locale } from 'next-intl';
 
-| 戦略 | 例 | 適用 |
-|---|---|---|
-| **サブパス** | `/ja/about` `/en/about` | 最も一般的、Next.js App Router の `[locale]` で実装 |
-| **サブドメイン** | `ja.example.com` `en.example.com` | 言語ごとに独立したインフラ、大規模サイト |
-| **ドメイン分離** | `example.jp` `example.com` | 法的・運用上の理由（GDPR / 法人分離） |
-| **Cookie のみ** | `/about`（Cookie で言語切替） | 推奨しない（SEO 不可・共有困難） |
+export type TranslatedUrls = Partial<Record<Locale, string>>;
 
-**App Router での `[locale]` 配置**:
-```
-app/
-├── [locale]/
-│   ├── layout.tsx
-│   ├── page.tsx                # /ja/, /en/
-│   ├── about/
-│   │   └── page.tsx            # /ja/about, /en/about
-│   └── products/
-│       └── [id]/
-│           └── page.tsx        # /ja/products/123, /en/products/123
-└── api/                        # API は locale 共通
+export function localeAlternates(current: Locale, urls: TranslatedUrls): Metadata['alternates'] {
+  return { canonical: urls[current] ?? null, languages: urls };
+}
 ```
 
-**`generateStaticParams` で全ロケールを静的生成**:
 ```tsx
-// app/[locale]/layout.tsx
-import { setRequestLocale } from 'next-intl/server';
+// Good: app/[locale]/articles/[id]/page.tsx。翻訳が無い言語は 404 にする
+import type { Metadata } from 'next';
+import { hasLocale } from 'next-intl';
 import { notFound } from 'next/navigation';
-
-const locales = ['ja', 'en'] as const;
-type Locale = typeof locales[number];
-
-export function generateStaticParams() {
-  return locales.map((locale) => ({ locale }));
-}
-
-export default async function LocaleLayout({
-  children,
-  params,
-}: {
-  children: React.ReactNode;
-  params: Promise<{ locale: Locale }>;
-}) {
-  const { locale } = await params;
-  if (!locales.includes(locale)) notFound();
-
-  setRequestLocale(locale);
-  return (
-    <html lang={locale}>
-      <body>{children}</body>
-    </html>
-  );
-}
-```
-
-**`<head>` への `hreflang` 注入**:
-
-canonical と `languages` はページごとに、パスを含めて作る。locale の layout に固定の URL で置くと、`/ja/about` や記事ページなど子ページすべての canonical がロケールのトップになってしまう。
-
-```ts
-// i18n/alternates.ts
-import type { Metadata } from 'next';
-
-const BASE_URL = 'https://example.com';
-const locales = ['ja', 'en'] as const;
-
-export function localeAlternates(locale: string, path: string): Metadata['alternates'] {
-  return {
-    canonical: `${BASE_URL}/${locale}${path}`,
-    languages: {
-      ...Object.fromEntries(locales.map((l) => [l, `${BASE_URL}/${l}${path}`])),
-      'x-default': `${BASE_URL}/en${path}`,
-    },
-  };
-}
-// 記事のように翻訳がそろわないページでは、locales の代わりに「その記事の翻訳が実在するロケール」を渡して絞る
-```
-
-```tsx
-// app/[locale]/about/page.tsx
-import type { Metadata } from 'next';
 import { localeAlternates } from '@/i18n/alternates';
+import { routing } from '@/i18n/routing';
+import { getArticleUrls } from '@/features/articles/server';
 
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ locale: string }>;
-}): Promise<Metadata> {
-  const { locale } = await params;
-  return { alternates: localeAlternates(locale, '/about') };
+type Props = PageProps<'/[locale]/articles/[id]'>;
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { locale, id } = await params;
+  if (!hasLocale(routing.locales, locale)) notFound();
+  const urls = await getArticleUrls(id); // 例: { ja: 'https://example.com/ja/articles/1' }
+  if (!urls[locale]) notFound();
+  return { alternates: localeAlternates(locale, urls) };
 }
 ```
 
-**出典**:
-- [Next.js Docs: Internationalization](https://nextjs.org/docs/app/building-your-application/routing/internationalization) (Next.js 公式)
-- [Google: Locale-aware crawling](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites) (Google Search Central)
-- [web.dev: Tell Google about localized versions of your page](https://web.dev/articles/hreflang) (web.dev)
-- [fumadocs: packages/core/src/i18n/index.ts](https://github.com/fuma-nama/fumadocs/blob/dev/packages/core/src/i18n/index.ts) (Fumadocs 公式リポジトリ、`fallbackLanguage` の既定値と `null` の意味。raw.githubusercontent.com から取得) ※2026-12-23に実際にfetch成功
-  > "Default to `defaultLanguage`, no fallback when set to `null`."
-- [Next.js + Fumadocs i18n で未翻訳の英語記事が /ja/blog や sitemap.xml に漏れ込む罠と解決策](https://qiita.com/pen22131/items/6fa03793e51a3179b474) (Qiita pen22131、未翻訳記事が一覧・hreflang・sitemap に出る原因と、実在ロケールだけに絞る 4 か所) ※2026-12-23に実際にfetch成功
-  > "未翻訳記事の英語ページに <link rel="alternate" hreflang="ja" href=".../ja/blog/..." /> を出してしまうと、検索エンジンから「404 を指す壊れた hreflang」と判定されます。"
-  > (セクション "3. generateMetadata の hreflang（実在する言語だけを相互リンク）")
+```ts
+// Bad: 英語版が無い記事でも、英語の URL を代替として案内する
+const languages = Object.fromEntries(
+  ['ja', 'en'].map((locale) => [locale, `https://example.com/${locale}${path}`]),
+);
+```
 
-**バージョン**: Next.js 15+（`params` が Promise。v14 以前は同期オブジェクトで、`await` せずに読む）
+**アンチパターン**:
+- 公開済みの URL を変えるときに、転送を用意しない。`next.config.ts` の `redirects()` で `permanent: true`（308）を指定する
+
+**出典**:
+- [Localized versions of your pages](https://developers.google.com/search/docs/specialty/international/localized-versions) (Google、相互に指す必要と x-default) ※2026-12-31 確認
+- [Managing multi-regional and multilingual sites](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites) (Google、言語ごとに URL を分ける) ※2026-12-31 確認
+- [Routing configuration](https://next-intl.dev/docs/routing/configuration) (next-intl、localePrefix と alternateLinks) ※2026-12-31 確認
+- [generateMetadata](https://nextjs.org/docs/app/api-reference/functions/generate-metadata) (Next.js、alternates) ※2026-12-31 確認
+
+**バージョン**: Next.js 16+ / next-intl 4+
 **確信度**: 高
-**最終更新**: 2026-12-23
+**最終更新**: 2026-12-31
 
 ---
 
-### 2. Proxy（v15 以前は Middleware）で Accept-Language を検出し、未指定なら正規 URL にリダイレクトする
+### 2. ロケールの無い URL だけを、利用者の選択とブラウザの設定から転送する
 
-Next.js 16 以降は `proxy.ts`（`export function proxy`）、v15 以前は `middleware.ts`（`export function middleware`）で、`/` 等のロケールなし URL を `Accept-Language` 解析でリダイレクトする。
-`/en/...` のような有効ロケールはそのまま通過させる。next-intl を使う場合は自前で書かず `createMiddleware`（#3）に任せる。
+`/` のように言語の分からない URL だけを、「利用者が選んだ言語 → ブラウザの設定 → 既定の言語」の順に判断して転送する。`/en/...` のように言語が明示された URL は、別の言語へ転送しない。
 
-**根拠**:
-- Accept-Language ヘッダーはブラウザの言語設定をサーバーが知る標準的手段
-- 初回訪問時に「正しい言語にリダイレクト」+「明示パスでブックマーク可能」の両立
-- BCP 47 形式のパースは `@formatjs/intl-localematcher` 等のライブラリに任せる
-- Proxy でリダイレクトすれば Server Component 側の処理は単純化できる
-- Proxy は Next.js 16 で Middleware から改名された（ファイル名と関数名が変わる。codemod: `npx @next/codemod@canary middleware-to-proxy .`）。Proxy は Node.js ランタイム固定で、`runtime` を書くとエラーになる
-- 中国語は、対応していない `zh-TW` の次に並ぶ `zh` を拾って簡体字を返さない。`zh-TW,zh;q=0.9` を順に照合すると、繁体字を求めた利用者に `zh`（＝簡体字）を返してしまう。認証サーバー Herald は、繁体字の指定より重みが低いか等しい `zh` を無視し、`zh-CN` が明示されているときだけ簡体字を返す設計にしている。文字体系は `new Intl.Locale(tag).maximize().script` で判定できる（`zh-TW` は `Hant`、`zh` と `zh-CN` は `Hans`。Node.js 22 で確認）。照合ライブラリを使う場合も、`zh-TW,zh;q=0.9` の期待値をテストに固定する
-
-**Proxy の実装**:
-```ts
-// proxy.ts（Next.js 16+。v15 以前はファイル名を middleware.ts、関数名を middleware にする）
-import { NextRequest, NextResponse } from 'next/server';
-import Negotiator from 'negotiator';
-import { match as matchLocale } from '@formatjs/intl-localematcher';
-
-const locales = ['ja', 'en'] as const;
-const defaultLocale = 'ja';
-
-function detectLocale(request: NextRequest): string {
-  const negotiator = new Negotiator({
-    headers: { 'accept-language': request.headers.get('accept-language') ?? '' },
-  });
-  const requested = negotiator.languages();
-  try {
-    return matchLocale(requested, locales as readonly string[], defaultLocale);
-  } catch {
-    return defaultLocale;
-  }
-}
-
-export function proxy(request: NextRequest) {
-  const pathname = request.nextUrl.pathname;
-
-  // すでにロケール付きならスキップ
-  const hasLocale = locales.some(
-    (locale) => pathname.startsWith(`/${locale}/`) || pathname === `/${locale}`,
-  );
-  if (hasLocale) return NextResponse.next();
-
-  // Cookie で過去の選択を尊重
-  const cookieLocale = request.cookies.get('NEXT_LOCALE')?.value;
-  const locale = cookieLocale && (locales as readonly string[]).includes(cookieLocale)
-    ? cookieLocale
-    : detectLocale(request);
-
-  const url = request.nextUrl.clone();
-  url.pathname = `/${locale}${pathname === '/' ? '' : pathname}`;
-  return NextResponse.redirect(url);
-}
-
-export const config = {
-  matcher: [
-    // api / _next / _vercel と、拡張子付きのパス（public の画像・favicon.ico・sitemap.xml 等）を除外する。
-    // 静的ファイルまで /ja/logo.svg にリダイレクトされて 404 になるのを防ぐ。
-    // /users/jane.doe のようにドットを含むページがある場合は、そのパスを別途 matcher に足す
-    '/((?!api|_next|_vercel|.*\\..*).*)',
-  ],
-};
-```
-
-**Cookie でユーザー選択を記憶**:
-```tsx
-'use client';
-import { useRouter, usePathname } from 'next/navigation';
-
-function LanguageSwitcher({ current }: { current: string }) {
-  const router = useRouter();
-  const pathname = usePathname();
-
-  function switchLocale(next: string) {
-    document.cookie = `NEXT_LOCALE=${next}; path=/; max-age=${60 * 60 * 24 * 365}; SameSite=Lax`;
-    const newPath = pathname.replace(/^\/(ja|en)/, `/${next}`);
-    router.push(newPath);
-  }
-
-  return (
-    <select value={current} onChange={(e) => switchLocale(e.target.value)}>
-      <option value="ja">日本語</option>
-      <option value="en">English</option>
-    </select>
-  );
-}
-```
-
-**ボット・SEO クローラーの扱い**:
-- Googlebot / Bingbot は Accept-Language を送らない（または en-US 固定）
-- bot 検出は不確実なので、リダイレクトロジックを botに優しく:
-  - bot がアクセス → デフォルトロケールへ 302 リダイレクト（301 は避ける）
-  - 302 にすると検索エンジンは元 URL を保持する
-
-**よくある落とし穴**:
-- `/api/` を matcher から除外し忘れる → API リクエストもリダイレクトされて壊れる
-- 静的ファイル（画像・OGP）を matcher に含めてリダイレクト → 不要な処理
-- `301`（permanent）でリダイレクト → ユーザーが言語切替しても古いリダイレクトがキャッシュされる
-
-**例外: `output: 'export'`（静的エクスポート）では Proxy（Middleware）が動作しない**:
-静的エクスポートにはサーバーが存在しないため、Proxy による `Accept-Language` 検出・リダイレクトは使えない。ロケール判定を完全に URL パスへ寄せ、`generateStaticParams()` で全ロケール × 全ルートを事前レンダリングする設計に切り替える。
-
-```ts
-// routing.ts（サーバーなし・パスのみでロケールを決定）
-export function generateStaticParams() {
-  return locales.flatMap((locale) =>
-    routes.map((route) => ({ locale, ...route.params })),
-  );
-}
-```
-
-> "On a server you'd typically read `Accept-Language` and pick a locale per request. With static export there's no request to inspect."
-> ([Eight locales and no server: internationalizing a static Next.js site](https://dev.to/coolnico/eight-locales-and-no-server-internationalizing-a-static-nextjs-site-54jh), セクション "Locale from the URL, not the request") ※2026-08-15に実際にfetch成功
-
-**出典**:
-- [Next.js Docs: Internationalization - Routing](https://nextjs.org/docs/app/building-your-application/routing/internationalization#routing-overview) (Next.js 公式)
-- [Next.js Docs: proxy.js](https://nextjs.org/docs/app/api-reference/file-conventions/proxy) (Next.js 公式、v16 での Middleware → Proxy の改名、`export function proxy`、Node.js ランタイム固定、matcher の書き方) ※2026-10-25 確認
-- [next-intl: Proxy / middleware](https://next-intl.dev/docs/routing/middleware) (next-intl 公式、推奨 matcher `'/((?!api|trpc|_next|_vercel|.*\\..*).*)'` とドットを含むパスの扱い) ※2026-10-25 確認
-- [@formatjs/intl-localematcher](https://formatjs.io/docs/polyfills/intl-localematcher/) (FormatJS)
-- [BCP 47](https://www.rfc-editor.org/info/bcp47) (IETF)
-- [Eight locales and no server: internationalizing a static Next.js site](https://dev.to/coolnico/eight-locales-and-no-server-internationalizing-a-static-nextjs-site-54jh) (dev.to、`output: 'export'` 配下で Middleware が使えない例外の実装パターン) ※2026-08-15に実際にfetch成功
-- [Why Herald sends an English email for zh-TW,zh;q=0.9](https://dev.to/timzaak/why-herald-sends-an-english-email-for-zh-twzhq09-4ej9) (dev.to timzaak、繁体字を求める利用者に `zh` の一致で簡体字を返さない設計) ※2026-12-28 fetch
-  > "It drops a bare zh if its weight is equal to or lower than that."
-  > (セクション "How much can we infer from two letters?")
-
-**バージョン**: Next.js 16+（`proxy.ts`）/ v15 以前は `middleware.ts`（`output: 'export'` の例外は Next.js 15 で検証）
-**確信度**: 高
-**最終更新**: 2026-12-28
-
----
-
-### 3. `next-intl` を i18n ライブラリの第一選択にする
-
-App Router での i18n には `next-intl` を採用する。
-ICU MessageFormat サポート・型安全・Server Component 統合の 3 点で優位。
+next-intl を使うなら、この処理は `createMiddleware` に任せ、期待する転送先をテストで固定する。
 
 **根拠**:
-- `next-intl` は App Router を最初から想定して設計されている（Server Component / Client Component 両対応）
-- ICU MessageFormat（複数形・性別・選択）を標準サポート
-- `declare module 'next-intl'` の `AppConfig` を拡張すると、メッセージキーを型レベルで強制できる（設定は `practices/i18n/message-catalog.md` #4 を参照）
-- `createNavigation()` が返す `Link` / `redirect` / `useRouter` / `usePathname` はロケールを自動で付与するので、`next/navigation` を直接使うより実装でロケールを意識せずに済む
-- ロケールの検出・リダイレクトは `createMiddleware(routing)` を `proxy.ts`（v15 以前は `middleware.ts`）から default export するだけで済む
-- `react-i18next` / `react-intl` も使えるが、App Router 統合は `next-intl` が最も滑らか
+- 言語を明示した URL まで転送すると、共有したリンクが別の言語で開き、検索エンジンもほかの言語のページを読めない
+- `Accept-Language` の解析には例外が多い。`en, *;q=0.5` の `*` は有効な指定だが、next-intl 4.17 では `en` も使われず、既定の言語になる。ブラウザ以外からのアクセスも大事なら、想定する値をテストに足して確かめる
+- 中国語は、文字体系の扱いを決めておく。`zh-TW` は繁体字、`zh` は多くの環境で簡体字と解釈される。`zh-Hant` に対応していないときに簡体字と既定の言語のどちらを返すかを、テストに書く
+- 自動の判定に基づく転送は、一時的な転送（307）にする。308 にすると、言語を変えた後も古い転送先がブラウザに残る
+- 静的エクスポート（`output: 'export'`）では Proxy が動かない。`/` に言語を選ぶページを置き、すべての言語の URL を事前に生成する
 
-**ライブラリ比較**:
-
-| ライブラリ | App Router 統合 | ICU 対応 | 型安全 | バンドルサイズ |
-|---|---|---|---|---|
-| **next-intl** | ★★★ | ✅ | ✅ | 中 |
-| **react-i18next** | ★★ | ⚠️ (plugin) | ⚠️ | 大 |
-| **react-intl** (FormatJS) | ★★ | ✅ | ✅ | 中〜大 |
-| **paraglide-js** | ★★★ | ❌ (代替) | ✅ | 極小（tree-shake） |
-| **lingui** | ★★ | ✅ | ✅ | 中 |
-
-**`next-intl` セットアップ**:
-```bash
-pnpm add next-intl
-```
-
+**コード例**:
 ```ts
-// i18n/routing.ts
-import { defineRouting } from 'next-intl/routing';
-
-export const routing = defineRouting({
-  locales: ['ja', 'en'],
-  defaultLocale: 'ja',
-});
-```
-
-```ts
-// proxy.ts（Next.js 16+。v15 以前は middleware.ts。どちらも default export でよい）
+// Good: proxy.ts
 import createMiddleware from 'next-intl/middleware';
 import { routing } from './i18n/routing';
 
 export default createMiddleware(routing);
 
 export const config = {
-  // api / _next / _vercel と、拡張子付きのパス（静的ファイル）を除外する
+  // API と静的ファイルを除く。ドットを含むページがあるなら、そのパスを別に足す
   matcher: '/((?!api|trpc|_next|_vercel|.*\\..*).*)',
 };
 ```
 
 ```ts
-// i18n/navigation.ts
+// Good: proxy.test.ts。対応は ja と en、既定は ja
+import { NextRequest } from 'next/server';
+import { expect, test } from 'vitest';
+import proxy from './proxy';
+
+function redirectPath(path: string, headers: Record<string, string>) {
+  const response = proxy(new NextRequest(`https://example.com${path}`, { headers }));
+  const location = response.headers.get('location');
+  return location && new URL(location).pathname;
+}
+
+test.each([
+  ['en-US,en;q=0.9', '/en'],
+  ['fr', '/ja'],
+  ['', '/ja'],
+])('Accept-Language が %s なら %s へ転送する', (language, expected) => {
+  expect(redirectPath('/', { 'accept-language': language })).toBe(expected);
+});
+
+test('利用者が選んだ言語を優先する', () => {
+  expect(redirectPath('/', { 'accept-language': 'ja', cookie: 'NEXT_LOCALE=en' })).toBe('/en');
+});
+
+test('言語を明示した URL は転送しない', () => {
+  expect(redirectPath('/en/about', { 'accept-language': 'ja' })).toBeNull();
+});
+```
+
+```ts
+// Bad: 言語を明示した URL も、ブラウザの設定で上書きする
+import { NextRequest, NextResponse } from 'next/server';
+
+export function proxy(request: NextRequest) {
+  const isJapanese = request.headers.get('accept-language')?.startsWith('ja');
+  if (isJapanese && !request.nextUrl.pathname.startsWith('/ja')) {
+    return NextResponse.redirect(new URL('/ja', request.url));
+  }
+  return NextResponse.next();
+}
+```
+
+**出典**:
+- [Proxy / middleware](https://next-intl.dev/docs/routing/middleware) (next-intl、判定の順序と matcher) ※2026-12-31 確認
+- [Managing multi-regional and multilingual sites](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites) (Google、推測による自動転送を避ける) ※2026-12-31 確認
+- [proxy.js](https://nextjs.org/docs/app/api-reference/file-conventions/proxy) (Next.js) ※2026-12-31 確認
+- [Static Exports](https://nextjs.org/docs/app/guides/static-exports) (Next.js、対応しない機能) ※2026-12-31 確認
+
+**バージョン**: Next.js 16+ / next-intl 4+
+**確信度**: 高
+**最終更新**: 2026-12-31
+
+---
+
+### 3. App Router の新しいプロジェクトでは `next-intl` を使い、設定を 1 か所に置く
+
+ロケールの一覧を `routing` にまとめ、表示言語の決定・辞書の読み込み・リンクのすべてで使う。`[locale]` の値は `next/root-params` から取得し、`hasLocale()` で検証する。
+
+ほかのライブラリで動いている既存のプロジェクトを、乗り換えるためだけに書き換える必要はない。
+
+**根拠**:
+- next-intl は Server Component と Client Component の両方に対応し、ICU MessageFormat と型によるキーの検証を使える
+- `setRequestLocale` と `requestLocale` は、`next/root-params` が使えるようになる前の方式で、公式が推奨しなくなった
+- URL から来る値は任意の文字列なので、型アサーションで対応言語とみなさない。`hasLocale()` で確かめ、対応していなければ `notFound()` にする
+- `createNavigation()` の `Link` は、ロケールを自動で付ける。`usePathname()` はロケールを除いたパスを返し、`redirect()` には `{ href, locale }` を渡す
+- Server Component から描画した `NextIntlClientProvider` は、辞書を含む設定を引き継ぐ。辞書が大きいなら `messages={null}` で止め、必要な部分にだけ渡す（[`nextjs/server-components.md`](../nextjs/server-components.md) #2）
+- 辞書のキーと引数の型は [`i18n/message-catalog.md`](./message-catalog.md) #3
+
+**コード例**:
+```ts
+// Good: i18n/routing.ts
+import { defineRouting } from 'next-intl/routing';
+
+export const routing = defineRouting({ locales: ['ja', 'en'], defaultLocale: 'ja' });
+```
+
+```ts
+// Good: i18n/navigation.ts。next/link と next/navigation の代わりに使う
 import { createNavigation } from 'next-intl/navigation';
 import { routing } from './routing';
 
-// next/navigation の代わりにこちらを使う（ロケールとローカライズ済みのパスを自動付与）
 export const { Link, redirect, usePathname, useRouter, getPathname } = createNavigation(routing);
 ```
 
 ```ts
-// global.ts - メッセージキーとロケールの型安全化（next-intl 4 の AppConfig。3 系の IntlMessages ではない）
-import { routing } from './i18n/routing';
-import messages from './i18n/messages/ja.json';  // 基準にするロケールの JSON を default import する
-
-declare module 'next-intl' {
-  interface AppConfig {
-    Locale: (typeof routing.locales)[number];
-    Messages: typeof messages;
-  }
-}
-```
-
-型安全化の詳細（next-intl 3 系での書き方、未使用キーの検出）は `practices/i18n/message-catalog.md` #4 を参照。
-
-```ts
-// i18n/request.ts
+// Good: i18n/request.ts。すべてのページが app/[locale]/ の下にある場合
+import { hasLocale } from 'next-intl';
 import { getRequestConfig } from 'next-intl/server';
 import { notFound } from 'next/navigation';
+import * as rootParams from 'next/root-params';
+import { routing } from './routing';
 
-const locales = ['ja', 'en'] as const;
-
-export default getRequestConfig(async ({ requestLocale }) => {
-  const locale = await requestLocale;
-  if (!locale || !locales.includes(locale as any)) notFound();
+export default getRequestConfig(async ({ locale }) => {
+  // locale は、getTranslations({ locale }) のように明示された場合だけ入る
+  const candidate = locale ?? (await rootParams.locale());
+  if (!hasLocale(routing.locales, candidate)) notFound();
 
   return {
-    locale,
-    messages: (await import(`./messages/${locale}.json`)).default,
+    locale: candidate,
+    messages: (await import(`./messages/${candidate}.json`)).default,
     timeZone: 'Asia/Tokyo',
   };
 });
 ```
 
+```tsx
+// Good: 言語の切り替え。パスを文字列で置き換えない
+import { useLocale } from 'next-intl';
+import { Link, usePathname } from '@/i18n/navigation';
+import { routing } from '@/i18n/routing';
+
+const names = { ja: '日本語', en: 'English' };
+
+export function LanguageSwitcher() {
+  const current = useLocale();
+  const pathname = usePathname();
+  return routing.locales.map((locale) => (
+    <Link
+      key={locale}
+      href={pathname}
+      locale={locale}
+      lang={locale}
+      aria-current={locale === current ? 'true' : undefined}
+    >
+      {names[locale]}
+    </Link>
+  ));
+}
+```
+
 ```ts
-// next.config.ts
-import createNextIntlPlugin from 'next-intl/plugin';
-
-const withNextIntl = createNextIntlPlugin('./i18n/request.ts');
-export default withNextIntl({});
+// Bad: 検証せずに型だけを合わせ、任意の文字列でファイルを読みに行く
+const { locale } = (await params) as { locale: 'ja' | 'en' };
+const messages = (await import(`./messages/${locale}.json`)).default;
 ```
 
-**Server Component での使用**:
-```tsx
-// app/[locale]/page.tsx
-import { getTranslations } from 'next-intl/server';
-
-export default async function HomePage() {
-  const t = await getTranslations('home');
-  return (
-    <main>
-      <h1>{t('title')}</h1>
-      <p>{t('description', { count: 42 })}</p>
-    </main>
-  );
-}
-```
-
-**Client Component での使用**:
-```tsx
-'use client';
-import { useTranslations } from 'next-intl';
-
-function SubmitButton() {
-  const t = useTranslations('common');
-  return <button>{t('submit')}</button>;
-}
-```
-
-**Provider 配置（Client 用）**:
-```tsx
-// app/[locale]/layout.tsx
-import { NextIntlClientProvider } from 'next-intl';
-import { getMessages } from 'next-intl/server';
-
-export default async function LocaleLayout({ children, params }) {
-  const { locale } = await params;
-  const messages = await getMessages();
-
-  return (
-    <html lang={locale}>
-      <body>
-        <NextIntlClientProvider messages={messages}>
-          {children}
-        </NextIntlClientProvider>
-      </body>
-    </html>
-  );
-}
-```
-
-**選定の判断軸**:
-- すでに `react-i18next` を使っている既存プロジェクト → 無理に乗り換えない
-- 新規プロジェクト + App Router → `next-intl`
-- バンドルサイズ最優先 + i18n が単純 → `paraglide-js`
-- 翻訳作業を翻訳者に外注、CAT ツール統合重視 → FormatJS（広く採用）
+**アンチパターン**:
+- 上の `LanguageSwitcher` は `?` 以降の検索条件を引き継がない。必要なら `useSearchParams()` の値を `href` に足し、`<Suspense>` で囲む
 
 **出典**:
-- [next-intl Docs](https://next-intl.dev/) (next-intl)
-- [next-intl: Proxy / middleware](https://next-intl.dev/docs/routing/middleware) (next-intl 公式、`proxy.ts` は Next.js 16 より前は `middleware.ts` だったこと、`createMiddleware(routing)` の default export) ※2026-10-25 確認
-- [next-intl: Navigation APIs](https://next-intl.dev/docs/routing/navigation) (next-intl 公式、`createNavigation(routing)` が返す `Link` / `redirect` / `usePathname` / `useRouter` / `getPathname`) ※2026-10-25 確認
-- [next-intl: TypeScript augmentation](https://next-intl.dev/docs/workflows/typescript) (next-intl 公式、`declare module 'next-intl'` の `AppConfig` に `Locale` / `Messages` を宣言する) ※2026-10-25 確認
-- [react-i18next](https://react.i18next.com/) (i18next)
-- [FormatJS](https://formatjs.io/) (FormatJS)
-- [paraglide-js](https://inlang.com/m/gerre34r/library-inlang-paraglideJs) (inlang)
+- [Setup locale-based routing](https://next-intl.dev/docs/routing/setup) (next-intl、root-params を使う構成) ※2026-12-31 確認
+- [Request configuration](https://next-intl.dev/docs/usage/configuration) (next-intl、requestLocale の扱いと Provider の引き継ぎ) ※2026-12-31 確認
+- [Navigation APIs](https://next-intl.dev/docs/routing/navigation) (next-intl) ※2026-12-31 確認
+- [Internationalization](https://nextjs.org/docs/app/guides/internationalization) (Next.js) ※2026-12-31 確認
 
-**バージョン**: next-intl 4+, Next.js 15+（`proxy.ts` は Next.js 16+）
+**バージョン**: Next.js 16.3+（`next/root-params`）/ next-intl 4+
 **確信度**: 高
-**最終更新**: 2026-10-25
+**最終更新**: 2026-12-31
 
 ---
-
-### 4. デフォルトロケールも明示パス（`/en/`）で扱うか、リダイレクトを明示する
-
-「デフォルトロケールはパスを付けない」（`/about`）か「全ロケールにパスを付ける」（`/en/about`）を最初に決める。
-中途半端な混在は SEO と運用を壊す。
-
-**根拠**:
-- `/about` と `/en/about` が両方存在する設計だと canonical / hreflang の指定が複雑化し、検索エンジンが正規版を誤認する
-- どちらかに統一すれば実装も SEO 設定もシンプル
-- Google は「ロケールごとに固有 URL」を推奨。デフォルト言語にもパスを付けるのが SEO 上は無難
-
-**3 つのパターンと比較**:
-
-#### パターン A: 全ロケールにパス付き（推奨）
-```
-/en/about
-/ja/about
-/  → /en/about にリダイレクト
-```
-- **メリット**: 一貫した URL 設計、hreflang 設定が単純
-- **デメリット**: ルート URL が直接コンテンツを返さない（リダイレクトが必要）
-
-#### パターン B: デフォルトのみパスなし
-```
-/about       ← デフォルトロケール（en）
-/ja/about    ← 非デフォルト
-```
-- **メリット**: 既存サイトの URL を維持しやすい、デフォルトロケールの URL が短い
-- **デメリット**: hreflang に `x-default` を付けておくことが推奨される（Google のガイドでは必須ではない）、URL 構造が非対称
-
-#### パターン C: ドメイン分離
-```
-example.com/about      → 英語
-example.jp/about       → 日本語
-```
-- **メリット**: 完全な独立、CDN・SEO・法務すべて分離可能
-- **デメリット**: ドメイン管理コスト、SSO・認証共有が複雑
-
-**next-intl での設定**:
-```ts
-// パターン A（推奨）: 全ロケールにパス
-// i18n/routing.ts
-import { defineRouting } from 'next-intl/routing';
-
-export const routing = defineRouting({
-  locales: ['ja', 'en'],
-  defaultLocale: 'en',
-  localePrefix: 'always',  // 全ロケールにパス、デフォルトでも /en/ になる
-});
-
-// パターン B: デフォルトはパスなし
-export const routing = defineRouting({
-  locales: ['ja', 'en'],
-  defaultLocale: 'en',
-  localePrefix: 'as-needed',  // デフォルトロケールのみパスなし
-});
-```
-
-**hreflang の設定（パターン A）**:
-
-canonical と `languages` は #1 の `localeAlternates` でページごとに作る（`x-default` は、検索エンジンがどのロケールにも該当しないユーザーに出す URL）。
-
-```tsx
-// app/[locale]/about/page.tsx
-import type { Metadata } from 'next';
-import { localeAlternates } from '@/i18n/alternates';
-
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ locale: string }>;
-}): Promise<Metadata> {
-  const { locale } = await params;
-  // → canonical: https://example.com/{locale}/about、languages: ja / en / x-default（/en/about）
-  return { alternates: localeAlternates(locale, '/about') };
-}
-```
-
-**移行時の注意**:
-- 既存サイトを後から多言語化 → パターン B（既存 URL を維持）
-- 新規多言語サイト → パターン A（一貫性優先）
-- 既存 URL を破壊する場合は 301 リダイレクトを `next.config.ts` の `redirects()` で永続化
-
-**出典**:
-- [Google: URL structures for multilingual sites](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites#url-structures) (Google Search Central)
-- [next-intl: Routing](https://next-intl-docs.vercel.app/docs/routing) (next-intl)
-
-**バージョン**: Next.js 15+, next-intl 4+
-**確信度**: 高
-**最終更新**: 2026-10-25
