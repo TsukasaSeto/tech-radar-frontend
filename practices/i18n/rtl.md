@@ -116,6 +116,7 @@ export function Document({ locale, children }: { locale: SupportedLocale; childr
 - 反転しないもの: 動画の再生・早送り、地図の方角、検索、チェックマーク、時計。メディアの操作は、文ではなく時間の進む向きを表す
 - `:dir(rtl)` は、要素の実際の方向で判定する。`[dir="rtl"] .icon` は、RTL の中に置いた LTR の領域にも効いてしまう
 - 左右反転には `scale: -1 1` を使う。180 度の回転は上下も入れ替わり、上下対称でないアイコンでは形が変わる
+- Next.js など、Lightning CSS で古いブラウザにも対応する設定では、`:dir(rtl)` が `:lang(ar)` などの一覧に置き換わる。ラテン文字で書いたアラビア語（`lang="ar-Latn" dir="ltr"`）を扱うなら、反転に使えない。Tailwind の `rtl:` も同じ
 
 **コード例**:
 ```css
@@ -142,10 +143,18 @@ export function Document({ locale, children }: { locale: SupportedLocale; childr
 }
 ```
 
+```css
+/* lang と dir が食い違う文章を扱う場合（Tailwind v4）: dir 属性だけで判定する */
+@import "tailwindcss";
+@custom-variant rtl (&:where([dir="rtl"], [dir="rtl"] *));
+```
+
 **出典**:
 - [Bidirectionality](https://m2.material.io/design/usability/bidirectionality.html) (Material Design、反転するものとしないもの) ※2026-12-31 確認
 - [Right to left](https://developer.apple.com/design/human-interface-guidelines/right-to-left) (Apple) ※2026-12-31 確認
 - [:dir()](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Selectors/:dir) (MDN) ※2026-12-31 確認
+- [tailwindcss: variants.ts](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/src/variants.ts) (Tailwind のソース、`rtl` の定義) ※2026-12-31 確認
+- [Tailwind's rtl: flipped an arrow in left-to-right text](https://dev.to/sahilsblend90/tailwinds-rtl-flipped-an-arrow-in-left-to-right-text-the-css-compiler-had-swapped-direction-for-3ibc) (置き換えで誤って反転した事例) ※2026-12-31 確認
 
 **バージョン**: `:dir()` は Chrome / Edge 120、Firefox 49、Safari 16.4 以降
 **確信度**: 高

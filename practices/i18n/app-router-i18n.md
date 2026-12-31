@@ -18,6 +18,7 @@
 - 各言語のページは、自分自身と、ほかの言語のページを互いに指す必要がある（Google）。`x-default` は任意で、付けるなら実在する URL を指す
 - next-intl は、代替言語の URL を `Link` ヘッダーにも自動で付ける。記事ごとに翻訳の有無が違うなら `alternateLinks: false` にし、下の例のように自分で作る
 - 静的生成の対象から外しただけでは、未翻訳のページは 404 にならない。表示するときにも翻訳の有無を確かめ、無ければ `notFound()` を呼ぶ（生成する件数は [`nextjs/caching.md`](../nextjs/caching.md) #7）
+- サイトマップは、言語ごとの URL をそれぞれ 1 件として出し、どれにも同じ `alternates.languages` を付ける。記事ごとに 1 件だと、ほかの言語の URL が `<loc>` に載らない
 
 **コード例**:
 ```ts
@@ -59,6 +60,23 @@ const languages = Object.fromEntries(
 );
 ```
 
+```ts
+// Good: app/sitemap.ts。言語ごとの URL を、それぞれ 1 件にする
+import type { MetadataRoute } from 'next';
+import { listArticles } from '@/features/articles/server';
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const articles = await listArticles(); // urls は { ja: '…', en: '…' }。実在する翻訳だけ
+  return articles.flatMap(({ urls, updatedAt }) =>
+    Object.values(urls).map((url) => ({
+      url,
+      lastModified: updatedAt,
+      alternates: { languages: urls },
+    })),
+  );
+}
+```
+
 **アンチパターン**:
 - 公開済みの URL を変えるときに、転送を用意しない。`next.config.ts` の `redirects()` で `permanent: true`（308）を指定する
 
@@ -67,6 +85,7 @@ const languages = Object.fromEntries(
 - [Managing multi-regional and multilingual sites](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites) (Google、言語ごとに URL を分ける) ※2026-12-31 確認
 - [Routing configuration](https://next-intl.dev/docs/routing/configuration) (next-intl、localePrefix と alternateLinks) ※2026-12-31 確認
 - [generateMetadata](https://nextjs.org/docs/app/api-reference/functions/generate-metadata) (Next.js、alternates) ※2026-12-31 確認
+- [Localized versions of your pages](https://developers.google.com/search/docs/specialty/international/localized-versions#sitemap) (Google、サイトマップで言語ごとの URL を示す例) ※2026-12-31 確認
 
 **バージョン**: Next.js 16+ / next-intl 4+
 **確信度**: 高
@@ -86,6 +105,7 @@ next-intl を使うなら、この処理は `createMiddleware` に任せ、期�
 - 中国語は、文字体系の扱いを決めておく。`zh-TW` は繁体字、`zh` は多くの環境で簡体字と解釈される。`zh-Hant` に対応していないときに簡体字と既定の言語のどちらを返すかを、テストに書く
 - 自動の判定に基づく転送は、一時的な転送（307）にする。308 にすると、言語を変えた後も古い転送先がブラウザに残る
 - 静的エクスポート（`output: 'export'`）では Proxy が動かない。`/` に言語を選ぶページを置き、すべての言語の URL を事前に生成する
+- `as-needed` のサイトに一部の言語だけのページを置くと、別の言語の Cookie を持つ人は、存在しない `/ur/...` のような URL へ転送されて 404 になる。そのページは next-intl に渡す前に振り分け、別の言語の Cookie を付けたテストを書く
 
 **コード例**:
 ```ts
@@ -148,6 +168,7 @@ export function proxy(request: NextRequest) {
 - [Managing multi-regional and multilingual sites](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites) (Google、推測による自動転送を避ける) ※2026-12-31 確認
 - [proxy.js](https://nextjs.org/docs/app/api-reference/file-conventions/proxy) (Next.js) ※2026-12-31 確認
 - [Static Exports](https://nextjs.org/docs/app/guides/static-exports) (Next.js、対応しない機能) ※2026-12-31 確認
+- [Routing configuration](https://next-intl.dev/docs/routing/configuration#locale-prefix-as-needed) (next-intl 公式、Cookie による転送) ※2026-12-31 確認
 
 **バージョン**: Next.js 16+ / next-intl 4+
 **確信度**: 高

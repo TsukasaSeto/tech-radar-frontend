@@ -134,6 +134,7 @@ Dependabot は PR を作るだけなので、自動マージは別に設定す�
 - スクリプトを止めても、読み込んだときに動くコードは防げない。テストやビルドのジョブに、公開用や本番用の認証情報を渡さない。公開は専用のジョブで行う（[`ci-cd/github-actions.md`](../ci-cd/github-actions.md) #9）
 - 他人のリポジトリは、`install` だけで設定ファイルやレジストリの指定が効く。認証情報の無い、隔離した環境で開く。pnpm では、環境変数の値が外部に送られる不具合もあった（11 系は 11.28.0、10 系は 10.34.10 で修正）
 - 侵害された版を入れてしまったら、削除だけで済ませない。その環境から読めた認証情報をすべて失効させ、環境を作り直す
+- lockfile のハッシュが一致しても、分かるのは「記録した版と同じ」ことだけ。記録した時点で悪意のある版だったら、一致し続ける。脆弱性の定期検査（#1）を省かない
 
 **コード例**:
 ```yaml
@@ -160,10 +161,11 @@ pnpm install --frozen-lockfile
 - [npm approve-scripts](https://docs.npmjs.com/cli/v12/commands/npm-approve-scripts) (npm公式、既定で止まること) ※2026-12-29 確認
 - [GHSA-288g-9q44-phgg](https://github.com/pnpm/pnpm/security/advisories/GHSA-288g-9q44-phgg) (pnpm公式の勧告) ※2026-12-29 確認
 - [NPM Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/NPM_Security_Cheat_Sheet.html) (OWASP、他人のプロジェクトを調べる手順) ※2026-12-29 確認
+- [Software Supply Chain Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Software_Supply_Chain_Security_Cheat_Sheet.html) (OWASP、版の固定とハッシュで分かること) ※2026-12-31 確認
 
 **バージョン**: pnpm 11+、npm 12+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-31
 
 ---
 

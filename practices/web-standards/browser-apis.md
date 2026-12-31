@@ -185,6 +185,8 @@ React で読むときは `useSyncExternalStore` を使い、サーバー用の�
 - 同じ `view-transition-name` が 2 つあると、遷移全体が飛ばされる。一覧では項目ごとに別の名前にする
 - `element.startViewTransition()` は、動かす部分以外を操作できるまま残せる。対応は Chrome だけ
 - React は内部で `startViewTransition()` を呼ぶ。自分でも呼ぶと、React が途中で打ち切る。動くのは `startTransition` や `<Suspense>` による更新で、通常の `setState` では動かない
+- ページ間の指定は、HTML の `<style>` か、描画を待たせる通常のスタイルシートに書く。後から読み込む CSS に書くと、最初の描画に間に合わず動かない
+- 画像だけつながらないときは、描画が早すぎることがある。`<head>` に `<link rel="expect" href="#hero" blocking="render">` を置くと、その要素を読み終えるまで描画を待つ。待つ間は何も出ないので、ページの上のほうの要素だけに使う
 
 **コード例**:
 ```ts
@@ -228,10 +230,12 @@ import { Suspense, ViewTransition } from 'react';
 - [Element: startViewTransition() method](https://developer.mozilla.org/en-US/docs/Web/API/Element/startViewTransition) (MDN、要素単位の遷移と操作できなくなる範囲) ※2026-12-27に実際にfetch成功
 - [<ViewTransition> – React](https://react.dev/reference/react/ViewTransition) (React 公式リファレンス、React が `startViewTransition` を内部で呼ぶので自分では呼ばない・別の View Transition を中断する) ※2026-12-11に実際にfetch成功
 - [React 19.3](https://react.dev/blog/2026/09/09/react-19-3) (React 公式ブログ、Transition として扱われない更新はアニメーションしない) ※2026-12-11に実際にfetch成功
+- [MDN: link の blocking](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/link#blocking) (`rel="expect"` の意味) ※2026-12-31 確認
+- [ページをまたぐ View Transitions](https://zenn.dev/annrie/articles/cross-document-view-transitions) (CSS の読み込み方と、3 つのエンジンでの動作の比較) ※2026-12-31 確認
 
 **バージョン**: 同じページ内は Chrome 111+ / Firefox 144+ / Safari 18+、ページ間は Chrome 126+ / Firefox 162+ / Safari 18.2+、要素単位は Chrome 147+。React は 19.3+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-31
 
 ---
 

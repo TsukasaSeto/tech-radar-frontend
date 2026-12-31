@@ -110,6 +110,7 @@ export default function RootLayout({ children, modal }: LayoutProps<'/'>) {
 - `charset` と、標準の `viewport` は自動で出力される。`viewport` を変えるときは、`metadata` ではなく `viewport` を export する
 - `openGraph` は、ページで返すとレイアウトの値が丸ごと置き換わる。共通の画像などは変数にして、両方で展開する
 - ページと `generateMetadata` で同じデータを取るなら、取得関数を `cache()` で包むと 1 回で済む
+- OGP 画像を `opengraph-image.tsx` で作ると、リクエスト時の API やキャッシュしないデータを使わない限り、ビルド時に作られる。種類が決まっている画像を、リクエストのたびに作らない。小さなサーバーではメモリも足りなくなる
 
 **コード例**:
 ```tsx
@@ -151,10 +152,11 @@ export default async function sitemap(props: { id: Promise<string> }): Promise<M
 - [generateMetadata](https://nextjs.org/docs/app/api-reference/functions/generate-metadata) (Next.js公式、Server Component だけで使えること、`openGraph` の置き換え、自動で出力されるタグ) ※2026-12-29 確認
 - [generateSitemaps](https://nextjs.org/docs/app/api-reference/functions/generate-sitemaps) (Next.js公式、`id` は `Promise<string>`) ※2026-12-29 確認
 - [Next.js 16 sitemap.ts and robots.ts: NaN URLs, a lastmod that changes every request](https://dev.to/nandot12/nextjs-16-sitemapts-and-robotsts-nan-urls-a-lastmod-that-changes-every-request-and-4-more-5c2j) (dev.to nandot12、Next.js 16.4.6 での `id` の NaN・`lastModified: new Date()`・index 非生成の実測) ※2026-12-01 fetch
+- [opengraph-image and twitter-image](https://nextjs.org/docs/app/api-reference/file-conventions/metadata/opengraph-image) (Next.js 公式、生成される時期) ※2026-12-31 確認
 
 **バージョン**: Next.js 16+（`id` が Promise になったのは 16.0）
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-31
 
 ---
 
@@ -172,7 +174,7 @@ export default async function sitemap(props: { id: Promise<string> }): Promise<M
 **根拠**:
 - 最初の表示を送った時点で、ステータスとヘッダーも送られる。後から変えられない
 - `redirect()` も同じで、307 ではなく、200 の HTML に入った `<meta>` タグで移動する。`forbidden()` と `unauthorized()` も同じ制約を受ける
-- 親のディレクトリの `loading.tsx` も効く
+- 親のディレクトリの `loading.tsx` も効く。下の階層の `layout.tsx` も包まれる。一覧にだけ読み込み中を出すなら、一覧と `loading.tsx` を route group に入れる（Cache Components が無効のとき）
 - 途中で 404 になったページには `noindex` が付くので、検索結果には載らない
 
 **コード例**:
@@ -198,6 +200,18 @@ export default async function BlogPost({ params }: PageProps<'/blog/[slug]'>) {
 
 Cache Components が有効で 404 を返す必要があるなら、Proxy で slug の有無だけを軽く確かめるか、Route Handler で返す。
 
+```text
+Good: 一覧だけを包む。URL は /items のまま
+app/items/(list)/loading.tsx
+app/items/(list)/page.tsx
+app/items/[id]/page.tsx     ← notFound() が 404 になる
+
+Bad: 詳細も包まれる
+app/items/loading.tsx
+app/items/page.tsx
+app/items/[id]/page.tsx     ← notFound() を呼んでも 200
+```
+
 **アンチパターン**:
 - 認可のテストで、ステータスが 307 かどうかだけを見る。200 のときも、保護する内容が HTML に含まれないことを確かめる
 
@@ -205,10 +219,11 @@ Cache Components が有効で 404 を返す必要があるなら、Proxy で slu
 - [loading.js — Status codes](https://nextjs.org/docs/app/api-reference/file-conventions/loading) (Next.js公式、構成ごとのステータス) ※2026-12-29 確認
 - [redirect](https://nextjs.org/docs/app/api-reference/functions/redirect) (Next.js公式、ストリーミング中は meta タグで移動する) ※2026-12-29 確認
 - [loading.tsx を足したら権限チェックのテストが落ちた — Next.js App Router のストリーミングと redirect の落とし穴](https://qiita.com/freefreefree1222/items/6d92e08c4ff979b06a22) (Qiita、`loading.tsx` 追加で認可テストが 307 → 200 + meta refresh に変わった事例と、307 / 200 + meta の両対応テスト。1 記事の報告) ※2026-11-09 fetch
+- [loading.js](https://nextjs.org/docs/app/api-reference/file-conventions/loading) (Next.js 公式、包まれる範囲とステータス) ※2026-12-31 確認
 
 **バージョン**: Next.js 16+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-31
 
 ---
 

@@ -425,7 +425,8 @@ export default defineConfig({
 **根拠**:
 - 固定しないと、月末や特定の曜日だけ落ちる。CI のタイムゾーンは UTC のことが多く、手元とも結果が変わる
 - ページを開いた時点で日付を読むアプリでは、`page.goto` の後に固定しても間に合わない
-- `setFixedTime` が変えるのは、現在の日時だけ。`setTimeout` は普段どおり進む。時間を止めたり早送りしたりするなら `page.clock.install()` を使う
+- `setFixedTime` が変えるのは、現在の日時だけ。`setTimeout` は普段どおり進む。時間を進めるなら、`page.goto` の前に `page.clock.install()` を呼ぶ
+- 定期的な取得の回数を数えるなら `runFor()` で進める。`fastForward()` は、たまったタイマーを 1 回しか動かさないので、10 分進めても取得は 1 回増えるだけ
 - 変わるのはブラウザの時計だけ。サーバーで日付を決める画面では、サーバー側にも日時を渡す仕組みが要る
 - 日本時間に固定したテストだけでは、UTC のサーバーで起きるずれを見つけられない。日付の計算は、`TZ=UTC` の単体テストでも確かめる
 
@@ -460,14 +461,35 @@ test('今日の予約を開く', async ({ page }) => {
 });
 ```
 
+```ts
+// Good: 定期的な取得をやめたことを、10 分進めて確かめる
+import { test, expect } from '@playwright/test';
+
+test('開いたままでは取得し直さない', async ({ page }) => {
+  let calls = 0;
+  await page.route('**/api/status', (route) => {
+    calls += 1;
+    return route.fulfill({ json: { label: '処理中' } });
+  });
+
+  await page.clock.install();
+  await page.goto('/exports');
+  await expect(page.getByRole('status')).toHaveText('処理中');
+
+  await page.clock.runFor('10:00'); // やめた取得の間隔より長くする
+  expect(calls).toBe(1);
+});
+```
+
 **出典**:
 - [Playwright Docs: Clock](https://github.com/microsoft/playwright/blob/main/docs/src/clock.md) (Playwright 公式。playwright.dev が egress 不可のため GitHub 上の docs ソースで取得。`setFixedTime` / `install` / `setSystemTime` の使い分け) ※2026-11-22 fetch
 - [Playwright Docs: Emulation](https://github.com/microsoft/playwright/blob/main/docs/src/emulation.md) (Playwright 公式、`timezoneId` / `locale` の設定) ※2026-11-22 fetch
 - [日付に左右されないテストにする：Vitest と Playwright の page.clock](https://zenn.dev/takahkok0812/articles/d6b26f71011c42) (Zenn、`goto` 前の固定・`TZ=UTC` でのテスト追加の実例) ※2026-11-22 fetch
+- [Clock](https://playwright.dev/docs/api/class-clock) (Playwright 公式、`runFor` と `fastForward` の違い) ※2026-12-31 確認
 
 **バージョン**: Playwright 1.45+
 **確信度**: 高
-**最終更新**: 2026-12-30
+**最終更新**: 2026-12-31
 
 ---
 

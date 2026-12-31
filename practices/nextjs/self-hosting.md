@@ -130,3 +130,37 @@ export async function getServerApp() {
 **最終更新**: 2026-12-29
 
 ---
+
+### 4. `/_next/static` の `immutable` が、404 の応答に付いていないことを確かめる
+
+ハッシュの付いたファイルに長いキャッシュを付ける設定は、配信元によっては、存在しないファイルの 404 にも付く。公開の直後に 404 を受け取ったブラウザは、その 404 を保存し、再読み込みしても直らない。
+
+**根拠**:
+- `next start` の応答ではなく、CDN や静的ホスティングで、パスだけを条件にヘッダーを付けている場合に起きる
+- 新しい版は、すべての拠点に同時には届かない。新しい HTML を受け取った人の JavaScript の要求が、古い版の拠点に届いて 404 になることがある（Cloudflare）
+- 手元の Chromium 159 では、`immutable` の付いた 404 は、再読み込みしても要求が送られなかった。`no-store` の 404 は、次の読み込みで直った
+- 応答のコードで分けられるなら、成功にだけ `immutable` を付け、404 は `no-store` にする。分けられないなら、先に新旧両方のファイルを配り、次の公開で HTML を切り替える
+
+**コード例**:
+```bash
+# Good: 公開の後に、存在しないファイルの応答を調べる
+headers=$(curl -sSI "$SITE_URL/_next/static/does-not-exist.js") || exit 1
+if printf '%s\n' "$headers" | grep -i '^cache-control:' | grep -qi immutable; then
+  echo '404 に immutable が付いている' >&2
+  exit 1
+fi
+```
+
+```text
+# Bad: パスだけで決まる指定（_headers など）を、404 の応答を見ずに公開する
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+```
+
+**出典**:
+- [Version skew and static assets](https://developers.cloudflare.com/workers/versions-and-deployments/version-skew/) (Cloudflare 公式、公開の途中の食い違いと 2 段階の公開) ※2026-12-31 確認
+- [immutable が付いた 404 で画面が直らなくなった](https://zenn.dev/koenigwolf/articles/immutable-404-stuck-in-chrome) (再現の手順とブラウザごとの結果) ※2026-12-31 確認
+
+**バージョン**: Next.js の静的ファイルを CDN や静的ホスティングから配る構成
+**確信度**: 中
+**最終更新**: 2026-12-31

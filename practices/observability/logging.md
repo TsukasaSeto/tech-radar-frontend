@@ -66,6 +66,7 @@ console.log(error);
 - 本番環境で `debug` ログを出力するとコストと I/O が無駄になる
 - 出力レベルをアラート対象のレベルまで絞ると、事後調査に必要な `info` の業務イベントが本番に残らない
 - ログ集計ツールでレベルフィルタリングを使うためにレベルの一貫性が重要
+- 検査の結果は、成功・失敗・未完了を別のイベント名にする。時間切れで終わらなかったウイルス検査を成功や失敗に混ぜると、検査していないファイルを見落とす
 
 **コード例**:
 ```ts
@@ -96,10 +97,11 @@ logger.error('Validation failed');  // 予期されるエラーは warn
 
 **出典**:
 - [Pino Docs: Levels](https://getpino.io/#/docs/api?id=levels) (Pino公式)
+- [Logging Vocabulary Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html) (OWASP、結果ごとのイベント名) ※2026-12-31 確認
 
 **バージョン**: Pino 9+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-31
 
 ---
 

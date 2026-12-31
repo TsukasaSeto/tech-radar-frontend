@@ -14,6 +14,7 @@ Proxy では、Cookie の有無だけを見てログイン画面へ送る。セ�
 - Proxy が付けたヘッダー（`x-user-id` など）を下流で信用しない。Proxy を通らない経路では、利用者が同じヘッダーを送れる。署名を検証しない `decodeJwt()` の結果や、hidden フィールドの ID も同じ
 - Proxy は先読みでも動く。DB への問い合わせを置くと、すべての遷移が遅くなる
 - 判定がずれるとリダイレクトが往復し続ける。Cookie はあるがセッションは切れている状態で、Proxy が `/login` から `/dashboard` へ、ページが `/dashboard` から `/login` へ送る形が典型。ログイン済みの人を `/login` から移す処理は、セッションを検証できるページに置く
+- クエリの値で確認を省くかどうかを決めない。必要なら `get()` ではなく `getAll()` ですべての値を見る。`?mode=public&mode=private` のように重ねると、`get()` は最初の値しか返さない
 
 **コード例**:
 ```ts
@@ -41,10 +42,11 @@ export const config = { matcher: ['/dashboard/:path*'] };
 - [December 2026 Security Release](https://nextjs.org/blog/december-2026-security-release) (Next.js 公式ブログ、Proxy バイパスを脆弱性として分類しない方針と、重複クエリパラメータによる Proxy 認可バイパス) ※2026-12-16 fetch
 - [Next.js 16で無限リダイレクト｜認証チェック二重化の罠](https://zenn.dev/miyoki_labs/articles/optimistic-vs-strict-auth-redirect-loop) (Zenn、楽観的チェックと厳密チェックの不一致による無限リダイレクトの実例) ※2026-08-11に実際にfetch成功
 - [Proxy はトークンを検証した。ハンドラーはヘッダーを信じた: 検証済みの身元がユーザー入力に戻る 3 つの経路](https://qiita.com/manhnv/items/79483b5815ad8c948a8d) (Qiita manhnv、ヘッダー・デコードだけのトークン・hidden フィールドの 3 経路と修正例) ※2026-12-22に実際にfetch成功
+- [URLSearchParams: get()](https://developer.mozilla.org/en-US/docs/Web/API/URLSearchParams/get) (MDN、最初の値だけを返す) ※2026-12-31 確認
 
 **バージョン**: Next.js 16+（v15 以前は `middleware.ts`）
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-31
 
 ---
 

@@ -46,6 +46,7 @@
 - 代替フォントの `src` には `local()` を使う。`url()` だと、代替フォント自体の読み込みを待つことになる
 - `size-adjust` は書体全体に 1 つの倍率をかけるだけなので、数字・大文字・和欧混在の文ではずれが残る。見出しと本文を、複数の画面幅で確かめる
 - Safari は override 系に 27.3 から対応した。それより前は幅の調整だけが効く
+- 幅を `ch` で決めた箱は、フォントが替わると幅も変わる。`ch` は `0` の幅だから。大きくずれるなら、`rem` で決める
 
 **コード例**:
 ```css
@@ -68,10 +69,11 @@ body {
 - [Improved font fallbacks](https://developer.chrome.com/blog/font-fallbacks) (Chrome for Developers)
 - [browser-compat-data: font-face](https://github.com/mdn/browser-compat-data/blob/main/css/at-rules/font-face.json) (MDN、対応状況) ※2026-12-26 fetch
 - [Webフォントの切り替えで起きるレイアウトのずれを、代替フォントの寸法調整で減らす](https://zenn.dev/hiro_ghap1/articles/css-font-fallback-metrics-guide) (Zenn、2 つの原因と実測) ※2026-12-26 fetch
+- [MDN: length](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/length) (`ch` の定義) ※2026-12-31 確認
 
 **バージョン**: `size-adjust` は Chrome 92+ / Firefox 92+ / Safari 17+、override 系は Chrome 87+ / Firefox 89+ / Safari 27.3+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-31
 
 ---
 

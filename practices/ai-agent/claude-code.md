@@ -21,6 +21,7 @@ Claude Code をチームの開発で使うときの、指示の書き方、権�
 - 自動メモリは個人のパソコンに残り、チームには共有されない。起動時に読まれるのは、`MEMORY.md` の先頭 200 行か 25 KB まで。チームで必要な内容は、レビューを通して共有の指示に移す
 - 同じ失敗が 2 回起きたら、まずテスト・lint・hook で防げないかを考える。機械で防げないものだけ、指示に足す
 - `next dev` は、`AGENTS.md` の中の自動管理の部分を起動のたびに更新する。自分たちの指示は、その目印の外に書く
+- `--add-dir` で足したフォルダの `CLAUDE.md` と rules は、既定では読まれない。Skill・コマンド・サブエージェントは読まれる。指示も使うなら、`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` を付ける
 
 **コード例**:
 ```markdown
@@ -52,6 +53,7 @@ src/ にはソースコードがあり、components/ にはコンポーネント
 - [How Claude remembers your project](https://code.claude.com/docs/en/memory) (Claude Code 公式、読み込みの順序、`AGENTS.md`、自動メモリの上限) ※2026-12-31 確認
 - [Best practices](https://code.claude.com/docs/en/best-practices) (Claude Code 公式、書くことと書かないこと) ※2026-12-31 確認
 - [agentRules](https://nextjs.org/docs/app/api-reference/config/next-config-js/agentRules) (Next.js 公式、自動管理の部分) ※2026-12-31 確認
+- [Configure permissions](https://code.claude.com/docs/en/permissions#additional-directories-grant-file-access-not-configuration) (Claude Code 公式、`--add-dir` で読み込まれるもの) ※2026-12-31 確認
 
 **バージョン**: Claude Code v2.1.277+（`AGENTS.md` を直接読む機能）
 **確信度**: 高
@@ -247,7 +249,7 @@ claude "注文一覧の絞り込みを直して" &
 - 1M トークンのモデルでも、既定では約 367K トークンで要約される。「使用率が 70% になったら保存する」のような決め方では間に合わない
 - 何が場所を取っているかは `/context` で見る。関係のない次の作業に移るときは、`/clear` で始める
 - 圧縮のタイミングを変えるなら `/autocompact 200k` か、設定の `autoCompactWindow` を使う。`CLAUDE_CODE_AUTO_COMPACT_WINDOW` があると、設定より優先される
-- `--resume` で再開しても、前回付けた起動時のオプションがすべて戻るとは限らない。権限やモデルの指定は、もう一度確かめる
+- 再開しても、`--tools`・`--allowedTools`・`--disallowedTools`・`--mcp-config`・`--add-dir`・`--settings` は戻らない。読み取りだけに絞った自動実行は、再開するコマンドにも同じ指定を書く
 
 **コード例**:
 ```markdown
@@ -282,6 +284,7 @@ claude "注文一覧の絞り込みを直して" &
 **出典**:
 - [Model configuration](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window) (Claude Code 公式、圧縮の既定値と、設定の優先順位) ※2026-12-31 確認
 - [Explore the context window](https://code.claude.com/docs/en/context-window) (Claude Code 公式、圧縮の後に残るもの) ※2026-12-31 確認
+- [Manage sessions](https://code.claude.com/docs/en/sessions#flags-to-pass-again-when-you-resume) (Claude Code 公式、再開のときに付け直すオプション) ※2026-12-31 確認
 
 **バージョン**: Claude Code v2.1.334+（約 367K の既定値）
 **確信度**: 高

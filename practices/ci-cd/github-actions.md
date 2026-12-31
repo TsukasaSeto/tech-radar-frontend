@@ -477,6 +477,7 @@ jobs:
 - E2E を分割する前に、どのジョブの待ち時間と準備が長いかを測る。準備が長いままだと、分割した数だけ繰り返す
 - 分割数は固定の値で書く。ブラウザなど別の軸もある matrix で `strategy.job-total` を使うと、数が合わず、動かないテストが出る
 - Playwright は、`fullyParallel: true` でないとファイル単位で分ける。重いファイルが偏ると、分割しても速くならない
+- まとめ役の後ろにデプロイなどを置くなら、そのジョブにも `if` が要る。`needs` をさかのぼって 1 つでもスキップがあると、既定では後ろも黙ってスキップされ、実行全体は成功と表示される
 
 **コード例**:
 ```yaml
@@ -547,6 +548,19 @@ jobs:
 
 ジョブを足したら、`needs` と判定の両方に加える。分割したレポートは、`if: ${{ !cancelled() }}` を付けた別のジョブで集め、`playwright merge-reports` で 1 つにする。
 
+```yaml
+jobs:
+  deploy:
+    needs: ci-ok
+    # Good: e2e を飛ばした日も、まとめ役が成功ならデプロイする
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./scripts/deploy.sh
+
+    # Bad: if を書かない。e2e がスキップされると、デプロイもスキップされる
+```
+
 **出典**:
 - [Troubleshooting required status checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks) (GitHub Docs、失敗した job に依存する job はスキップされ merge を止めない場合があり、他の job に依存する必須チェックには `needs` と `always()` を使う) ※2026-11-22 確認
 - [About status checks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/about-status-checks) (GitHub Docs、スキップされた job は Success と報告され、必須チェックでも merge を妨げない) ※2026-11-18 fetch
@@ -554,10 +568,11 @@ jobs:
 - [Why three Playwright shards selected only 35 of 82 tests](https://dev.to/bojieitsit/why-three-playwright-shards-selected-only-35-of-82-tests-5e1c) (dev.to Andrei Bogoslovskii、`--list` でシャードの取りこぼしを数えた検証) ※2026-12-21に実際にfetch成功
 - [Playwrightの分割は件数で割る。15分と39分に割れた4分割を、実測の時間で割り直し、CIを46分から26分前後にした](https://zenn.dev/nishi0001/articles/ci-e2e-shard-by-duration) (Zenn nishi0001、CI でファイル別の実測時間を取り LPT 法で割り当て直した実測) ※2026-11-29 fetch
 - [AI coding has made CI a bottleneck, so we reworked ours to keep up](https://linear.app/now/ci-bottleneck-reworked) (Linear公式ブログ、sparse/blobless checkout・ネイティブ型チェッカーへの切替・AST解析ベースのlint書き換え・7つの短いチェックを2ジョブにバッチ化した実例) ※2026-09-22に実際にfetch成功
+- [Workflow syntax: needs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds) (GitHub 公式、失敗とスキップは依存の連鎖に伝わる) ※2026-12-31 確認
 
 **バージョン**: GitHub Actions / dorny/paths-filter v4 / Playwright 1.40+
 **確信度**: 高
-**最終更新**: 2026-12-30
+**最終更新**: 2026-12-31
 
 ---
 
@@ -701,6 +716,7 @@ jobs:
 - 落ちるからといって `ref` を PR の先端に変えると、その壊れ方が見えなくなる
 - push した直後に届いた成功の通知は、1 つ前のコミットのものかもしれない。人やエージェントが「CI は通った」と報告するときは、SHA も添える
 - API でマージするときは `sha` に PR の先端を渡す。確認した後に push されたコミットを取り込まずに済む
+- ログが空の失敗は、ジョブが始まっていない。ステップが 0 件なら、`gh api repos/{owner}/{repo}/check-runs/<ジョブの ID>/annotations` で理由を読む。ランナーの空き不足なら、コードを直しても解決しない
 
 **コード例**:
 ```yaml
@@ -730,10 +746,11 @@ jobs:
 - [Troubleshooting required status checks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks) (GitHub 公式 docs、必須チェックがどちらのコミットで判定されるか) ※2026-12-24に実際にfetch成功
 - [REST API endpoints for pull requests](https://docs.github.com/en/rest/pulls/pulls) (GitHub 公式 docs、`mergeable` とマージ前後の `merge_commit_sha`、マージ時の `sha`) ※2026-12-24に実際にfetch成功
 - [そのCIはどのコミットで通ったか。GitHubのPRで確かめる](https://zenn.dev/innovatelink/articles/github-ci-check-commit) (Zenn InnovateLink、`gh api` で SHA とチェックを照合する手順) ※2026-12-24に実際にfetch成功
+- [REST API: check runs](https://docs.github.com/en/rest/checks/runs#list-check-run-annotations) (GitHub 公式、注釈の取得) ※2026-12-31 確認
 
 **バージョン**: GitHub Actions（`pull_request`）
 **確信度**: 高
-**最終更新**: 2026-12-30
+**最終更新**: 2026-12-31
 
 ---
 

@@ -900,12 +900,18 @@ h2 {
 - 主要なブラウザの初期値は `no-autospace` で、書かないと空かない
 - すでにスペースがある場所には足されない。手打ちのスペースが混ざると、間隔が揃わない
 - 英文、製品名、利用者の入力に元からあるスペースは、意味があるので消さない
+- `」「` のように続く括弧の余白は、`text-spacing-trim` の初期値で詰まる。折り返した行の先頭も詰めるなら `space-first` にする。`palt` は、かなの幅まで変わるので代わりに使わない
+- `text-spacing-trim` は継承される。桁をそろえるコードや入力欄は `space-all` で戻す。対応は Chrome と Edge だけで、フォントが `halt` か `chws` を持たないと効かない
 
 **コード例**:
 ```css
 /* Good */
 body {
   text-autospace: normal;
+  text-spacing-trim: space-first;
+}
+pre, code, kbd, samp, textarea {
+  text-spacing-trim: space-all;
 }
 ```
 
@@ -920,10 +926,11 @@ body {
 **出典**:
 - [text-autospace](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-autospace) (MDN、値の意味) ※2026-12-29 確認
 - [text-autospace.json](https://github.com/mdn/browser-compat-data/blob/main/css/properties/text-autospace.json) (MDN BCD、各ブラウザの初期値) ※2026-12-29 確認
+- [MDN: text-spacing-trim](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/text-spacing-trim) (値の意味とフォントの条件) ※2026-12-31 確認
 
 **バージョン**: Chrome 140+, Firefox 145+, Safari 18.4+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-31
 
 ---
 
@@ -1067,3 +1074,45 @@ body {
 **最終更新**: 2026-12-29
 
 ---
+
+### 24. 飾りのばらつきは CSS の `random()` で付け、そろえたい値には同じ名前を付ける
+
+星や紙吹雪の位置を、描画のたびに `Math.random()` で決めると、再描画で位置が変わり、サーバーとブラウザの HTML も食い違う。`random()` なら、CSS だけで要素ごとに値が決まる。
+
+**根拠**:
+- `random()` は、書いた場所ごとに別の値になる。幅と高さをそろえるなら、両方に同じ `--名前 element-scoped` を書く。名前だけだと、すべての要素が同じ値になる
+- 登録していない CSS 変数に入れても、値は固定されない。使う場所ごとに選び直される
+- ページを読み込み直すと、値は変わる。文字の色や、抽選、トークンの生成には使わない
+- 未対応のブラウザのために、固定の値を先に置き、`@supports` の中で上書きする
+
+**コード例**:
+```css
+/* Good */
+.star {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 2px;
+  height: 2px;
+}
+@supports (width: random(1px, 2px)) {
+  .star {
+    left: random(0%, 100%);
+    top: random(0%, 100%);
+    width: random(--size element-scoped, 1px, 4px);
+    height: random(--size element-scoped, 1px, 4px);
+  }
+}
+
+/* Bad: 幅と高さが別の値になり、正方形にならない */
+.star-bad {
+  width: random(1px, 4px);
+  height: random(1px, 4px);
+}
+```
+
+**出典**:
+- [MDN: random()](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/random) (名前と範囲の指定、CSS 変数での扱い) ※2026-12-31 確認
+
+**バージョン**: Chrome / Edge 156+、Firefox 161+、Safari 26.2+
+**確信度**: 高
+**最終更新**: 2026-12-31

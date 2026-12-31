@@ -20,6 +20,9 @@ API のトークンはサーバー（BFF）が持ち、ブラウザには JavaSc
 - Cookie の `Domain` は省く。指定すると、管理の違うサブドメインにも送られる。`Path` で分けても、アクセス制御にはならない
 - ログイン中の表示に使う名前などは、DAL で必要な項目だけに絞って渡す（[`architecture/data-access-layer.md`](../architecture/data-access-layer.md) #3）。ブラウザ側の値は書き換えられるので、認可には使わない
 - ブラウザの WebSocket には、独自のヘッダーを付けられない。同じサイトなら Cookie と `Origin` の検査で、別のサイトなら接続後の最初のメッセージで認証する。URL にトークンを入れるとログに残る
+- `Domain` を省いても、別のサブドメインが `Domain=example.com` で同じ名前の Cookie を置くと、両方が届く。`__Host-` で始まる名前なら、ブラウザがその Cookie を拒否する
+- ログインに成功したら、セッション ID を作り直す。ログイン前の ID を引き継ぐと、先に仕込まれた ID でログイン状態になる
+- `SameSite` は省かずに書く。省いた場合の `Lax` は緩く、発行から 2 分以内なら、別のサイトからの POST にも送られる
 
 **コード例**:
 ```ts
@@ -50,10 +53,12 @@ export async function setSessionCookie(token: string, expires: Date) {
 - [Token Storage](https://auth0.com/docs/secure/security-guidance/data-security/token-storage) (Auth0公式、サーバーを持たない SPA ではメモリに置く) ※2026-12-29 確認
 - [Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) (MDN、`__Host-` と `Domain` の範囲) ※2026-12-29 確認
 - [WebSocket Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html) (OWASP、ブラウザからの認証方法) ※2026-12-29 確認
+- [MDN: Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) (`__Host-` の条件と、`SameSite` を省いたときの動き) ※2026-12-31 確認
+- [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) (OWASP、ログイン時の ID の作り直し) ※2026-12-31 確認
 
 **バージョン**: 全モダンブラウザ（コード例は Next.js 15+）
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2026-12-31
 
 ---
 

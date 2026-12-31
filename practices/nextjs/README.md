@@ -11,7 +11,7 @@ Next.js の App Router、Server Components、Server Actions、ルーティング
 - `server-actions.md` - 認証・認可・入力検証、フォームの状態、公開範囲、暗号鍵、ファイルの上限
 - `middleware.md` - Proxy（旧 Middleware、v16 の `proxy.ts`）の役割とテスト
 - `security-headers.md` - `headers()` API による静的セキュリティヘッダー設定（静的ヘッダーの値の正本。CSP は `../security/csp.md`）と Route Handler の CORS
-- `self-hosting.md` - Vercel 以外で動かすときの設定（keep-alive、中継の上限、メモリの解放）
+- `self-hosting.md` - Vercel 以外で動かすときの設定（keep-alive、中継の上限、メモリの解放、静的ファイルのキャッシュ）
 - `../architecture/data-access-layer.md` - DAL（データアクセスの単一出入り口）
 
 ## 設計判断の優先順位
