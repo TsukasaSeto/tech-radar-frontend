@@ -322,6 +322,7 @@ export function SearchPage() {
 - 大きな動きは、めまいや吐き気の原因になる
 - 動きがない状態を基本にして、`no-preference` のときだけ動きを足すと、止め忘れが起きない
 - 全要素の `animation-duration` を短くするだけでは足りない。スクロールに連動する動きや、JavaScript が直接動かす座標、自動再生の動画は止まらない
+- `<img>` で読み込んだ SVG の中の動きには、ページの CSS が届かない。`<picture>` で静止画に切り替える
 - 自動で始まり 5 秒を超えて続く動きを、ほかの内容と並べて出すなら、止める手段も付ける（WCAG 2.2.2）
 - 動きを止める分岐は見落としやすい。両方の設定で表示を試す
 
@@ -346,6 +347,14 @@ export function SearchPage() {
 }
 ```
 
+```html
+<!-- Good: 動きを減らす設定では、静止画を読み込む -->
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="/badge-static.svg">
+  <img src="/badge-animated.svg" alt="新着" width="80" height="24">
+</picture>
+```
+
 ```ts
 // Good: JavaScript で動かすときも、始める前に設定を見る
 const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -355,10 +364,11 @@ element.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
 **出典**:
 - [MDN: prefers-reduced-motion](https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-motion) (MDN Web Docs)
 - [Pause, Stop, Hide](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html) (W3C WAI、WCAG 2.2.2 の条件) ※2026-12-29 確認
+- [アニメーション SVG は img タグで動くのか](https://qiita.com/pixnelo/items/d90bcc70d32ae7782cbe) (Qiita pixnelo、`<img>` とインラインの SVG の違い) ※2027-01-01 確認
 
 **バージョン**: Chrome 74+, Firefox 63+, Safari 10.1+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2027-01-01
 
 ---
 

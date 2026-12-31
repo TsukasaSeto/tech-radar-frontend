@@ -98,6 +98,8 @@ function formReducer(state: FormState, action: FormAction): FormState {
 - 再読み込みしても残り、リンクで共有でき、ブラウザの戻る・進むと連動する
 - 同じキーが複数あると `searchParams` の値は配列になる。`Number(page)` だけでは `NaN`・負数・小数を防げない
 - 事前レンダーされるルートで `useSearchParams()` を使う Client Component は、`<Suspense>` で囲む
+- `router.replace()` を呼んでも、`searchParams` は遷移後の画面が描画されるまで古いまま。続けて呼ぶと、2 回目が古い値から URL を組み立て、先の変更が消える
+- 入力欄のデバウンスとボタンのように書き込みが重なる画面では、最後に渡したクエリを ref に残して次の元にするか、更新をまとめる nuqs などを使う
 
 **コード例**:
 ```tsx
@@ -120,10 +122,11 @@ export default async function TodosPage({ searchParams }: { searchParams: Search
 **出典**:
 - [page.js: searchParams](https://nextjs.org/docs/app/api-reference/file-conventions/page#searchparams-optional) (Next.js公式)
 - [useSearchParams](https://nextjs.org/docs/app/api-reference/functions/use-search-params) (Next.js公式、事前レンダー時の Suspense 境界) ※2026-12-29 確認
+- [Next.jsでrouter.replaceを続けて呼ぶと、先に変えた検索条件が消える](https://zenn.dev/qluqlu/articles/8f7679f82d2932) (Zenn クルクル、ref を使う実装と再現テスト) ※2027-01-01 確認
 
 **バージョン**: React 18+, Next.js 15+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2027-01-01
 
 ---
 

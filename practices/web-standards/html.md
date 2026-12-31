@@ -50,6 +50,8 @@
 **根拠**:
 - `placeholder` は入力すると消えるので、ラベルの代わりにならない
 - `autocomplete` があると、ブラウザが保存した値で補える。WCAG 1.3.5 でも求められる
+- `autocomplete` には標準の名前だけを書く。`zip` や `city` のような標準にない名前だと、Chrome はその欄の自動入力を止める。属性を書かないより悪い
+- 郵便番号は `postal-code`、都道府県は `address-level1`、市区町村は `address-level2`、認証コードは `one-time-code`
 - `type` によって、スマートフォンで出るキーボードが変わる。会員番号のように計算しない数字は、`type="number"` ではなく `inputmode="numeric"` を使う
 - 電話番号を `pattern="[0-9]{10,11}"` で縛ると、国番号やハイフンが入力できない。受け取ってからサーバーで揃える
 - `<option>` の `value` を省くと、表示の文字がそのまま送られる。翻訳や文言の変更で、保存する値まで変わる
@@ -62,6 +64,9 @@
 
 <label for="tel">電話番号</label>
 <input id="tel" name="tel" type="tel" autocomplete="tel">
+
+<label for="postal">郵便番号</label>
+<input id="postal" name="postal" inputmode="numeric" autocomplete="postal-code">
 
 <label for="status">状態</label>
 <select id="status" name="status">
@@ -77,10 +82,11 @@
 - [web.dev: Create Amazing Forms](https://web.dev/learn/forms/) (web.dev)
 - [`<option>`: The HTML Option element](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/option) (MDN、`value` を省略したときの値) ※2026-12-28 fetch
 - [Labeling Controls](https://www.w3.org/WAI/tutorials/forms/labels/) (W3C WAI) ※2026-12-29 確認
+- [autocomplete="zip" turns off autofill in Chrome](https://dev.to/bedirhandev/autocompletezip-turns-off-autofill-in-chrome-nll) (dev.to bedirhandev、書きがちな名前と標準の名前の対応表) ※2027-01-01 確認
 
 **バージョン**: HTML Living Standard
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2027-01-01
 
 ---
 
