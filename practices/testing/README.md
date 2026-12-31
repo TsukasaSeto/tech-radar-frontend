@@ -4,7 +4,7 @@ Unit / Component / E2E テストの戦略と実装に関するベストプラク
 
 ## トピック
 
-- `unit-testing.md` - Unit テスト（Vitest, Jest）
-- `component-testing.md` - Component テスト（Testing Library, Storybook）
-- `e2e-testing.md` - E2E テスト（Playwright, Cypress）
-- `test-strategy.md` - テストピラミッド、テスト容易性のための設計
+- `unit-testing.md` - Unit テスト（Vitest のモック、偽のタイマー、認可のテスト、隔離の設定）
+- `component-testing.md` - Component テスト（Testing Library、MSW、Storybook、実ブラウザでのテスト）
+- `e2e-testing.md` - E2E テスト（Playwright）
+- `test-strategy.md` - テストの置き場所、カバレッジ、Vitest の準備、AI が書いたテストの確認

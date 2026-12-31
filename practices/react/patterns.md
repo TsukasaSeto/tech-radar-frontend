@@ -1,251 +1,21 @@
 # コンポーネント設計パターンのベストプラクティス
 
+> Server / Client Components の境界は [`nextjs/server-components.md`](../nextjs/server-components.md)、判別可能ユニオンによる props 設計は [`typescript/type-design.md`](../typescript/type-design.md) #2 を参照。
+
 ## ルール
 
-### 1. コンポジションを継承より優先する（Composition over Inheritance）
-
-**根拠**:
-- React はクラス継承よりコンポジションを推奨している
-- `children` パターンにより、内部実装を知らずに拡張できる
-
-**コード例**:
-```tsx
-// Good: コンポジションで拡張
-function FancyButton({
-  children,
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      {...props}
-      className={`fancy-button ${props.className ?? ''}`}
-    >
-      {children}
-    </button>
-  );
-}
-
-// Good: children で柔軟なコンポジション
-function Card({ children, title }: { children: React.ReactNode; title: string }) {
-  return (
-    <div className="card">
-      <h2>{title}</h2>
-      {children}
-    </div>
-  );
-}
-```
-
-**出典**:
-- [React Docs: Thinking in React](https://react.dev/learn/thinking-in-react) (React公式)
-
-**バージョン**: React 18+
-**確信度**: 高
-**最終更新**: 2026-05-05
-
----
-
-### 2. ロジックをカスタムフックに抽出する
-
-コンポーネント内のロジックが複雑になったらカスタムフックに抽出する。コンポーネントは UI の描画に集中する。
-
-**根拠**:
-- カスタムフックでロジックを再利用できる
-- コンポーネントが薄くなりテストが容易になる
-
-**コード例**:
-```tsx
-function useProduct(productId: string) {
-  return useQuery({
-    queryKey: ['product', productId],
-    queryFn: () => fetchProduct(productId),
-  });
-}
-
-function ProductPage({ productId }: { productId: string }) {
-  const { data: product, isLoading } = useProduct(productId);
-  const [quantity, setQuantity] = useState(1);
-
-  if (isLoading) return <Spinner />;
-  return <div>...</div>;
-}
-```
-
-**出典**:
-- [React Docs: Reusing Logic with Custom Hooks](https://react.dev/learn/reusing-logic-with-custom-hooks) (React公式)
-
-**バージョン**: React 18+
-**確信度**: 高
-**最終更新**: 2026-05-05
-
----
-
-### 3. コンポーネントは小さく保ち、単一責任を守る
-
-1つのコンポーネントは1つの責任だけを持つ。
-
-**根拠**:
-- 小さなコンポーネントはテストが容易
-- 責任が明確なため変更の影響範囲が限定される
-
-**コード例**:
-```tsx
-// Good: 責任を分離
-function UserDashboard({ userId }: { userId: string }) {
-  return (
-    <div className="dashboard">
-      <UserProfile userId={userId} />
-      <UserActivityFeed userId={userId} />
-      <UserSettingsPanel userId={userId} />
-    </div>
-  );
-}
-```
-
-**出典**:
-- [React Docs: Thinking in React](https://react.dev/learn/thinking-in-react) (React公式)
-
-**バージョン**: React 18+
-**確信度**: 高
-**最終更新**: 2026-05-05
-
----
-
-### 4. Render Props パターンより Custom Hooks を優先する
-
-Render Props や HOC でのロジック共有は Custom Hooks で代替できる。
-
-**根拠**:
-- Custom Hooks の方が読みやすくシンプル
-- ネストが深くならない（Wrapper Hell を回避）
-
-**コード例**:
-```tsx
-// Good: Custom Hooks で代替
-function useMousePosition() {
-  const [position, setPosition] = useState({ x: 0, y: 0 });
-  useEffect(() => {
-    const handler = (e: MouseEvent) =>
-      setPosition({ x: e.clientX, y: e.clientY });
-    window.addEventListener('mousemove', handler);
-    return () => window.removeEventListener('mousemove', handler);
-  }, []);
-  return position;
-}
-
-function FloatingWidget() {
-  const { x, y } = useMousePosition();
-  const { data, isLoading } = useQuery({ queryKey: ['/api/data'], queryFn: fetchData });
-  return (
-    <div style={{ position: 'fixed', left: x, top: y }}>
-      {isLoading ? 'Loading...' : data}
-    </div>
-  );
-}
-```
-
-**出典**:
-- [React Docs: Custom Hooks](https://react.dev/learn/reusing-logic-with-custom-hooks) (React公式)
-
-**バージョン**: React 18+
-**確信度**: 高
-**最終更新**: 2026-05-05
-
----
-
-### 5. Server Components と Client Components の境界を意識して設計する
-
-Next.js App Router などでは、コンポーネントをデフォルトで Server Component として設計し、
-インタラクティブ性が必要な最小限の部分のみを Client Component に切り出す。
-`"use client"` ディレクティブは境界の葉（leaf）に近いモジュールに限定する。
-詳しい説明とコード例は [`nextjs/server-components.md`](../nextjs/server-components.md) #2 を正本とする。
-
-**根拠**:
-- Server Components はバンドルサイズに影響しない（サーバーのみで実行）
-- 境界はコンポーネントツリーではなくモジュールの依存関係で決まる。`"use client"` を書いたモジュールと、そこから import されるモジュールがクライアントバンドルに入る。`children` や props として渡された Server Component はサーバーで実行されたまま
-- データフェッチを Server Component に集中させることでウォーターフォールを回避できる
-
-**コード例**: [`nextjs/server-components.md`](../nextjs/server-components.md) #2 を参照
-
-**出典**:
-- [Next.js Docs: Server and Client Components](https://nextjs.org/docs/app/building-your-application/rendering/composition-patterns) (Next.js公式)
-- [React Docs: "use client"](https://react.dev/reference/rsc/use-client) (React公式、境界はモジュールの依存関係で決まり、children として渡した Server Component はサーバーで実行される) ※2026-10-25 確認
-
-**バージョン**: React 19+, Next.js 14+
-**確信度**: 高
-**最終更新**: 2026-10-25
-
----
-
-### 6. `"use client"` ディレクティブは境界の葉ノードに最小化し、Serverコンポーネントを Props で貫通させる
-
-Client Component のモジュールから Server Component を import すると、そのコンポーネントはクライアントのモジュールとして扱われる（サーバー専用の処理を含めばビルドエラーになる）。
-Server Component の出力を Client Component の中に置きたいときは、`children` や他の props として渡す。これにより `"use client"` の影響範囲を限定できる。
-このファイルでは Context Provider をツリー上位に置く場合の形だけを扱い、合成パターン全般は [`nextjs/server-components.md`](../nextjs/server-components.md) #4 を正本とする。
-
-**根拠**:
-- `children` として渡された Server Component はサーバー側でレンダリングされ、クライアントバンドルに含まれない
-- Context Provider など「ツリー上位に置かざるを得ない」Client Component でも、children を通じて Server Component を組み込める
-- `"use client"` の境界を細かくするほどバンドルサイズを抑制できる
-
-**コード例**:
-```tsx
-// Good: ClientProvider の children に Server Component を渡す
-// app/providers.tsx
-'use client';
-import { ThemeProvider } from 'some-library';
-
-export function Providers({ children }: { children: React.ReactNode }) {
-  return <ThemeProvider>{children}</ThemeProvider>; // children は Server Component でも可
-}
-
-// app/layout.tsx (Server Component)
-import { Providers } from './providers';
-
-export default function RootLayout({ children }: { children: React.ReactNode }) {
-  return (
-    <html>
-      <body>
-        <Providers>
-          {children} {/* Server Component がそのまま流れる */}
-        </Providers>
-      </body>
-    </html>
-  );
-}
-
-// Bad: Client Component のモジュールで Server Component を import する
-'use client';
-import { HeavyServerComponent } from './HeavyServerComponent';
-export function ClientWrapper() {
-  // HeavyServerComponent はクライアントのモジュールとして扱われ、バンドルに入る。
-  // DB アクセスや server-only モジュールを含んでいればビルドエラーになる
-  return <HeavyServerComponent />;
-}
-```
-
-**出典**:
-- [Next.js Docs: Composing Client and Server Components](https://nextjs.org/docs/app/building-your-application/rendering/composition-patterns#supported-pattern-passing-server-components-to-client-components-as-props) (Next.js公式)
-- [React Docs: "use client"](https://react.dev/reference/rsc/use-client) (React公式、境界はモジュールの依存関係で決まり、children として渡した Server Component はサーバーで実行される) ※2026-10-25 確認
-
-**バージョン**: React 19+, Next.js 14+
-**確信度**: 高
-**最終更新**: 2026-10-25
-
----
-
-### 7. ドーナツパターン（Donut Pattern）でプロップ爆発を防ぎ、外側シェルと内側コンテンツを分離する
+### 1. 設定用の props が増えたら、固定の外枠と `children` に分ける（ドーナツパターン）
 
 コンポーネントへの設定プロップが肥大化してきたら、固定の「外側シェル」と柔軟な `children`（穴）に分離するドーナツパターンを適用する。
 
 **根拠**:
 - `title`, `subtitle`, `footerAction`, `badgeVariant` など設定系のプロップが増えると、コンポーネントが「設定言語」化し再利用が困難になる
 - `children` に柔軟なコンテンツを受け取る設計にすることで、外側の一貫したシェルを保ちながら内側は任意の要素を配置できる
-- 既存のコンポジションパターン（Rule #1）の具体的な適用形として、特にカード・モーダル・パネルなどラッパーUIに有効
+- React では、継承ではなく `children` と props の合成で拡張する。カード・モーダル・パネルなどのラッパー UI で特に有効
 
 **コード例**:
 ```tsx
-// ✅ Good: ドーナツパターン（外側シェル固定、内側はchildren）
+// Good: ドーナツパターン（外側シェル固定、内側はchildren）
 type InfoCardProps = {
   title: string;
   children: React.ReactNode;  // 穴（hole）
@@ -267,7 +37,7 @@ export function InfoCard({ title, children }: InfoCardProps) {
   <Button onClick={onEdit}>編集</Button>
 </InfoCard>
 
-// ❌ Bad: プロップ爆発（コンポーネントが「設定言語」になっている）
+// Bad: プロップ爆発（コンポーネントが「設定言語」になっている）
 <InfoCard
   title="ユーザー情報"
   showAvatar={true}
@@ -288,56 +58,6 @@ export function InfoCard({ title, children }: InfoCardProps) {
 
 **バージョン**: React 18+
 **確信度**: 中
-**最終更新**: 2026-05-07
-
----
-
-### 8. Props を Discriminated Union で設計し、不正な状態の組み合わせを型レベルで排除する
-
-コンポーネントが複数の排他的な状態を取りうる場合、`status` などの識別子フィールドを持つ
-Discriminated Union 型で Props を定義する。`boolean` の組み合わせや `optional` フィールドの
-積み重ねで暗黙的に状態を表現することを避ける。
-
-**根拠**:
-- `isLoading?: boolean` と `error?: Error` と `data?: T` の組み合わせは、存在すべきでない状態
-  （例: `isLoading=true` かつ `data` が存在）を型上許容してしまう
-- Discriminated Union にすることで TypeScript が `status` の値に応じて他フィールドの型を絞り込み、
-  不正な参照がコンパイルエラーとなる
-- `never` 型を活用すると controlled/uncontrolled など排他的な props セットを強制できる
-
-**コード例**:
-```tsx
-// Bad: 不正な状態の組み合わせが型上許容される
-type BadProps = {
-  data?: User[];
-  isLoading?: boolean;
-  error?: Error;
-}
-
-// Good: 3つの排他的な状態のみ許容
-type UserListProps =
-  | { status: "loading" }
-  | { status: "error"; error: Error }
-  | { status: "success"; data: User[] }
-
-function UserList(props: UserListProps) {
-  if (props.status === "loading") return <Spinner />;
-  if (props.status === "error") return <ErrorMessage error={props.error} />;
-  return <ul>{props.data.map(u => <li key={u.id}>{u.name}</li>)}</ul>;
-}
-
-// controlled / uncontrolled の排他制約
-type InputProps =
-  | { value: string; onChange: (value: string) => void; defaultValue?: never }
-  | { defaultValue?: string; value?: never; onChange?: never }
-```
-
-**出典引用**:
-> "propsは単なる値の集合ではなく、UI の状態を宣言するためのものとして捉え直すことができます"
-> ([props は値の集合ではない — UI の状態を宣言する React コンポーネント設計](https://zenn.dev/nabeliwo/articles/react-component-design-from-props), セクション "Props は状態を宣言するもの") ※2026-05-13に実際にfetch成功
-
-**バージョン**: React 18+, TypeScript 5+
-**確信度**: 中
-**最終更新**: 2026-05-13
+**最終更新**: 2026-12-29
 
 ---

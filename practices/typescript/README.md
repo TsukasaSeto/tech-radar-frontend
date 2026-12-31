@@ -4,8 +4,7 @@ TypeScriptの型設計、推論、ジェネリクス、ユーティリティ型�
 
 ## トピック
 
-- `type-design.md` - 型の設計方針
-- `inference.md` - 型推論の活用
-- `generics.md` - ジェネリクスのパターン
-- `utility-types.md` - 標準ユーティリティ型の活用
-- `strict-mode.md` - strict系オプションの運用
+- `type-design.md` - 型の設計方針（`Pick`、`satisfies`、Branded Types を含む）
+- `inference.md` - 型を書く場所、型の取り出し、`unknown` の絞り込み
+- `generics.md` - ジェネリクスと条件型の使いどころ
+- `strict-mode.md` - strict系オプションの運用、TypeScript 7 への移行、JSON の import
