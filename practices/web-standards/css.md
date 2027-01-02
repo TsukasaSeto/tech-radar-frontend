@@ -10,12 +10,14 @@
 - 片方だけを上書きすると、明るいテーマの文字色が暗い背景に残る
 - 「手前の面ほど明るい」のような関係は、暗いテーマで逆になることがある。テーマごとに組を決め、コントラスト比を確かめる
 - チェックボックスやラジオボタンの色だけを変えたいなら、作り直さずに `accent-color` を使う。キーボード操作や読み上げがそのまま残る
+- `color-scheme: light` だけでは、暗い表示を求める利用者に対して、ブラウザがページの色を変えることがある（Safari の Adaptive Dark Mode など）。暗い配色を用意したうえで利用者が明るいほうを選んだときは、`light only` にして止める
 - 標準の部品と自作の部品は、同じ変数で色を揃える。システムカラーの `AccentColor` は、`accent-color` に従わないブラウザがある
 
 **コード例**:
 ```css
 /* Good: 面と、その上の文字を組にする */
 :root {
+  color-scheme: light only;
   --color-surface: #ffffff;
   --color-on-surface: #111827;
   --color-accent: #1d4ed8;
@@ -44,10 +46,11 @@
 - [MDN: CSS Custom Properties](https://developer.mozilla.org/en-US/docs/Web/CSS/Using_CSS_custom_properties) (MDN Web Docs)
 - [ダークモード対応で同じ穴を2回踏んだ——ライトで決めた「明暗の関係」は逆転する](https://zenn.dev/matsutake_prgrm/articles/dark-mode-contrast-inversion) (Zenn、色の関係を列挙ではなく相対関係としてトークン化する設計指針) ※2026-08-15に実際にfetch成功
 - [accent-color](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/accent-color) (MDN、対象の部品) ※2026-12-29 確認
+- [CSS Color Adjustment Module Level 1](https://github.com/w3c/csswg-drafts/blob/main/css-color-adjust-1/Overview.bs) (W3C CSSWG、`only` が配色の上書きを禁じること) ※2027-01-02 確認
 
-**バージョン**: CSS Custom Properties
+**バージョン**: CSS Custom Properties（`color-scheme` の `only` は Chrome 98+、Firefox 96+、Safari 13+）
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2027-01-02
 
 ---
 
@@ -58,7 +61,7 @@
 **根拠**:
 - メディアクエリは画面の幅しか見ない。広い画面の狭いサイドバーでは、切り替えがずれる
 - 問い合わせの対象は、`container-type` を付けた祖先。その要素自身の見た目は変えられないので、外側に 1 つ箱を置く
-- 狭い場合の見た目を基本にし、広い場合だけ上書きする。`max-width: 400px` と `min-width: 401px` で分けると、400.5px がどちらにも当たらない
+- 狭い場合の見た目を基本にし、広い場合だけ上書きする。`max-width: 400px` と `min-width: 401px` で分けると、400.5px がどちらにも当たらない。メディアクエリも同じで、表示の拡大などで幅は小数になる。上下に分けるなら `(width < 768px)` と `(width >= 768px)` を組にする
 - 幅に合わせて少しずつ変えるなら `cqi` と `clamp()` を使う。段階的に変えるなら `@container` を使う
 - 長さどうしの割り算（`100cqi / 480px`）は単位のない数値になり、角度や拡大率の計算に使える。新しい機能なので、`@supports (opacity: calc(1px / 1px))` で分ける
 
@@ -93,10 +96,11 @@
 - [CSS container queries - MDN Web Docs](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries) (MDN Web Docs / 2023)
 - [Container queries observe the component, not the viewport](https://dev.to/leobaniak/container-queries-observe-the-component-not-the-viewport-3chn) (dev.to、Container Query Units によるフルードタイポグラフィと実採用率ギャップの指摘) ※2026-09-19 fetch
 - [Using CSS typed arithmetic - CSS | MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Values_and_units/Using_typed_arithmetic) (MDN、割り算の規則と型の変換) ※2026-12-23に実際にfetch成功
+- [Media Queries Level 4](https://github.com/w3c/csswg-drafts/blob/main/mediaqueries-4/Overview.bs) (W3C CSSWG、小数の幅で `min-` と `max-` の間にすき間ができる説明) ※2027-01-02 確認
 
 **バージョン**: Chrome 105+, Firefox 110+, Safari 16+（同じ型の割り算は Chrome 140+ / Firefox 158+ / Safari 26+）
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2027-01-02
 
 ---
 

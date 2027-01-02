@@ -219,6 +219,7 @@ function ChatRoom({ roomId, theme }: { roomId: string; theme: string }) {
 
 **根拠**:
 - Effect でのリセットは、古い state で描画した後にもう一度更新する
+- 同じ位置でも、別の種類のコンポーネントに替われば、`key` が無くても state は消える。`key` が要るのは、同じコンポーネントを使い回すとき
 - `key` は、同じ位置にある DOM 要素を使い回させたくないときにも使える。複数ステップのフォームで「次へ」（`type="button"`）を「公開」（`type="submit"`）に切り替えると、React は同じ `<button>` の `type` だけを書き換えるため、「次へ」のクリックで送信された事例がある
 
 **コード例**:
@@ -238,12 +239,12 @@ isLastStep
 ```
 
 **出典**:
-- [Preserving and Resetting State](https://react.dev/learn/preserving-and-resetting-state) (React公式、同じ位置の要素の扱いと `key`)
+- [Preserving and Resetting State](https://react.dev/learn/preserving-and-resetting-state) (React公式、同じ位置の要素の扱いと `key`) ※2027-01-02 確認
 - [Five bugs we hit making React 19 forms remember what you typed](https://dev.to/propertyfiesta/five-bugs-we-hit-making-react-19-forms-remember-what-you-typed-3jpo) (dev.to、ボタンの `type` 切り替えで意図せず送信された事例) ※2026-12-28 fetch
 
 **バージョン**: React 18+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2027-01-02
 
 ---
 

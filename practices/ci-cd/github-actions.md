@@ -478,6 +478,7 @@ jobs:
 - 分割数は固定の値で書く。ブラウザなど別の軸もある matrix で `strategy.job-total` を使うと、数が合わず、動かないテストが出る
 - Playwright は、`fullyParallel: true` でないとファイル単位で分ける。重いファイルが偏ると、分割しても速くならない
 - まとめ役の後ろにデプロイなどを置くなら、そのジョブにも `if` が要る。`needs` をさかのぼって 1 つでもスキップがあると、既定では後ろも黙ってスキップされ、実行全体は成功と表示される
+- `always()` や `!cancelled()` を付けた条件で `outputs` を見るなら、出力元の結果も `success` かを確かめる。飛ばされたステップの `outputs` は空文字なので、`!= 'none'` のような条件に当たり、失敗した後も動く
 
 **コード例**:
 ```yaml
@@ -569,10 +570,11 @@ jobs:
 - [Playwrightの分割は件数で割る。15分と39分に割れた4分割を、実測の時間で割り直し、CIを46分から26分前後にした](https://zenn.dev/nishi0001/articles/ci-e2e-shard-by-duration) (Zenn nishi0001、CI でファイル別の実測時間を取り LPT 法で割り当て直した実測) ※2026-11-29 fetch
 - [AI coding has made CI a bottleneck, so we reworked ours to keep up](https://linear.app/now/ci-bottleneck-reworked) (Linear公式ブログ、sparse/blobless checkout・ネイティブ型チェッカーへの切替・AST解析ベースのlint書き換え・7つの短いチェックを2ジョブにバッチ化した実例) ※2026-09-22に実際にfetch成功
 - [Workflow syntax: needs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds) (GitHub 公式、失敗とスキップは依存の連鎖に伝わる) ※2026-12-31 確認
+- [Contexts reference](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts) (GitHub 公式、無いプロパティは空文字になることと `steps.<id>.outcome`) ※2027-01-02 確認
 
 **バージョン**: GitHub Actions / dorny/paths-filter v4 / Playwright 1.40+
 **確信度**: 高
-**最終更新**: 2026-12-31
+**最終更新**: 2027-01-02
 
 ---
 
