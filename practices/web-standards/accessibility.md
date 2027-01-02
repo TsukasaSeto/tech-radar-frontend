@@ -614,3 +614,77 @@ customElements.define('search-box', SearchBox);
 **最終更新**: 2026-12-29
 
 ---
+
+### 15. Shadow DOM の入力欄には、同じ shadow root の中にラベルを置く
+
+入力欄を包むカスタム要素は、ラベルの文字を属性で受け取り、`<label>` も中で描画する。ページ側のラベルを使う必要があるときだけ、`ariaLabelledByElements` で結び付ける。
+
+**根拠**:
+- `id` による参照は、同じ shadow root の中しか探さない。中の入力欄の `aria-labelledby` に外のラベルの `id` を書いても、名前は空になる。見た目では気づけない
+- `ariaLabelledByElements` には要素そのものを渡す。指せるのは、同じ範囲か外側にある要素だけ。外側から shadow root の中の要素は指せない
+- `ariaLabelledByElements` で付くのは名前だけ。外のラベルをクリックしても、入力欄にフォーカスは移らない
+- 名前が付いたかは、ブラウザの開発者ツールのアクセシビリティ欄で確かめる。Playwright 1.63 の `getByRole` は、`ariaLabelledByElements` で付けた名前を見つけられない
+
+**コード例**:
+```html
+<!-- Good: 部品がラベルも持つ -->
+<text-field label="氏名"></text-field>
+
+<script>
+  class TextField extends HTMLElement {
+    connectedCallback() {
+      if (this.shadowRoot) return;
+      const root = this.attachShadow({ mode: 'open', delegatesFocus: true });
+      root.innerHTML = '<label for="field"></label> <input id="field" type="text">';
+      root.querySelector('label').textContent = this.getAttribute('label');
+    }
+  }
+  customElements.define('text-field', TextField);
+</script>
+```
+
+```html
+<!-- Good: ページ側のラベルを使うなら、要素を渡す -->
+<span id="name-label">氏名</span>
+<labelled-field labelledby="name-label"></labelled-field>
+
+<script>
+  class LabelledField extends HTMLElement {
+    connectedCallback() {
+      if (this.shadowRoot) return;
+      const root = this.attachShadow({ mode: 'open', delegatesFocus: true });
+      root.innerHTML = '<input type="text">';
+      const label = this.getRootNode().getElementById(this.getAttribute('labelledby'));
+      root.querySelector('input').ariaLabelledByElements = label ? [label] : [];
+    }
+  }
+  customElements.define('labelled-field', LabelledField);
+</script>
+```
+
+```html
+<!-- Bad: 外の id は shadow root の中から見つからず、名前が空になる -->
+<span id="email-label">メールアドレス</span>
+<broken-field></broken-field>
+
+<script>
+  class BrokenField extends HTMLElement {
+    connectedCallback() {
+      if (this.shadowRoot) return;
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = '<input type="email" aria-labelledby="email-label">';
+    }
+  }
+  customElements.define('broken-field', BrokenField);
+</script>
+```
+
+**出典**:
+- [Reflected attributes](https://developer.mozilla.org/en-US/docs/Web/API/Document_Object_Model/Reflected_attributes) (MDN、`id` の参照と要素の参照で届く範囲の違い) ※2027-01-02 確認
+- [Cross-Root ARIA: Accessible Labels in Web Components](https://dev.to/saan1984/cross-root-aria-accessible-labels-in-web-components-2k1h) (dev.to saan1984、直し方の比較) ※2027-01-02 確認
+
+**バージョン**: Chrome 135+、Firefox 136+、Safari 16.4+（`ariaLabelledByElements`）
+**確信度**: 高
+**最終更新**: 2027-01-02
+
+---

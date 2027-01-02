@@ -19,7 +19,7 @@
 **根拠**:
 - `includeSubDomains` を付けると、HTTP でしか配信していないサブドメインを開けなくなる
 - HSTS の `preload` は、ブラウザの一覧に登録する場合だけ付ける。登録を取り消しても、利用者に届くまで数か月かかる
-- `X-XSS-Protection` は非推奨なので付けない
+- `X-XSS-Protection` と `Expect-CT` は非推奨なので付けない。古い設定に残っていたら消す
 - CDN やホスティングが値を上書きすることがある。設定ファイルではなく、応答を見る
 
 **コード例**:
@@ -49,11 +49,11 @@ curl -sSI https://example.com/not-found
 **出典**:
 - [headers](https://nextjs.org/docs/app/api-reference/config/next-config-js/headers) (Next.js公式、設定方法と各ヘッダーの説明) ※2026-12-29 確認
 - [HSTS Preload List Submission](https://hstspreload.org/) (preload list の登録要件と、取り消しに時間がかかる点・`preload` を既定では付けない推奨) ※2026-10-25 確認
-- [OWASP HTTP Headers Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/HTTP_Headers_Cheat_Sheet.md) (OWASP CheatSheetSeries 公式、Referrer-Policy を明示設定する推奨) ※2026-10-03 fetch
+- [OWASP HTTP Headers Cheat Sheet](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/HTTP_Headers_Cheat_Sheet.md) (OWASP CheatSheetSeries 公式、Referrer-Policy の明示と、`Expect-CT` を消す推奨) ※2027-01-02 確認
 
 **バージョン**: Next.js 15+
 **確信度**: 高
-**最終更新**: 2026-12-29
+**最終更新**: 2027-01-02
 
 ---
 

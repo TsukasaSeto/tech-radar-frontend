@@ -63,6 +63,8 @@ export interface User {
 - 使うのは、`parse` の戻り値。元の値を使い続けると、変換、既定値、余分な項目の除去が反映されない
 - `z.infer` は、変換後の型（`z.output` と同じ）。`.default()` や変換があるスキーマを入力フォームに使うときは、入力側に `z.input` を使う
 - `.transform()` を付けたスキーマには、`.pick()` や `.omit()` がない。部分的なスキーマは、変換する前のものから作る
+- `Number.MAX_SAFE_INTEGER`（9007199254740991）を超える整数は、`JSON.parse` の時点で別の値に丸められることがある。検証しても元の値には戻らないので、大きな ID は API から文字列で返す
+- API を変えられないなら、`res.json()` ではなく `res.text()` で受け取り、`JSON.parse` の reviver で `context.source` を読む。元の表記がそのまま取れる
 - 検証の失敗を記録するときは、項目の場所と種類だけを送る。受け取った値には、個人情報やトークンが含まれうる（[`observability/error-tracking.md`](../observability/error-tracking.md) #3）
 - ブラウザに送る量を減らしたい場合は、Zod Mini か Valibot を使う。Valibot の issue には、受け取った値（`input`）が入るので、そのまま記録しない
 
@@ -110,10 +112,11 @@ const post = (await res.json()) as Post;
 - [Zod: Basic usage](https://zod.dev/basics) (Zod公式、`safeParse`、`z.input` と `z.output`) ※2026-12-31 確認
 - [Zod 4: Migration guide](https://zod.dev/v4/changelog) (Zod公式、`z.uuid()` などの形式と、`.transform()` が返す型) ※2026-12-31 確認
 - [Valibot: BaseIssue](https://valibot.dev/api/BaseIssue/) (Valibot公式、issue に `input` が入る) ※2026-12-31 確認
+- [JSON.parse()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse) (MDN、大きな数の精度と `context.source`) ※2027-01-02 確認
 
-**バージョン**: Zod 4+
+**バージョン**: Zod 4+（`context.source` は Chrome 114+、Firefox 135+、Safari 18.4+、Node.js 21+）
 **確信度**: 高
-**最終更新**: 2026-12-31
+**最終更新**: 2027-01-02
 
 ---
 
